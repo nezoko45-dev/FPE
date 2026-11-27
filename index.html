@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{margin:0;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:3;top:12px;left:12px;background:#101722dd;border:1px solid #ffffff35;border-radius:10px;padding:12px 16px;min-width:220px;line-height:1.65}#hud b{color:#ffe36a}#msg{color:#ff8c8c}#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#10131beF}#panel{max-width:560px;padding:32px;background:#202635;border:1px solid #ffffff35;border-radius:16px;text-align:center}button{font:inherit;font-weight:700;padding:12px 24px;border:0;border-radius:9px;background:#f0d65a;color:#181818;cursor:pointer}#hint{opacity:.75;font-size:13px}
 </style></head><body>
 <div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
-<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · Esc release mouse</p></div></div>
+<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle teacher ray gizmos · Esc release mouse</p></div></div>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}
 </script>
@@ -15,7 +15,7 @@ const scene=new THREE.Scene();const camera=new THREE.PerspectiveCamera(76,innerW
 const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.shadowMap.enabled=false;document.body.appendChild(renderer.domElement);
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);scene.add(sun);
 const DAY=150,NIGHT=480,TRANS=12;let phaseTime=0,nightMix=0,started=false,dead=false,respawnAt=0,hp=100,papers=0,oreos=0,elapsed=0,lastAttack=-99;
-let playerMovedUntil=0;
+let playerMovedUntil=0,teacherRayGizmosVisible=false;
 const daySky=new THREE.Color(0x9ba8b9),nightSky=new THREE.Color(0x101323),sky=new THREE.Color();scene.background=daySky.clone();
 // No fog, no cycle-driven visibility changes, no scene rebuild during transitions.
 const mat=(color,roughness=.9)=>new THREE.MeshStandardMaterial({color,roughness});
@@ -66,13 +66,13 @@ for(let i=0;i<38;i++)spawnItem(Math.random()<.7?'paper':'oreo',Math.random()*56-
 function loadTeacher(key){loader.load(assets[key],g=>{
  const root=g.scene;root.scale.setScalar(key==='circle'?1.15:1);const spawn=key==='circle'?[0,-15]:key==='thavel'?[-12,-12]:[-14,-14];root.position.set(spawn[0],0,spawn[1]);scene.add(root);
  const t={key,root,mixer:g.animations.length?new THREE.AnimationMixer(root):null,clips:g.animations,home:root.position.clone(),speed:key==='circle'?3.8:3.3,attackAt:0,lastDamageAt:-999,stuck:0,previous:root.position.clone(),groundVisited:new Set(),groundScoreVersion:schoolScoreMapVersion,groundRoamGoal:null,active:null,moveDir:new THREE.Vector3(),velocity:new THREE.Vector3(),animState:'idle'};
- teachers.push(t);teacherAnim(t,'idle');console.info('Teacher ready:',key,'clips:',g.animations.map(a=>a.name))
+ const rayGeometry=new THREE.BufferGeometry();rayGeometry.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(6),3));const rayLine=new THREE.Line(rayGeometry,new THREE.LineBasicMaterial({color:0x42e8ff,transparent:true,opacity:.9,depthTest:false}));rayLine.visible=teacherRayGizmosVisible;rayLine.frustumCulled=false;rayLine.renderOrder=20;scene.add(rayLine);t.sensorGizmo=rayLine;teachers.push(t);teacherAnim(t,'idle');console.info('Teacher ready:',key,'clips:',g.animations.map(a=>a.name))
  },undefined,e=>console.warn('Teacher model failed',key,e))}
 loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores()});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){teacherRayGizmosVisible=!teacherRayGizmosVisible;teachers.forEach(t=>{if(t.sensorGizmo)t.sensorGizmo.visible=teacherRayGizmosVisible})}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -313,6 +313,7 @@ function moveTeacherSensor(t,target,dt,speed){
  if(ud.angle>=Math.PI*2){ud.angle-=Math.PI*2;ud.direction=-1}
  else if(ud.angle<=0){ud.angle+=Math.PI*2;ud.direction=1}
  const hit=teacherSensorHit(p,ud.angle,10);
+ if(teacherRayGizmosVisible&&t.sensorGizmo){const line=t.sensorGizmo,positions=line.geometry.attributes.position;positions.setXYZ(0,p.x,p.y+.65,p.z);positions.setXYZ(1,p.x+Math.sin(ud.angle)*10,p.y+.65,p.z+Math.cos(ud.angle)*10);positions.needsUpdate=true;line.geometry.computeBoundingSphere();line.material.color.set(hit?0xffa33b:0x42e8ff)}
  if(hit){
   const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
   // Keep the 360 scan, but only latch onto obstacles in the forward half of travel.

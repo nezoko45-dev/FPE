@@ -325,11 +325,7 @@ function teacherSensorHit(p,angle,range){
  }
  return nearest?{box:nearest,distance:nearestDist,dx,dz}:null;
 }
-function teacherSensorClear(ax,az,bx,bz){
- const n=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.06));
- for(let i=1;i<=n;i++){const q=i/n,x=ax+(bx-ax)*q,z=az+(bz-az)*q;for(const b of steeringBounds)if(x>b.min.x-.2&&x<b.max.x+.2&&z>b.min.z-.2&&z<b.max.z+.2)return false}
- return true;
-}
+function teacherSensorClear(ax,az,bx,bz){return fpeMapSegmentClear(ax,az,bx,bz,.2)}
 function updateTeacherSensorScan(t,dt){
  // Teachers read the shared world-space obstacle map; no spinning beam or raycast.
  const p=t.root.position,ud=t.sensor||(t.sensor={box:null,avoidPoint:null,lastProgressAt:elapsed,progressX:p.x,progressZ:p.z});

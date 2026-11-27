@@ -66,13 +66,13 @@ for(let i=0;i<38;i++)spawnItem(Math.random()<.7?'paper':'oreo',Math.random()*56-
 function loadTeacher(key){loader.load(assets[key],g=>{
  const root=g.scene;root.scale.setScalar(key==='circle'?1.15:1);const spawn=key==='circle'?[0,-15]:key==='thavel'?[-12,-12]:[-14,-14];root.position.set(spawn[0],0,spawn[1]);scene.add(root);
  const t={key,root,mixer:g.animations.length?new THREE.AnimationMixer(root):null,clips:g.animations,home:root.position.clone(),speed:key==='circle'?3.8:3.3,attackAt:0,lastDamageAt:-999,stuck:0,previous:root.position.clone(),groundVisited:new Set(),groundScoreVersion:schoolScoreMapVersion,groundRoamGoal:null,active:null,moveDir:new THREE.Vector3(),velocity:new THREE.Vector3(),animState:'idle'};
- const rayPivot=new THREE.Group();rayPivot.visible=teacherRayGizmosVisible;rayPivot.frustumCulled=false;scene.add(rayPivot);const rayBeam=new THREE.Mesh(new THREE.CylinderGeometry(.045,.045,1,8),new THREE.MeshBasicMaterial({color:0x42e8ff,transparent:true,opacity:.98,depthTest:false,depthWrite:false}));rayBeam.rotation.x=Math.PI/2;rayBeam.position.z=15;rayBeam.scale.y=30;rayBeam.frustumCulled=false;rayBeam.renderOrder=100;rayPivot.add(rayBeam);const rayTip=new THREE.Mesh(new THREE.SphereGeometry(.13,8,6),new THREE.MeshBasicMaterial({color:0xffa33b,depthTest:false,depthWrite:false}));rayTip.visible=false;rayTip.position.z=30;rayTip.renderOrder=101;rayPivot.add(rayTip);t.sensorGizmo=rayPivot;t.sensorBeam=rayBeam;t.sensorHitGizmo=rayTip;teachers.push(t);teacherAnim(t,'idle');console.info('Teacher ready:',key,'clips:',g.animations.map(a=>a.name))
+ const rayPivot=new THREE.Group();rayPivot.visible=teacherRayGizmosVisible;rayPivot.frustumCulled=false;scene.add(rayPivot);const rayBeam=new THREE.Mesh(new THREE.CylinderGeometry(.045,.045,1,8),new THREE.MeshBasicMaterial({color:0x42e8ff,transparent:true,opacity:.98,depthTest:false,depthWrite:false}));rayBeam.rotation.x=Math.PI/2;rayBeam.position.z=15;rayBeam.scale.y=30;rayBeam.frustumCulled=false;rayBeam.renderOrder=100;rayPivot.add(rayBeam);const rayTip=new THREE.Mesh(new THREE.ConeGeometry(.17,.62,8),new THREE.MeshBasicMaterial({color:0x42e8ff,depthTest:false,depthWrite:false}));rayTip.visible=teacherRayGizmosVisible;rayTip.renderOrder=101;rayPivot.add(rayTip);t.sensorGizmo=rayPivot;t.sensorBeam=rayBeam;t.sensorHitGizmo=rayTip;teachers.push(t);teacherAnim(t,'idle');console.info('Teacher ready:',key,'clips:',g.animations.map(a=>a.name))
  },undefined,e=>console.warn('Teacher model failed',key,e))}
 loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){teacherRayGizmosVisible=!teacherRayGizmosVisible;teachers.forEach(t=>{if(t.sensorGizmo)t.sensorGizmo.visible=teacherRayGizmosVisible;if(t.sensorHitGizmo)t.sensorHitGizmo.visible=teacherRayGizmosVisible&&!!(t.sensor&&t.sensor.box);})}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){teacherRayGizmosVisible=!teacherRayGizmosVisible;teachers.forEach(t=>{if(t.sensorGizmo)t.sensorGizmo.visible=teacherRayGizmosVisible;if(t.sensorHitGizmo)t.sensorHitGizmo.visible=teacherRayGizmosVisible;})}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -307,13 +307,14 @@ function teacherSensorClear(ax,az,bx,bz){
  return true;
 }
 function updateTeacherSensorScan(t,dt){
- const p=t.root.position,ud=t.sensor||(t.sensor={angle:Math.random()*Math.PI*2,direction:Math.random()<.5?1:-1,box:null,avoidPoint:null,boxSeenAt:0,lastProgressAt:elapsed,progressX:p.x,progressZ:p.z});
- // Sweep one complete 360-degree circle counter-clockwise forever.
- // Never reverse direction at the 0/2π boundary.
+ const p=t.root.position,ud=t.sensor||(t.sensor={angle:0,direction:-1,box:null,avoidPoint:null,boxSeenAt:0,lastProgressAt:elapsed,progressX:p.x,progressZ:p.z});
+ // Rotate continuously through every heading, counter-clockwise, without pausing or reversing.
+ const turnSpeed=Math.PI*1.4;
  ud.direction=-1;
- ud.angle=((ud.angle-Math.max(0,dt)*Math.PI*1.4)%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
+ ud.angle=(ud.angle-turnSpeed*Math.max(0,dt))%(Math.PI*2);
+ if(ud.angle<0)ud.angle+=Math.PI*2;
  const hit=teacherSensorHit(p,ud.angle,30);
- if(t.sensorGizmo){const pivot=t.sensorGizmo,beam=t.sensorBeam,tip=t.sensorHitGizmo,rayLength=30,dx=Math.sin(ud.angle),dz=Math.cos(ud.angle);pivot.visible=teacherRayGizmosVisible;pivot.position.set(p.x,p.y+.85,p.z);pivot.rotation.set(0,0,0);beam.scale.set(1,rayLength,1);beam.position.set(dx*rayLength*.5,0,dz*rayLength*.5);beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(dx,0,dz));beam.material.color.set(0x42e8ff);if(tip)tip.visible=false}
+ if(t.sensorGizmo){const pivot=t.sensorGizmo,beam=t.sensorBeam,tip=t.sensorHitGizmo,rayLength=30,dx=Math.sin(ud.angle),dz=Math.cos(ud.angle),direction=new THREE.Vector3(dx,0,dz);pivot.visible=teacherRayGizmosVisible;pivot.position.set(p.x,p.y+.85,p.z);pivot.rotation.set(0,0,0);beam.scale.set(1,rayLength,1);beam.position.set(dx*rayLength*.5,0,dz*rayLength*.5);beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction);beam.material.color.set(0x42e8ff);if(tip){tip.visible=teacherRayGizmosVisible;tip.position.set(dx*rayLength,0,dz*rayLength);tip.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction)}}
  return ud;
 }
 function moveTeacherSensor(t,target,dt,speed){

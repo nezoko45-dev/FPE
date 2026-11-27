@@ -306,14 +306,19 @@ function teacherSensorClear(ax,az,bx,bz){
  for(let i=1;i<=n;i++){const q=i/n,x=ax+(bx-ax)*q,z=az+(bz-az)*q;for(const b of steeringBounds)if(x>b.min.x-.2&&x<b.max.x+.2&&z>b.min.z-.2&&z<b.max.z+.2)return false}
  return true;
 }
-function moveTeacherSensor(t,target,dt,speed){
+function updateTeacherSensorScan(t,dt){
  const p=t.root.position,ud=t.sensor||(t.sensor={angle:Math.random()*Math.PI*2,direction:Math.random()<.5?1:-1,box:null,avoidPoint:null,boxSeenAt:0,lastProgressAt:elapsed,progressX:p.x,progressZ:p.z});
- // Sweep one long ray around the full circle; reverse sweep direction after each revolution.
- ud.angle+=ud.direction*Math.max(0,dt)*Math.PI*4;
+ // Keep the scanner rotating continuously, even while the teacher is idle or staggered.
+ ud.angle+=ud.direction*Math.max(0,dt)*Math.PI*1.4;
  if(ud.angle>=Math.PI*2){ud.angle-=Math.PI*2;ud.direction=-1}
  else if(ud.angle<=0){ud.angle+=Math.PI*2;ud.direction=1}
  const hit=teacherSensorHit(p,ud.angle,30);
  if(t.sensorGizmo){const beam=t.sensorGizmo,tip=t.sensorHitGizmo,dir=new THREE.Vector3(Math.sin(ud.angle),0,Math.cos(ud.angle)),rayLength=hit?Math.max(.15,hit.distance):30;beam.visible=teacherRayGizmosVisible;beam.position.set(p.x+dir.x*rayLength*.5,p.y+.85,p.z+dir.z*rayLength*.5);beam.scale.set(1,rayLength,1);beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir);beam.material.color.set(hit?0xffa33b:0x42e8ff);if(tip){tip.visible=teacherRayGizmosVisible&&!!hit;tip.position.set(p.x+dir.x*rayLength,p.y+.85,p.z+dir.z*rayLength)}}
+ return ud;
+}
+function moveTeacherSensor(t,target,dt,speed){
+ const p=t.root.position,ud=t.sensor||(t.sensor={angle:Math.random()*Math.PI*2,direction:Math.random()<.5?1:-1,box:null,avoidPoint:null,boxSeenAt:0,lastProgressAt:elapsed,progressX:p.x,progressZ:p.z});
+ const hit=teacherSensorHit(p,ud.angle,30);
  if(hit){
   const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
   // Keep the 360 scan, but only latch onto obstacles in the forward half of travel.
@@ -388,6 +393,7 @@ function updateTeacherTrailRoam(t,dt){
  return moveTeacherSensor(t,goal,dt,t.speed);
 }
 function stepTeacher(t,dt){
+ updateTeacherSensorScan(t,dt);
  const p=t.root.position,ud=t.root.userData;
  if(phaseTime<DAY){ud.chaseTarget=null;ud.chaseActor=null;ud.chaseStartedAt=0;t.trailRoamGoal=null;const homeDistance=Math.hypot(t.home.x-p.x,t.home.z-p.z);if(homeDistance>.55){const retreating=moveTeacherSensor(t,t.home,dt,t.speed*1.15);if(t.animState!=='walk'&&retreating){t.animState='walk';teacherAnim(t,'walk')}else if(!retreating&&t.animState!=='walk'&&homeDistance>.55){t.animState='walk';teacherAnim(t,'walk')}}else{brakeTeacher(t,dt);if(t.animState!=='idle'){t.animState='idle';teacherAnim(t,'idle')}}return}
  if(elapsed<(ud.stagger||0)){brakeTeacher(t,dt);if(t.animState!=='attack'){t.animState='attack';teacherAnim(t,'attack')}return}

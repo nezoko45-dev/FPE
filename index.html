@@ -31,14 +31,35 @@ function fpeClippedNavFootprint(mesh){
 function fpeClippedNavBuild(){
  const clips=[];
  for(const source of fpeNavigationMeshes){const meshes=source.isObject3D?[source]:(source.meshes||source.children||[]);for(const m of meshes){if(!m?.isMesh)continue;const p=fpeClippedNavFootprint(m);if(p)clips.push(p)}}
- const floor=({minX:-70,maxX:70,minZ:-70,maxZ:70});let regions=[[[[floor.minX,floor.minZ],[floor.maxX,floor.minZ],[floor.maxX,floor.maxZ],[floor.minX,floor.maxZ],[floor.minX,floor.minZ]]]];
- if(clips.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
+ const floorMeshes=fpeNavigationFloors.filter(m=>m?.isMesh&&m.geometry);
+ const floorPolys=[];
+ for(const floorMesh of floorMeshes){
+  floorMesh.updateMatrixWorld(true);const g=floorMesh.geometry,pos=g.attributes.position;if(!pos)continue;
+  const idx=g.index,triCount=idx?idx.count/3:pos.count/3;
+  for(let ti=0;ti<triCount;ti++){
+   const ia=idx?idx.getX(ti*3):ti*3,ib=idx?idx.getX(ti*3+1):ti*3+1,ic=idx?idx.getX(ti*3+2):ti*3+2;
+   const a=new THREE.Vector3().fromBufferAttribute(pos,ia).applyMatrix4(floorMesh.matrixWorld);
+   const b=new THREE.Vector3().fromBufferAttribute(pos,ib).applyMatrix4(floorMesh.matrixWorld);
+   const c=new THREE.Vector3().fromBufferAttribute(pos,ic).applyMatrix4(floorMesh.matrixWorld);
+   const normal=new THREE.Vector3().subVectors(b,a).cross(new THREE.Vector3().subVectors(c,a)).normalize();
+   if(normal.y<.5)continue;
+   const area=Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));if(area<1e-7)continue;
+   floorPolys.push([[[a.x,a.z],[b.x,b.z],[c.x,c.z],[a.x,a.z]]]);
+  }
+ }
+ let regions=floorPolys.length?polygonClipping.union(...floorPolys):[];
+ if(clips.length&&regions.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
  fpeClippedNavRegions=regions;
  if(fpeClippedNavMesh){scene.remove(fpeClippedNavMesh);fpeClippedNavMesh.geometry.dispose()}
  const positions=[],indices=[];let base=0;
+ const floorRay=new THREE.Raycaster(new THREE.Vector3(),new THREE.Vector3(0,-1,0),0,100);
  for(const poly of regions){if(!poly.length)continue;const rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));if(rings[0].length<3)continue;
   const flat=[...rings[0],...rings.slice(1).flat()];const tris=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
-  for(const p of flat)positions.push(p.x,.035,p.y);
+  for(const p of flat){
+   let y=.035;
+   if(floorMeshes.length){floorRay.set(new THREE.Vector3(p.x,100,p.y),new THREE.Vector3(0,-1,0));const hits=floorRay.intersectObjects(floorMeshes,false);if(hits.length)y=hits[0].point.y+.035}
+   positions.push(p.x,y,p.y);
+  }
   for(const tri of tris)indices.push(base+tri[0],base+tri[1],base+tri[2]);base+=flat.length;
  }
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
@@ -61,6 +82,7 @@ const mat=(color,roughness=.9)=>new THREE.MeshStandardMaterial({color,roughness}
 const floorMat=mat(0xb7b3a9),wallMat=mat(0xd8d3c7),trimMat=mat(0x68646a),deskMat=mat(0x76513a),paperMat=mat(0xf5edcf),oreoMat=mat(0x30251f),creamMat=mat(0xe8dfd2);
 const obstacles=[],steeringBounds=[],deskScoreBounds=[],items=[],survivors=[],teachers=[],lights=[],initialItems=[],itemRespawns=[];
 const fpeNavigationMeshes=[];
+const fpeNavigationFloors=[];
 const fpeGlobalObstacleMap={cell:8,cells:new Map(),sourceCount:-1};
 function rebuildFPEGlobalObstacleMap(){const map=fpeGlobalObstacleMap;map.cells.clear();for(const box of steeringBounds){const contour={minX:box.min.x,maxX:box.max.x,minZ:box.min.z,maxZ:box.max.z},entry={box,contour};for(let ix=Math.floor(contour.minX/map.cell);ix<=Math.floor(contour.maxX/map.cell);ix++)for(let iz=Math.floor(contour.minZ/map.cell);iz<=Math.floor(contour.maxZ/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=steeringBounds.length;fpeClippedNavBuild()}
 function queryFPEGlobalObstacleMap(x,z,radius=30){const map=fpeGlobalObstacleMap;if(map.sourceCount!==steeringBounds.length)rebuildFPEGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.box))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.box,e)}return [...found.values()]}
@@ -88,7 +110,7 @@ function addSchoolWallEdge(axis,fixed,center){
  else{wallBox(fixed,1.5,center-5.5,.2,3,9);wallBox(fixed,1.5,center+5.5,.2,3,9)}
 }
 const SCHOOL_ROOM_SIZE=20;
-function schoolTile(x,z){box(x,-.2,z,SCHOOL_ROOM_SIZE,.4,SCHOOL_ROOM_SIZE,floorMat,false);
+function schoolTile(x,z){const floorTile=box(x,-.2,z,SCHOOL_ROOM_SIZE,.4,SCHOOL_ROOM_SIZE,floorMat,false);floorTile.userData.navigationFloor=true;fpeNavigationFloors.push(floorTile);
  box(x,3.25,z,SCHOOL_ROOM_SIZE,.18,SCHOOL_ROOM_SIZE,wallMat,false); // solid school roof
  // Build walls on all four sides of every generated room; shared edges are added once.
  addSchoolWallEdge('h',z-SCHOOL_ROOM_SIZE/2+.1,x);addSchoolWallEdge('h',z+SCHOOL_ROOM_SIZE/2-.1,x);
@@ -99,6 +121,7 @@ function schoolTile(x,z){box(x,-.2,z,SCHOOL_ROOM_SIZE,.4,SCHOOL_ROOM_SIZE,floorM
 const generatedTiles=new Set();
 function addTile(x,z){const key=x+','+z;if(generatedTiles.has(key))return;generatedTiles.add(key);schoolTile(x,z)}
 for(let x=-60;x<=60;x+=SCHOOL_ROOM_SIZE)for(let z=-60;z<=60;z+=SCHOOL_ROOM_SIZE)addTile(x,z);
+rebuildFPEGlobalObstacleMap();
 // Each newly generated 20x20 room gets its own collectible batch.
 const itemChunks=new Set();
 function spawnChunkItems(cx,cz){
@@ -111,7 +134,7 @@ function spawnChunkItems(cx,cz){
   spawnItem(kind,x,z,false);
  }
 }
-function expandSchool(){const size=SCHOOL_ROOM_SIZE,px=Math.round(player.pos.x/size)*size,pz=Math.round(player.pos.z/size)*size;for(let x=px-size*3;x<=px+size*3;x+=size)for(let z=pz-size*3;z<=pz+size*3;z+=size){addTile(x,z);spawnChunkItems(x/size,z/size)}}
+function expandSchool(){const size=SCHOOL_ROOM_SIZE,px=Math.round(player.pos.x/size)*size,pz=Math.round(player.pos.z/size)*size;let changed=false;for(let x=px-size*3;x<=px+size*3;x+=size)for(let z=pz-size*3;z<=pz+size*3;z+=size){const before=generatedTiles.size;addTile(x,z);if(generatedTiles.size!==before)changed=true;spawnChunkItems(x/size,z/size)}if(changed)rebuildFPEGlobalObstacleMap()}
 box(0,-.45,0,100,.5,100,mat(0x424a43),false);const groundPlane=new THREE.Mesh(new THREE.PlaneGeometry(10000,10000),new THREE.MeshBasicMaterial({visible:false,side:THREE.DoubleSide}));groundPlane.rotation.x=-Math.PI/2;groundPlane.position.y=0;scene.add(groundPlane);
 // Room walls are generated by schoolTile on every edge, including newly expanded areas.
 const player={pos:new THREE.Vector3(0,0,0),yaw:0,pitch:0};camera.position.set(0,1.65,0);

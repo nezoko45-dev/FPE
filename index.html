@@ -23,17 +23,38 @@ function fpeClippedNavHull(points){
  for(let i=points.length-1;i>=0;i--){const p=points[i];while(hi.length>1&&cross(hi[hi.length-2],hi[hi.length-1],p)<=1e-7)hi.pop();hi.push(p)}
  lo.pop();hi.pop();return lo.concat(hi);
 }
+function fpeClippedNavExpandHull(hull,margin=.18){
+ // Offset each convex-hull edge outward so agents get a little extra turning room.
+ if(hull.length<3||margin<=0)return hull;
+ let area=0;for(let i=0;i<hull.length;i++){const a=hull[i],b=hull[(i+1)%hull.length];area+=a[0]*b[1]-b[0]*a[1]}
+ const sign=area>=0?1:-1,lines=[];
+ for(let i=0;i<hull.length;i++){
+  const a=hull[i],b=hull[(i+1)%hull.length],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz)||1;
+  const nx=sign*dz/len,nz=-sign*dx/len;
+  lines.push({x:a[0]+nx*margin,z:a[1]+nz*margin,dx,dz});
+ }
+ const out=[];
+ for(let i=0;i<hull.length;i++){
+  const prev=lines[(i+hull.length-1)%hull.length],cur=lines[i],den=prev.dx*cur.dz-prev.dz*cur.dx;
+  if(Math.abs(den)<1e-8){out.push([cur.x,cur.z]);continue}
+  const t=((cur.x-prev.x)*cur.dz-(cur.z-prev.z)*cur.dx)/den;
+  out.push([prev.x+prev.dx*t,prev.z+prev.dz*t]);
+ }
+ return out;
+}
 function fpeClippedNavFootprint(mesh){
  mesh.updateMatrixWorld(true);const g=mesh.geometry;if(!g)return null;const pos=g.attributes.position;if(!pos)return null;const pts=[];
  for(let i=0;i<pos.count;i++){const v=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld);pts.push([v.x,v.z])}
- const hull=fpeClippedNavHull(pts);return hull.length>=3?[[...hull,hull[0]]]:null;
+ const hull=fpeClippedNavHull(pts);if(hull.length<3)return null;
+ const expanded=fpeClippedNavExpandHull(hull,.18);
+ return [[...expanded,expanded[0]]];
 }
 function fpeClippedNavBuild(){
  const clips=[];
  for(const source of fpeNavigationMeshes){const meshes=source.isObject3D?[source]:(source.meshes||source.children||[]);for(const m of meshes){if(!m?.isMesh)continue;const p=fpeClippedNavFootprint(m);if(p)clips.push(p)}}
  const floorMeshes=fpeNavigationFloors.filter(m=>m?.isMesh&&m.geometry);
  const floorPolys=[];
- // School floors are generated BoxGeometry tiles. Read their real geometry bounds
+ // Obstacle cutouts are expanded by 0.18m for agent body/turning clearance.\n  // School floors are generated BoxGeometry tiles. Read their real geometry bounds
  // and world transform once per rebuild; do not union every individual triangle.
  const floorWorldBounds=[];
  for(const floorMesh of floorMeshes){

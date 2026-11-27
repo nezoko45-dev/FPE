@@ -24,6 +24,18 @@ const obstacles=[],steeringBounds=[],deskScoreBounds=[],items=[],survivors=[],te
 const fpeGlobalObstacleMap={cell:8,cells:new Map(),sourceCount:-1};
 function rebuildFPEGlobalObstacleMap(){const map=fpeGlobalObstacleMap;map.cells.clear();for(const box of steeringBounds){const contour={minX:box.min.x,maxX:box.max.x,minZ:box.min.z,maxZ:box.max.z},entry={box,contour};for(let ix=Math.floor(contour.minX/map.cell);ix<=Math.floor(contour.maxX/map.cell);ix++)for(let iz=Math.floor(contour.minZ/map.cell);iz<=Math.floor(contour.maxZ/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=steeringBounds.length}
 function queryFPEGlobalObstacleMap(x,z,radius=30){const map=fpeGlobalObstacleMap;if(map.sourceCount!==steeringBounds.length)rebuildFPEGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.box))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.box,e)}return [...found.values()]}
+function fpeMapSegmentClear(ax,az,bx,bz,pad=.48){
+ const mx=(ax+bx)*.5,mz=(az+bz)*.5,r=Math.hypot(bx-ax,bz-az)*.5+pad+.5;
+ const entries=queryFPEGlobalObstacleMap(mx,mz,r);
+ for(const entry of entries){const b=entry.contour,minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;let lo=0,hi=1;
+  for(const [origin,delta,min,max] of [[ax,bx-ax,minX,maxX],[az,bz-az,minZ,maxZ]]){
+   if(Math.abs(delta)<1e-9){if(origin<min||origin>max){lo=2;break}}
+   else{let a=(min-origin)/delta,q=(max-origin)/delta;if(a>q){const t=a;a=q;q=t}lo=Math.max(lo,a);hi=Math.min(hi,q);if(hi<lo)break}
+  }
+  if(hi>=lo&&lo<=1&&hi>=0)return false;
+ }
+ return true;
+}
 function refreshFPEAgentMapMemory(agent){const p=agent.root.position,nearby=queryFPEGlobalObstacleMap(p.x,p.z,30);agent.seenBoxes||(agent.seenBoxes=[]);for(const entry of nearby){const old=agent.seenBoxes.find(e=>e.box===entry.box);if(old){old.lastSeen=elapsed;old.contour=entry.contour}else agent.seenBoxes.push({box:entry.box,lastSeen:elapsed,contour:entry.contour})}agent.seenBoxes=agent.seenBoxes.filter(e=>e.contour&&elapsed-e.lastSeen<12)}
 function box(x,y,z,w,h,d,m,solid=true,carveGroundScore=false){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=false;o.receiveShadow=false;scene.add(o);if(solid){const bounds=new THREE.Box3().setFromObject(o);obstacles.push(bounds);steeringBounds.push(bounds);if(carveGroundScore)deskScoreBounds.push(bounds);o.userData.avoidVector=true}return o}
 function wallBox(x,y,z,w,h,d){const o=box(x,y,z,w,h,d,wallMat,false);o.userData.avoidVector=true;o.userData.teacherIgnoreRaycast=true;/* Navigation deliberately ignores wall bounds so actors can pass through walls. */return o}
@@ -143,15 +155,10 @@ function findOpenSchoolPoint(x,z,maxRadius=10){
 }
 
 // Simple continuous-line navigation: build a direct connection, then add only obstacle-corner bends when needed.
-function trailSegmentClear(ax,az,bx,bz){
- const n=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.12));
- for(let i=0;i<=n;i++){const q=i/n,x=ax+(bx-ax)*q,z=az+(bz-az)*q;for(const b of steeringBounds)if(x>b.min.x-.48&&x<b.max.x+.48&&z>b.min.z-.48&&z<b.max.z+.48)return false}
- return true;
-}
+function trailSegmentClear(ax,az,bx,bz){return fpeMapSegmentClear(ax,az,bx,bz,.48)}
 function trailSegmentHitsBox(ax,az,bx,bz,box){
- const n=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.12));
- for(let i=0;i<=n;i++){const q=i/n,x=ax+(bx-ax)*q,z=az+(bz-az)*q;if(x>box.min.x-.48&&x<box.max.x+.48&&z>box.min.z-.48&&z<box.max.z+.48)return true}
- return false;
+ const b=box.contour||{minX:box.min.x,maxX:box.max.x,minZ:box.min.z,maxZ:box.max.z};
+ return !fpeMapSegmentClear(ax,az,bx,bz,.48) && (()=>{const entries=queryFPEGlobalObstacleMap((ax+bx)*.5,(az+bz)*.5,Math.hypot(bx-ax,bz-az)*.5+1);return entries.some(e=>e.contour===b||e.box===box|| (e.contour.minX===b.minX&&e.contour.maxX===b.maxX&&e.contour.minZ===b.minZ&&e.contour.maxZ===b.maxZ))})();
 }
 function buildSimpleTrail(start,target){
  const points=[{x:start.x,z:start.z},{x:target.x,z:target.z}];
@@ -238,7 +245,7 @@ function moveTrailAgent(t,target,dt,speed){
   const length=Math.hypot(bx-ax,bz-az),n=Math.max(2,Math.ceil(length/.035));
   for(let i=1;i<=n;i++){
    const q=i/n,x=ax+(bx-ax)*q,z=az+(bz-az)*q;
-   for(const box of steeringBounds)if(x>box.min.x-.18&&x<box.max.x+.18&&z>box.min.z-.18&&z<box.max.z+.18)return false;
+   if(!fpeMapSegmentClear(ax,az,x,z,.18))return false;
   }
   return true;
  };

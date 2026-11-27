@@ -240,6 +240,7 @@ function moveTrailAgent(t,target,dt,speed){
  };
  const nx=p.x+moveX*step,nz=p.z+moveZ*step;
  if(!movementClear(p.x,p.z,nx,nz)){
+  rememberAgentFailedDirection(t,Math.atan2(moveX,moveZ));
   // A blocked step invalidates the cached line so the next frame draws a
   // fresh route from the actor's actual position instead of freezing here.
   t._trailRepathAt=0;t._trailGeometryDirty=true;
@@ -321,6 +322,8 @@ function updateTeacherSensorScan(t,dt){
  if(t.sensorGizmo){const pivot=t.sensorGizmo,beam=t.sensorBeam,tip=t.sensorHitGizmo,rayLength=30,dx=Math.sin(ud.angle),dz=Math.cos(ud.angle),direction=new THREE.Vector3(dx,0,dz);pivot.visible=teacherRayGizmosVisible;pivot.position.set(p.x,p.y+.85,p.z);pivot.rotation.set(0,0,0);beam.scale.set(1,rayLength,1);beam.position.set(dx*rayLength*.5,0,dz*rayLength*.5);beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction);beam.material.color.set(0x42e8ff);if(tip){tip.visible=teacherRayGizmosVisible;tip.position.set(dx*rayLength,0,dz*rayLength);tip.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction)}}
  return ud;
 }
+function rememberAgentFailedDirection(agent,yaw){agent.failedDirections||(agent.failedDirections=[]);const old=agent.failedDirections.find(e=>Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)))<.22);if(old)old.at=elapsed;else agent.failedDirections.push({yaw,at:elapsed});agent.failedDirections=agent.failedDirections.filter(e=>elapsed-e.at<5)}
+function agentFailedDirectionPenalty(agent,yaw){let penalty=0;for(const e of agent.failedDirections||[]){const d=Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)));if(d<.62)penalty+=((.62-d)/.62)*7}return penalty}
 function moveTeacherSensor(t,target,dt,speed){
  const p=t.root.position,ud=t.sensor||(t.sensor={angle:Math.random()*Math.PI*2,direction:Math.random()<.5?1:-1,box:null,avoidPoint:null,boxSeenAt:0,lastProgressAt:elapsed,progressX:p.x,progressZ:p.z});
  // Pick a recently scanned desk only when it blocks the direct route to the target.
@@ -381,15 +384,15 @@ function moveTeacherSensor(t,target,dt,speed){
    if(!teacherSensorClear(p.x,p.z,ex,ez))continue;
    const progress=Math.hypot(target.x-p.x,target.z-p.z)-Math.hypot(target.x-ex,target.z-ez);
    const facing=vx*(target.x-p.x)+vz*(target.z-p.z);
-   const score=progress*4+facing/Math.max(.1,Math.hypot(target.x-p.x,target.z-p.z))*.8;
+   const score=progress*4+facing/Math.max(.1,Math.hypot(target.x-p.x,target.z-p.z))*.8-agentFailedDirectionPenalty(t,a)*.45;
    if(score>bestScore){bestScore=score;bestDir={x:vx,z:vz}}
   }
-  if(!bestDir)return false;
+  if(!bestDir){rememberAgentFailedDirection(t,desired);return false;}
   desired=Math.atan2(bestDir.x,bestDir.z);delta=Math.atan2(Math.sin(desired-t.root.rotation.y),Math.cos(desired-t.root.rotation.y));
   t.root.rotation.y+=Math.max(-dt*8,Math.min(dt*8,delta));
   if(Math.abs(delta)>.12)return false;
   mx=Math.sin(t.root.rotation.y);mz=Math.cos(t.root.rotation.y);
-  if(!teacherSensorClear(p.x,p.z,p.x+mx*step,p.z+mz*step))return false;
+  if(!teacherSensorClear(p.x,p.z,p.x+mx*step,p.z+mz*step)){rememberAgentFailedDirection(t,Math.atan2(mx,mz));return false;}
   ud.avoidPoint={x:p.x+bestDir.x*1.8,z:p.z+bestDir.z*1.8};ud.box=ud.box||null;
  }
  p.x+=mx*step;p.z+=mz*step;

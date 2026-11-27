@@ -502,7 +502,7 @@ function updateSurvivorWander(s,dt){
    s.fleeTarget={x:p.x+dx*11,z:p.z+dz*11};s.fleeFrom=threat.key;s.fleeRepathAt=elapsed+.55;
    s.wanderTarget=null;s.collectTarget=null;s.trailRoamGoal=null;
   }
-  const fleeing=moveSurvivorTrail(s,s.fleeTarget,dt,3.1);
+  const fleeing=moveSurvivorTrail(s,s.fleeTarget,dt,2.6);
   const gait=Math.sin(elapsed*11+s.phase)*.48;
   s.legs[0].rotation.x=fleeing?gait:0;s.legs[1].rotation.x=fleeing?-gait:0;s.arms[0].rotation.x=fleeing?-gait*.7:0;s.arms[1].rotation.x=fleeing?gait*.7:0;
   return;

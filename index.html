@@ -238,6 +238,18 @@ function moveTrailAgent(t,target,dt,speed){
   }
   return true;
  };
+ let moveYaw=Math.atan2(moveX,moveZ);
+ if(agentFailedDirectionPenalty(t,moveYaw)>.5){
+  let alternate=null,alternateScore=-Infinity;
+  for(let i=0;i<24;i++){
+   const yaw=moveYaw+(i%2===0?1:-1)*Math.ceil((i+1)/2)*(Math.PI/24),vx=Math.sin(yaw),vz=Math.cos(yaw);
+   const ex=p.x+vx*step,ez=p.z+vz*step;if(!movementClear(p.x,p.z,ex,ez))continue;
+   const progress=Math.hypot(tx-p.x,tz-p.z)-Math.hypot(tx-ex,tz-ez);
+   const score=progress*4-agentFailedDirectionPenalty(t,yaw);
+   if(score>alternateScore){alternateScore=score;alternate={yaw,x:vx,z:vz}}
+  }
+  if(alternate){moveX=alternate.x;moveZ=alternate.z;moveYaw=alternate.yaw;t.root.rotation.y=moveYaw}
+ }
  const nx=p.x+moveX*step,nz=p.z+moveZ*step;
  if(!movementClear(p.x,p.z,nx,nz)){
   rememberAgentFailedDirection(t,Math.atan2(moveX,moveZ));

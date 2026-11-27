@@ -259,8 +259,7 @@ function updateSurvivorCollecting(s,dt){
  if(s.collectTarget&&Math.hypot(p.x-s.collectTarget.mesh.position.x,p.z-s.collectTarget.mesh.position.z)<1.05){const it=s.collectTarget,idx=items.indexOf(it);if(idx>=0){scene.remove(it.mesh);items.splice(idx,1);itemRespawns.push({kind:it.kind,at:elapsed+10})}s.collectTarget=null;s.collectRepathAt=0;return true}
  if(!s.collectTarget||elapsed>=(s.collectRepathAt||0)){let best=null,bestD=Infinity;for(const it of items){const x=it.mesh.position.x,z=it.mesh.position.z;const d=(x-p.x)**2+(z-p.z)**2;if(d<bestD){bestD=d;best=it}}s.collectTarget=best;s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null}
  if(!s.collectTarget)return false;
- // Keep collection ownership while a target exists; otherwise wander resets the
- // polygon route every frame and interrupts the collector's dt-based movement.
+ // Keep collection ownership while a target exists so roaming does not interrupt its trail.
  const moved=moveSurvivorTrail(s,s.collectTarget.mesh.position,dt,2.0);
  if(moved){const gait=Math.sin(elapsed*8+s.phase)*.38;s.legs[0].rotation.x=gait;s.legs[1].rotation.x=-gait;s.arms[0].rotation.x=-gait*.55;s.arms[1].rotation.x=gait*.55}
  return true;
@@ -291,8 +290,7 @@ function updateSurvivorWander(s,dt){
  }
  s.fleeTarget=null;s.fleeFrom=null; if(updateSurvivorCollecting(s,dt))return;
  if(!s.wanderTarget||Math.hypot(p.x-s.wanderTarget.x,p.z-s.wanderTarget.z)<.65||elapsed>(s.wanderUntil||0)){
-  const current=teacherPolyAt(p.x,p.z),visited=s.polyVisited||(s.polyVisited=new Set());if(current>=0)visited.add(current);
-  s.wanderTarget=chooseSurvivorPolygonGoal(s);s.wanderUntil=elapsed+7+Math.random()*7;
+  s.wanderTarget=chooseSurvivorTrailGoal(s);s.wanderUntil=elapsed+7+Math.random()*7;
  }
  let moved=false;
  if(s.wanderTarget)moved=moveSurvivorTrail(s,s.wanderTarget,dt,1.35);

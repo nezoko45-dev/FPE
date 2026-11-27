@@ -14,6 +14,8 @@ import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.166.1/examples/js
 
 // Geometry-derived polygon-clipped navigation surface. Mesh triangles are projected
 // into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
+let fpeClippedNavGizmosVisible=false;
+function toggleFPEClippedNavGizmos(){fpeClippedNavGizmosVisible=!fpeClippedNavGizmosVisible;if(fpeClippedNavMesh)fpeClippedNavMesh.visible=fpeClippedNavGizmosVisible;}
 let fpeClippedNavMesh=null,fpeClippedNavRegions=[],fpeClippedNavSignature='';
 function fpeClippedNavHull(points){
  points.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],hi=[];
@@ -40,7 +42,7 @@ function fpeClippedNavBuild(){
   for(const tri of tris)indices.push(base+tri[0],base+tri[1],base+tri[2]);base+=flat.length;
  }
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- fpeClippedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x35d69a,side:THREE.DoubleSide,transparent:true,opacity:.22,depthWrite:false}));fpeClippedNavMesh.name='Polygon-clipped navigation surface';fpeClippedNavMesh.userData.navigationSurface=true;fpeClippedNavMesh.visible=false;scene.add(fpeClippedNavMesh);
+ fpeClippedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x35d69a,side:THREE.DoubleSide,transparent:true,opacity:.22,depthWrite:false}));fpeClippedNavMesh.name='Polygon-clipped navigation surface';fpeClippedNavMesh.userData.navigationSurface=true;fpeClippedNavMesh.visible=fpeClippedNavGizmosVisible;scene.add(fpeClippedNavMesh);
  fpeClippedNavSignature=String(clips.length)+':'+positions.length;return fpeClippedNavRegions;
 }
 function fpeClippedNavInside(x,z){
@@ -127,7 +129,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){teacherRayGizmosVisible=!teacherRayGizmosVisible;teachers.forEach(t=>{if(t.sensorGizmo)t.sensorGizmo.visible=teacherRayGizmosVisible;if(t.sensorHitGizmo)t.sensorHitGizmo.visible=teacherRayGizmosVisible;})}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){teacherRayGizmosVisible=!teacherRayGizmosVisible;teachers.forEach(t=>{if(t.sensorGizmo)t.sensorGizmo.visible=teacherRayGizmosVisible;if(t.sensorHitGizmo)t.sensorHitGizmo.visible=teacherRayGizmosVisible;})}toggleFPEClippedNavGizmos();});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){

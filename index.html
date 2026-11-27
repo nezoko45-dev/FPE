@@ -215,6 +215,10 @@ function moveTeacherPolygons(t,target,dt,speed){
   let index=t.polyRouteIndex||0,found=route.indexOf(start,index);if(found>index){index=found;t.polyRouteIndex=found}
   if(index>=route.length-1){t.polyRoute=null;t.polyRouteIndex=0;route=null}
  }
+ // Prefer a single direct trail whenever the segment stays inside walkable polygons.
+ // Retain the portal route only when an obstacle blocks the direct connection.
+ let directClear=requestedGoal>=0;if(directClear){const dx=target.x-p.x,dz=target.z-p.z,n=Math.max(2,Math.ceil(Math.hypot(dx,dz)/.12));for(let i=1;i<=n;i++){const q=i/n;if(teacherPolyAt(p.x+dx*q,p.z+dz*q)<0){directClear=false;break}}}
+ if(directClear){route=null;goal=requestedGoal;t.polyRoute=null;t.polyRouteIndex=0;t.polyRequestedGoal=requestedGoal;t.polyVersion=teacherPolyVersion;t.polyNext=-1}
  const trailPoints=[];if(route){const index=t.polyRouteIndex||0;for(let i=index;i<route.length-1;i++)trailPoints.push(teacherPolygonPortal(route[i],route[i+1]))}
  const gx=goal===requestedGoal?target.x:teacherPolyMap.originX+((goal%teacherPolyMap.cols)+.5)*TEACHER_POLY_SIZE,gz=goal===requestedGoal?target.z:teacherPolyMap.originZ+(((goal/teacherPolyMap.cols)|0)+.5)*TEACHER_POLY_SIZE;trailPoints.push({x:gx,z:gz});
  const guide=updateFPETrail(t,trailPoints).steeringTarget,dx=guide.x-p.x,dz=guide.z-p.z,d=Math.hypot(dx,dz);if(d<.025)return false;

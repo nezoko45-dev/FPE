@@ -184,31 +184,38 @@ function buildTeacherPolygonRouteToPoint(start,x,z){
  }
  const route=[];for(let id=best;id!==-1;id=parent[id])route.push(id);route.reverse();return {route,goal:best};
 }
+// Continuous trail geometry is the visible route and the actual steering source for every teacher and survivor.
+function updateFPETrail(agent,points){
+ const p=agent.root.position;let trail=agent.trailGizmo;
+ if(!trail){const geometry=new THREE.BufferGeometry(),material=new THREE.LineBasicMaterial({color:agent.key?0xff6b55:0x62e6b4,transparent:true,opacity:.92,depthTest:false}),line=new THREE.Line(geometry,material);line.renderOrder=30;scene.add(line);trail=agent.trailGizmo={line,steeringTarget:new THREE.Vector3()}}
+ const raw=[{x:p.x,z:p.z},...points],path=[new THREE.Vector3(raw[0].x,.16,raw[0].z)];
+ const clear=(ax,az,bx,bz)=>{const n=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.12));for(let k=1;k<=n;k++){const q=k/n;if(teacherPolyAt(ax+(bx-ax)*q,az+(bz-az)*q)<0)return false}return true};
+ for(let i=1;i<raw.length-1;i++){const a=raw[i-1],c=raw[i],b=raw[i+1],cut=.24,entry={x:c.x+(a.x-c.x)*cut,z:c.z+(a.z-c.z)*cut},exit={x:c.x+(b.x-c.x)*cut,z:c.z+(b.z-c.z)*cut},arc=[];for(let j=1;j<=8;j++){const q=j/8,u=1-q;arc.push({x:u*u*entry.x+2*u*q*c.x+q*q*exit.x,z:u*u*entry.z+2*u*q*c.z+q*q*exit.z})}let safe=clear(path[path.length-1].x,path[path.length-1].z,entry.x,entry.z),last=entry;for(const q of arc){if(!safe||!clear(last.x,last.z,q.x,q.z)){safe=false;break}last=q}if(safe){path.push(new THREE.Vector3(entry.x,.16,entry.z));for(const q of arc)path.push(new THREE.Vector3(q.x,.16,q.z))}else path.push(new THREE.Vector3(c.x,.16,c.z))}
+ if(raw.length>1){const last=raw[raw.length-1];path.push(new THREE.Vector3(last.x,.16,last.z))}if(path.length<2)path.push(path[0].clone());
+ const geometry=new THREE.BufferGeometry().setFromPoints(path);trail.line.geometry.dispose();trail.line.geometry=geometry;trail.line.visible=true;
+ const v=geometry.attributes.position,count=v.count;let best=Infinity,bestI=0,bestT=0;
+ for(let i=0;i<count-1;i++){const ax=v.getX(i),az=v.getZ(i),bx=v.getX(i+1),bz=v.getZ(i+1),dx=bx-ax,dz=bz-az,l2=dx*dx+dz*dz,t=l2>1e-8?THREE.MathUtils.clamp(((p.x-ax)*dx+(p.z-az)*dz)/l2,0,1):0,px=ax+dx*t,pz=az+dz*t,d=(p.x-px)**2+(p.z-pz)**2;if(d<best){best=d;bestI=i;bestT=t}}
+ let x=v.getX(bestI)+(v.getX(bestI+1)-v.getX(bestI))*bestT,z=v.getZ(bestI)+(v.getZ(bestI+1)-v.getZ(bestI))*bestT,look=1.15;
+ for(let i=bestI;i<count-1;i++){let ax=v.getX(i),az=v.getZ(i),bx=v.getX(i+1),bz=v.getZ(i+1);if(i===bestI){ax=x;az=z}const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);if(len>=look){x=ax+dx/len*look;z=az+dz/len*look;look=0;break}look-=len;x=bx;z=bz}
+ trail.steeringTarget.set(x,0,z);return trail;
+}
 function moveTeacherPolygons(t,target,dt,speed){
- const p=t.root.position;let start=teacherPolyAt(p.x,p.z);const requestedGoal=teacherPolyAt(target.x,target.z);if(start<0){const m=teacherPolyMap;let best=-1,bestD=Infinity;for(let id=0;id<m.walk.length;id++)if(m.walk[id]){const x=m.originX+((id%m.cols)+.5)*TEACHER_POLY_SIZE,z=m.originZ+(((id/m.cols)|0)+.5)*TEACHER_POLY_SIZE,d=(x-p.x)**2+(z-p.z)**2;if(d<bestD){bestD=d;best=id}}if(best<0)return false;p.x=m.originX+((best%m.cols)+.5)*TEACHER_POLY_SIZE;p.z=m.originZ+(((best/m.cols)|0)+.5)*TEACHER_POLY_SIZE;start=best;t.polyRoute=null;t.polyRouteIndex=0;}
+ const p=t.root.position;let start=teacherPolyAt(p.x,p.z),requestedGoal=teacherPolyAt(target.x,target.z);
+ if(start<0){const m=teacherPolyMap;let best=-1,bestD=Infinity;for(let id=0;id<m.walk.length;id++)if(m.walk[id]){const x=m.originX+((id%m.cols)+.5)*TEACHER_POLY_SIZE,z=m.originZ+(((id/m.cols)|0)+.5)*TEACHER_POLY_SIZE,d=(x-p.x)**2+(z-p.z)**2;if(d<bestD){bestD=d;best=id}}if(best<0)return false;p.x=m.originX+((best%m.cols)+.5)*TEACHER_POLY_SIZE;p.z=m.originZ+(((best/m.cols)|0)+.5)*TEACHER_POLY_SIZE;start=best;t.polyRoute=null;t.polyRouteIndex=0}
  let goal=requestedGoal,route=null;
- if(goal>=0&&start===goal){t.polyPrevious=-1;t.polyNext=-1;t.polyGoal=goal;t.polyRoute=null;t.polyRouteIndex=0;return glideTeacherTo(t,target.x,target.z,dt,speed)}
- if(t.polyRequestedGoal!==requestedGoal||t.polyVersion!==teacherPolyVersion||!t.polyRoute){
-  route=goal>=0?buildTeacherPolygonRoute(start,goal):null;
-  if(!route){const fallback=buildTeacherPolygonRouteToPoint(start,target.x,target.z);route=fallback.route;goal=fallback.goal;t.polyFallbackGoal=goal}
-  else t.polyFallbackGoal=-1;
-  t.polyGoal=goal;t.polyRequestedGoal=requestedGoal;t.polyVersion=teacherPolyVersion;t.polyRoute=route;t.polyRouteIndex=0;t.polyNext=-1;
+ if(goal>=0&&start===goal){t.polyPrevious=-1;t.polyNext=-1;t.polyGoal=goal;t.polyRoute=null;t.polyRouteIndex=0}
+ else{
+  if(t.polyRequestedGoal!==requestedGoal||t.polyVersion!==teacherPolyVersion||!t.polyRoute){route=goal>=0?buildTeacherPolygonRoute(start,goal):null;if(!route){const fallback=buildTeacherPolygonRouteToPoint(start,target.x,target.z);route=fallback.route;goal=fallback.goal;t.polyFallbackGoal=goal}else t.polyFallbackGoal=-1;t.polyGoal=goal;t.polyRequestedGoal=requestedGoal;t.polyVersion=teacherPolyVersion;t.polyRoute=route;t.polyRouteIndex=0;t.polyNext=-1}
+  route=t.polyRoute;if(!route||!route.length){if(t.trailGizmo)t.trailGizmo.line.visible=false;return false}
+  let index=t.polyRouteIndex||0,found=route.indexOf(start,index);if(found>index){index=found;t.polyRouteIndex=found}
+  if(index>=route.length-1){t.polyRoute=null;t.polyRouteIndex=0;route=null}
  }
- route=t.polyRoute;if(!route||!route.length)return false;
- let index=t.polyRouteIndex||0;
- const found=route.indexOf(start,index);
- if(found>index){index=found;t.polyRouteIndex=found}
- if(index>=route.length-1){
-  const gx=goal===requestedGoal?target.x:teacherPolyMap.originX+((goal%teacherPolyMap.cols)+.5)*TEACHER_POLY_SIZE;
-  const gz=goal===requestedGoal?target.z:teacherPolyMap.originZ+(((goal/teacherPolyMap.cols)|0)+.5)*TEACHER_POLY_SIZE;
-  return glideTeacherTo(t,gx,gz,dt,speed);
- }
- const from=route[index],next=route[index+1],portal=teacherPolygonPortal(from,next),dx=portal.x-p.x,dz=portal.z-p.z,d=Math.hypot(dx,dz);
- if(d<.025){t.polyRouteIndex=index+1;t.polyNext=-1;return true}
- const step=Math.min(speed*Math.max(0,dt),d),nx=p.x+dx/d*step,nz=p.z+dz/d*step;
- if(teacherPolyAt(nx,nz)<0){t.polyRoute=null;t.polyNext=-1;return false}
+ const trailPoints=[];if(route){const index=t.polyRouteIndex||0;for(let i=index;i<route.length-1;i++)trailPoints.push(teacherPolygonPortal(route[i],route[i+1]))}
+ const gx=goal===requestedGoal?target.x:teacherPolyMap.originX+((goal%teacherPolyMap.cols)+.5)*TEACHER_POLY_SIZE,gz=goal===requestedGoal?target.z:teacherPolyMap.originZ+(((goal/teacherPolyMap.cols)|0)+.5)*TEACHER_POLY_SIZE;trailPoints.push({x:gx,z:gz});
+ const guide=updateFPETrail(t,trailPoints).steeringTarget,dx=guide.x-p.x,dz=guide.z-p.z,d=Math.hypot(dx,dz);if(d<.025)return false;
+ const step=Math.min(speed*Math.max(0,dt),d),nx=p.x+dx/d*step,nz=p.z+dz/d*step;if(teacherPolyAt(nx,nz)<0)return false;
  p.x=nx;p.z=nz;const yaw=Math.atan2(dx,dz),delta=Math.atan2(Math.sin(yaw-t.root.rotation.y),Math.cos(yaw-t.root.rotation.y));t.root.rotation.y+=Math.max(-dt*8,Math.min(dt*8,delta));
- if(teacherPolyAt(p.x,p.z)===next)t.polyRouteIndex=Math.max(t.polyRouteIndex||0,index+1);
+ if(route){const current=teacherPolyAt(p.x,p.z),index=t.polyRouteIndex||0,found=route.indexOf(current,index);if(found>index)t.polyRouteIndex=found}
  return step>.001;
 }
 function glideTeacherTo(t,x,z,dt,speed){

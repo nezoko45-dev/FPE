@@ -174,7 +174,8 @@ function buildSimpleTrail(start,target){
 // Continuous trail geometry is the visible route and the actual steering source for every teacher and survivor.
 function updateFPETrail(agent,points){
  const p=agent.root.position;let trail=agent.trailGizmo;
- if(!trail){const geometry=new THREE.BufferGeometry(),material=new THREE.LineBasicMaterial({color:agent.key?0xff6b55:0x62e6b4,transparent:true,opacity:.92,depthTest:false}),line=new THREE.Line(geometry,material);line.renderOrder=30;scene.add(line);trail=agent.trailGizmo={line,steeringTarget:new THREE.Vector3()}}
+ if(!trail){const geometry=new THREE.BufferGeometry(),material=new THREE.LineBasicMaterial({color:agent.key?0xff6b55:0x62e6b4,transparent:true,opacity:.92,depthTest:false}),line=new THREE.Line(geometry,material);line.renderOrder=30;scene.add(line);trail=agent.trailGizmo={line,steeringTarget:new THREE.Vector3()};agent._trailGeometryDirty=true}
+ if(!agent._trailGeometryDirty&&elapsed<(trail.nextGeometryAt||0))return trail;
  const raw=[{x:p.x,z:p.z},...points],path=[new THREE.Vector3(raw[0].x,.16,raw[0].z)];
  const clear=(ax,az,bx,bz)=>{const n=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.12));for(let k=1;k<=n;k++){const q=k/n;if(!trailSegmentClear(ax,az,ax+(bx-ax)*q,az+(bz-az)*q))return false}return true};
  for(let i=1;i<raw.length-1;i++){const a=raw[i-1],c=raw[i],b=raw[i+1],cut=.24,entry={x:c.x+(a.x-c.x)*cut,z:c.z+(a.z-c.z)*cut},exit={x:c.x+(b.x-c.x)*cut,z:c.z+(b.z-c.z)*cut},arc=[];for(let j=1;j<=8;j++){const q=j/8,u=1-q;arc.push({x:u*u*entry.x+2*u*q*c.x+q*q*exit.x,z:u*u*entry.z+2*u*q*c.z+q*q*exit.z})}let safe=clear(path[path.length-1].x,path[path.length-1].z,entry.x,entry.z),last=entry;for(const q of arc){if(!safe||!clear(last.x,last.z,q.x,q.z)){safe=false;break}last=q}if(safe){path.push(new THREE.Vector3(entry.x,.16,entry.z));for(const q of arc)path.push(new THREE.Vector3(q.x,.16,q.z))}else path.push(new THREE.Vector3(c.x,.16,c.z))}
@@ -184,13 +185,24 @@ function updateFPETrail(agent,points){
  for(let i=0;i<count-1;i++){const ax=v.getX(i),az=v.getZ(i),bx=v.getX(i+1),bz=v.getZ(i+1),dx=bx-ax,dz=bz-az,l2=dx*dx+dz*dz,t=l2>1e-8?THREE.MathUtils.clamp(((p.x-ax)*dx+(p.z-az)*dz)/l2,0,1):0,px=ax+dx*t,pz=az+dz*t,d=(p.x-px)**2+(p.z-pz)**2;if(d<best){best=d;bestI=i;bestT=t}}
  let x=v.getX(bestI)+(v.getX(bestI+1)-v.getX(bestI))*bestT,z=v.getZ(bestI)+(v.getZ(bestI+1)-v.getZ(bestI))*bestT,look=1.15;
  for(let i=bestI;i<count-1;i++){let ax=v.getX(i),az=v.getZ(i),bx=v.getX(i+1),bz=v.getZ(i+1);if(i===bestI){ax=x;az=z}const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);if(len>=look){x=ax+dx/len*look;z=az+dz/len*look;look=0;break}look-=len;x=bx;z=bz}
- trail.steeringTarget.set(x,0,z);return trail;
+ trail.steeringTarget.set(x,0,z);trail.nextGeometryAt=elapsed+.12;agent._trailGeometryDirty=false;return trail;
 }
 function moveTrailAgent(t,target,dt,speed){
- const p=t.root.position,trailPoints=buildSimpleTrail(p,target),guide=updateFPETrail(t,trailPoints).steeringTarget;
- const dx=guide.x-p.x,dz=guide.z-p.z,d=Math.hypot(dx,dz);if(d<.025)return false;
- const step=Math.min(speed*Math.max(0,dt),d),nx=p.x+dx/d*step,nz=p.z+dz/d*step;
- if(!trailSegmentClear(p.x,p.z,nx,nz))return false;
+ const p=t.root.position;
+ let route=t._trailRoute;
+ const tx=target.x,tz=target.z,origin=t._trailRouteOrigin;
+ const rebuild=!route||elapsed>=(t._trailRepathAt||0)||!t._trailRouteTarget||Math.hypot(tx-t._trailRouteTarget.x,tz-t._trailRouteTarget.z)>.65||!origin||Math.hypot(p.x-origin.x,p.z-origin.z)>.7;
+ if(rebuild){route=buildSimpleTrail(p,target);t._trailRoute=route;t._trailRouteOrigin={x:p.x,z:p.z};t._trailRouteTarget={x:tx,z:tz};t._trailRepathAt=elapsed+.28;t._trailGeometryDirty=true}
+ const trailPoints=route.length?route:[{x:tx,z:tz}],guide=updateFPETrail(t,trailPoints).steeringTarget;
+ let dx=guide.x-p.x,dz=guide.z-p.z,d=Math.hypot(dx,dz);
+ if(d<.025)return false;
+ let step=Math.min(speed*Math.max(0,dt),d),nx=p.x+dx/d*step,nz=p.z+dz/d*step;
+ // A long look-ahead can cut across the inside of a curved corner. If blocked, follow the first clear trail leg.
+ if(!trailSegmentClear(p.x,p.z,nx,nz)){
+  const bend=trailPoints[0];dx=bend.x-p.x;dz=bend.z-p.z;d=Math.hypot(dx,dz);if(d<.025)return false;
+  step=Math.min(speed*Math.max(0,dt),d);nx=p.x+dx/d*step;nz=p.z+dz/d*step;
+  if(!trailSegmentClear(p.x,p.z,nx,nz))return false;
+ }
  p.x=nx;p.z=nz;const yaw=Math.atan2(dx,dz),delta=Math.atan2(Math.sin(yaw-t.root.rotation.y),Math.cos(yaw-t.root.rotation.y));
  t.root.rotation.y+=Math.max(-dt*8,Math.min(dt*8,delta));return step>.001;
 }

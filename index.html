@@ -314,21 +314,33 @@ function updateTeacherSensorScan(t,dt){
  ud.angle=(ud.angle-turnSpeed*Math.max(0,dt))%(Math.PI*2);
  if(ud.angle<0)ud.angle+=Math.PI*2;
  const hit=teacherSensorHit(p,ud.angle,30);
+ // Every desk/object touched by the rotating beam is remembered for steering.
+ ud.seenBoxes||(ud.seenBoxes=[]);
+ if(hit){const seen=ud.seenBoxes.find(entry=>entry.box===hit.box);if(seen)seen.lastSeen=elapsed;else ud.seenBoxes.push({box:hit.box,lastSeen:elapsed});}
+ ud.seenBoxes=ud.seenBoxes.filter(entry=>elapsed-entry.lastSeen<12);
  if(t.sensorGizmo){const pivot=t.sensorGizmo,beam=t.sensorBeam,tip=t.sensorHitGizmo,rayLength=30,dx=Math.sin(ud.angle),dz=Math.cos(ud.angle),direction=new THREE.Vector3(dx,0,dz);pivot.visible=teacherRayGizmosVisible;pivot.position.set(p.x,p.y+.85,p.z);pivot.rotation.set(0,0,0);beam.scale.set(1,rayLength,1);beam.position.set(dx*rayLength*.5,0,dz*rayLength*.5);beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction);beam.material.color.set(0x42e8ff);if(tip){tip.visible=teacherRayGizmosVisible;tip.position.set(dx*rayLength,0,dz*rayLength);tip.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction)}}
  return ud;
 }
 function moveTeacherSensor(t,target,dt,speed){
  const p=t.root.position,ud=t.sensor||(t.sensor={angle:Math.random()*Math.PI*2,direction:Math.random()<.5?1:-1,box:null,avoidPoint:null,boxSeenAt:0,lastProgressAt:elapsed,progressX:p.x,progressZ:p.z});
- const hit=teacherSensorHit(p,ud.angle,30);
- if(hit){
+ // Pick a recently scanned desk only when it blocks the direct route to the target.
+ const seenBoxes=ud.seenBoxes||[];
+ let selected=null,selectedScore=Infinity;
+ for(const entry of seenBoxes){
+  const b=entry.box,age=elapsed-entry.lastSeen;
+  if(age>12)continue;
+  const blocksRoute=!teacherSensorClear(p.x,p.z,target.x,target.z);
+  if(!blocksRoute)continue;
+  const cx=(b.min.x+b.max.x)*.5,cz=(b.min.z+b.max.z)*.5;
+  const distance=Math.hypot(cx-p.x,cz-p.z);
   const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
-  // Keep the 360 scan, but only latch onto obstacles in the forward half of travel.
-  if((hit.dx*tx+hit.dz*tz)/tl>-.15&&(!ud.box||ud.box===hit.box||hit.distance<1.6)){
-   if(!ud.box||ud.box===hit.box){
-    ud.box=hit.box;ud.boxSeenAt=elapsed;
-   }else if(hit.distance<1.6){ud.box=hit.box;ud.boxSeenAt=elapsed}
-  }
+  const along=((cx-p.x)*tx+(cz-p.z)*tz)/tl;
+  if(along<-.5)continue;
+  const score=distance+age*.35;
+  if(score<selectedScore){selectedScore=score;selected=b}
  }
+ if(selected&&ud.box!==selected){ud.box=selected;ud.boxSeenAt=elapsed;ud.avoidPoint=null;}
+ if(!selected&&ud.box&&elapsed-ud.boxSeenAt>12){ud.box=null;ud.avoidPoint=null;}
  // Remember the detected obstacle and select the safest corner that still makes progress.
  if(ud.box){
   const b=ud.box,pad=.95,corners=[

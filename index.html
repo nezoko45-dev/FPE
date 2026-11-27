@@ -285,65 +285,65 @@ function updateFPETrail(agent,points){
 }
 function fpePrimaryNavMove(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
- if(!target||speed<=0)return false;
- if(!fpeClippedNavRegions.length)return false;
+ if(!target||speed<=0||!fpeClippedNavRegions.length)return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.08)return false;
  const desired=Math.atan2(dx,dz);
  const old=ud.navDirection||{x:Math.sin(root.rotation.y),z:Math.cos(root.rotation.y)};
- const step=Math.min(Math.max(0,speed)*Math.min(Math.max(0,dt),.05),.18,distance);
- const look=Math.min(Math.max(1.2,speed*.55),Math.max(.55,distance));
- // Cache point-in-polygon results for this one movement decision. Check the
- // center plus four body-radius offsets, not a dense square grid at every sample.
+ const frameDt=Math.min(Math.max(dt,0),.05),step=Math.min(speed*frameDt,.14,distance);
+ const look=Math.min(Math.max(.85,speed*.48),Math.max(.35,distance));
  const cache=new Map();
- const inside=(x,z)=>{
-  const key=(Math.round(x*4)/4)+','+(Math.round(z*4)/4);
+ const inside=(x,z,radius)=>{
+  const key=Math.round(x*5)+','+Math.round(z*5)+','+radius;
   if(cache.has(key))return cache.get(key);
   let ok=fpeClippedNavInside(x,z);
-  if(ok){
-   const r=.32;
-   ok=fpeClippedNavInside(x+r,z)&&fpeClippedNavInside(x-r,z)&&fpeClippedNavInside(x,z+r)&&fpeClippedNavInside(x,z-r);
-  }
+  if(ok&&radius>0)ok=fpeClippedNavInside(x+radius,z)&&fpeClippedNavInside(x-radius,z)&&fpeClippedNavInside(x,z+radius)&&fpeClippedNavInside(x,z-radius);
   cache.set(key,ok);return ok;
  };
- const clear=(ax,az,bx,bz)=>{
-  const length=Math.hypot(bx-ax,bz-az),n=Math.max(2,Math.ceil(length/.28));
-  for(let i=0;i<=n;i++){const q=i/n;if(!inside(ax+(bx-ax)*q,az+(bz-az)*q))return false}
+ const clear=(ax,az,bx,bz,radius)=>{
+  const length=Math.hypot(bx-ax,bz-az),n=Math.max(2,Math.ceil(length/.16));
+  for(let i=0;i<=n;i++){const q=i/n;if(!inside(ax+(bx-ax)*q,az+(bz-az)*q,radius))return false}
   return true;
  };
- let best=null,bestScore=-Infinity;
- // A compact 17-heading fan keeps mesh steering responsive without thousands
- // of polygon queries per actor per frame.
- for(let i=-8;i<=8;i++){
-  const yaw=desired+i*(Math.PI/24),vx=Math.sin(yaw),vz=Math.cos(yaw);
-  const ex=p.x+vx*look,ez=p.z+vz*look;
-  if(!clear(p.x,p.z,ex,ez))continue;
-  const progress=distance-Math.hypot(target.x-ex,target.z-ez);
+ let best=null,bestScore=-Infinity,bestAngle=0;
+ // Full-circle heading search: narrow doorways and sharp turns may require
+ // choosing a direction more than 60 degrees away from the target.
+ for(let i=0;i<32;i++){
+  const angle=desired+i*(Math.PI*2/32),vx=Math.sin(angle),vz=Math.cos(angle);
+  if(!clear(p.x,p.z,p.x+vx*look,p.z+vz*look,.14))continue;
+  const progress=distance-Math.hypot(target.x-(p.x+vx*look),target.z-(p.z+vz*look));
   const momentum=vx*old.x+vz*old.z;
-  const score=progress*3.5+Math.cos(yaw-desired)*1.1+momentum*.7-Math.abs(i)*.002;
-  if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
+  const score=progress*3.4+Math.cos(angle-desired)*.85+momentum*.5;
+  if(score>bestScore){bestScore=score;best={x:vx,z:vz};bestAngle=angle}
  }
+ // Tight-corner recovery: shorten the probe and relax the body margin,
+ // while still requiring the center of every step to remain on the navmesh.
  if(!best){
-  for(const shortLook of [.8,.45]){
-   for(let i=-8;i<=8;i++){
-    const yaw=desired+i*(Math.PI/24),vx=Math.sin(yaw),vz=Math.cos(yaw);
-    if(!clear(p.x,p.z,p.x+vx*shortLook,p.z+vz*shortLook))continue;
-    const score=(vx*dx+vz*dz)/(distance||1)*3+vx*old.x+vz*old.z-Math.abs(i)*.002;
-    if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
+  for(const [shortLook,radius] of [[.55,.10],[.28,.06],[.14,0]]){
+   for(let i=0;i<32;i++){
+    const angle=desired+i*(Math.PI*2/32),vx=Math.sin(angle),vz=Math.cos(angle);
+    if(!clear(p.x,p.z,p.x+vx*shortLook,p.z+vz*shortLook,radius))continue;
+    const progress=vx*dx+vz*dz,continuity=vx*old.x+vz*old.z;
+    const score=progress/(distance||1)*2.5+continuity*.35;
+    if(score>bestScore){bestScore=score;best={x:vx,z:vz};bestAngle=angle}
    }
    if(best)break;
   }
  }
  if(!best){ud.navBlockedAt=elapsed;return false}
- const blend=1-Math.exp(-Math.min(Math.max(dt,0),.05)*8);
+ // Prefer the selected safe heading if smoothing would cut the corner.
+ const blend=1-Math.exp(-frameDt*10);
  let vx=old.x+(best.x-old.x)*blend,vz=old.z+(best.z-old.z)*blend,len=Math.hypot(vx,vz)||1;vx/=len;vz/=len;
- if(!clear(p.x,p.z,p.x+vx*step,p.z+vz*step)){vx=best.x;vz=best.z}
- const nx=p.x+vx*step,nz=p.z+vz*step;
- if(!clear(p.x,p.z,nx,nz)){ud.navBlockedAt=elapsed;return false}
- p.x=nx;p.z=nz;ud.navDirection={x:vx,z:vz};ud.navBlockedAt=0;
+ if(!clear(p.x,p.z,p.x+vx*step,p.z+vz*step,.08)){vx=best.x;vz=best.z}
+ let moveStep=step,nx=p.x+vx*moveStep,nz=p.z+vz*moveStep;
+ if(!clear(p.x,p.z,nx,nz,.06)){
+  moveStep=Math.min(step,.07);nx=p.x+vx*moveStep;nz=p.z+vz*moveStep;
+  if(!clear(p.x,p.z,nx,nz,0)){ud.navBlockedAt=elapsed;return false}
+ }
+ p.x=nx;p.z=nz;ud.navDirection={x:vx,z:vz};ud.navBlockedAt=0;ud.navLastProgressAt=elapsed;
  const yaw=Math.atan2(vx,vz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
- root.rotation.y+=Math.max(-Math.min(dt,.05)*9,Math.min(Math.min(dt,.05)*9,delta));
- return step>.001;
+ root.rotation.y+=Math.max(-frameDt*12,Math.min(frameDt*12,delta));
+ return moveStep>.001;
 }
 function moveTrailAgent(t,target,dt,speed){
  // Compatibility entry point: all FPE actors now steer from the clipped navmesh.

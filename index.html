@@ -21,6 +21,10 @@ const daySky=new THREE.Color(0x9ba8b9),nightSky=new THREE.Color(0x101323),sky=ne
 const mat=(color,roughness=.9)=>new THREE.MeshStandardMaterial({color,roughness});
 const floorMat=mat(0xb7b3a9),wallMat=mat(0xd8d3c7),trimMat=mat(0x68646a),deskMat=mat(0x76513a),paperMat=mat(0xf5edcf),oreoMat=mat(0x30251f),creamMat=mat(0xe8dfd2);
 const obstacles=[],steeringBounds=[],deskScoreBounds=[],items=[],survivors=[],teachers=[],lights=[],initialItems=[],itemRespawns=[];
+const fpeGlobalObstacleMap={cell:8,cells:new Map(),sourceCount:-1};
+function rebuildFPEGlobalObstacleMap(){const map=fpeGlobalObstacleMap;map.cells.clear();for(const box of steeringBounds){const contour={minX:box.min.x,maxX:box.max.x,minZ:box.min.z,maxZ:box.max.z},entry={box,contour};for(let ix=Math.floor(contour.minX/map.cell);ix<=Math.floor(contour.maxX/map.cell);ix++)for(let iz=Math.floor(contour.minZ/map.cell);iz<=Math.floor(contour.maxZ/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=steeringBounds.length}
+function queryFPEGlobalObstacleMap(x,z,radius=30){const map=fpeGlobalObstacleMap;if(map.sourceCount!==steeringBounds.length)rebuildFPEGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.box))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.box,e)}return [...found.values()]}
+function refreshFPEAgentMapMemory(agent){const p=agent.root.position,nearby=queryFPEGlobalObstacleMap(p.x,p.z,30);agent.seenBoxes||(agent.seenBoxes=[]);for(const entry of nearby){const old=agent.seenBoxes.find(e=>e.box===entry.box);if(old){old.lastSeen=elapsed;old.contour=entry.contour}else agent.seenBoxes.push({box:entry.box,lastSeen:elapsed,contour:entry.contour})}agent.seenBoxes=agent.seenBoxes.filter(e=>e.contour&&elapsed-e.lastSeen<12)}
 function box(x,y,z,w,h,d,m,solid=true,carveGroundScore=false){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=false;o.receiveShadow=false;scene.add(o);if(solid){const bounds=new THREE.Box3().setFromObject(o);obstacles.push(bounds);steeringBounds.push(bounds);if(carveGroundScore)deskScoreBounds.push(bounds);o.userData.avoidVector=true}return o}
 function wallBox(x,y,z,w,h,d){const o=box(x,y,z,w,h,d,wallMat,false);o.userData.avoidVector=true;o.userData.teacherIgnoreRaycast=true;/* Navigation deliberately ignores wall bounds so actors can pass through walls. */return o}
 const schoolWallEdges=new Set();
@@ -320,18 +324,11 @@ function teacherSensorClear(ax,az,bx,bz){
  return true;
 }
 function updateTeacherSensorScan(t,dt){
- const p=t.root.position,ud=t.sensor||(t.sensor={angle:0,direction:-1,box:null,avoidPoint:null,boxSeenAt:0,lastProgressAt:elapsed,progressX:p.x,progressZ:p.z});
- // Rotate continuously through every heading, counter-clockwise, without pausing or reversing.
- const turnSpeed=Math.PI*1.4;
- ud.direction=-1;
- ud.angle=(ud.angle-turnSpeed*Math.max(0,dt))%(Math.PI*2);
- if(ud.angle<0)ud.angle+=Math.PI*2;
- const hit=teacherSensorHit(p,ud.angle,30);
- // Every desk/object touched by the rotating beam is remembered for steering.
- ud.seenBoxes||(ud.seenBoxes=[]);
- if(hit){const b=hit.box,contour={minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z},seen=ud.seenBoxes.find(entry=>entry.box===b);if(seen){seen.lastSeen=elapsed;seen.contour=contour}else ud.seenBoxes.push({box:b,lastSeen:elapsed,contour});}
- ud.seenBoxes=ud.seenBoxes.filter(entry=>entry.contour&&elapsed-entry.lastSeen<12);
- if(t.sensorGizmo){const pivot=t.sensorGizmo,beam=t.sensorBeam,tip=t.sensorHitGizmo,rayLength=30,dx=Math.sin(ud.angle),dz=Math.cos(ud.angle),direction=new THREE.Vector3(dx,0,dz);pivot.visible=teacherRayGizmosVisible;pivot.position.set(p.x,p.y+.85,p.z);pivot.rotation.set(0,0,0);beam.scale.set(1,rayLength,1);beam.position.set(dx*rayLength*.5,0,dz*rayLength*.5);beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction);beam.material.color.set(0x42e8ff);if(tip){tip.visible=teacherRayGizmosVisible;tip.position.set(dx*rayLength,0,dz*rayLength);tip.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction)}}
+ // Teachers read the shared world-space obstacle map; no spinning beam or raycast.
+ const p=t.root.position,ud=t.sensor||(t.sensor={box:null,avoidPoint:null,lastProgressAt:elapsed,progressX:p.x,progressZ:p.z});
+ refreshFPEAgentMapMemory(t);
+ if(t.sensorGizmo)t.sensorGizmo.visible=false;
+ if(t.sensorHitGizmo)t.sensorHitGizmo.visible=false;
  return ud;
 }
 function rememberAgentFailedDirection(agent,yaw){agent.failedDirections||(agent.failedDirections=[]);const old=agent.failedDirections.find(e=>Math.abs(Math.atan2(Math.sin(e.yaw-yaw),Math.cos(e.yaw-yaw)))<.22);if(old)old.at=elapsed;else agent.failedDirections.push({yaw,at:elapsed});agent.failedDirections=agent.failedDirections.filter(e=>elapsed-e.at<5)}
@@ -441,6 +438,8 @@ function stepTeacher(t,dt){
  const moved=moveTeacherSensor(t,target,dt,t.speed);const state=distance<(t.animState==='run'?20:16)?'run':'walk';if(state!==t.animState){t.animState=state;teacherAnim(t,state)}if(!moved&&distance>1.8&&t.animState!=='idle'&&!t.trailGizmo){t.animState='idle';teacherAnim(t,'idle')}
 }
 function moveSurvivorTrail(s,target,dt,speed){
+ // Survivors consult the same shared obstacle map as teachers.
+ refreshFPEAgentMapMemory(s);
  // Survivor speeds are world-units per second; multiply by the frame delta exactly once.
  const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
  return moveTrailAgent(s,target,frameDt,speed);

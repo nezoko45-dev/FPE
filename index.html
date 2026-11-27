@@ -193,6 +193,8 @@ function moveTrailAgent(t,target,dt,speed){
  const tx=target.x,tz=target.z,origin=t._trailRouteOrigin;
  const rebuild=!route||elapsed>=(t._trailRepathAt||0)||!t._trailRouteTarget||Math.hypot(tx-t._trailRouteTarget.x,tz-t._trailRouteTarget.z)>.65||!origin||Math.hypot(p.x-origin.x,p.z-origin.z)>.7;
  if(rebuild){route=buildSimpleTrail(p,target);t._trailRoute=route;t._trailRouteOrigin={x:p.x,z:p.z};t._trailRouteTarget={x:tx,z:tz};t._trailRepathAt=elapsed+.28;t._trailGeometryDirty=true}
+ // Advance past completed bends so a cached curved route never steers back toward an old corner.
+ while(route.length>1&&Math.hypot(route[0].x-p.x,route[0].z-p.z)<.7){route.shift();t._trailGeometryDirty=true}
  const trailPoints=route.length?route:[{x:tx,z:tz}],guide=updateFPETrail(t,trailPoints).steeringTarget;
  let dx=guide.x-p.x,dz=guide.z-p.z,d=Math.hypot(dx,dz);
  if(d<.025)return false;

@@ -329,8 +329,8 @@ function updateTeacherSensorScan(t,dt){
  const hit=teacherSensorHit(p,ud.angle,30);
  // Every desk/object touched by the rotating beam is remembered for steering.
  ud.seenBoxes||(ud.seenBoxes=[]);
- if(hit){const seen=ud.seenBoxes.find(entry=>entry.box===hit.box);if(seen)seen.lastSeen=elapsed;else ud.seenBoxes.push({box:hit.box,lastSeen:elapsed});}
- ud.seenBoxes=ud.seenBoxes.filter(entry=>elapsed-entry.lastSeen<12);
+ if(hit){const b=hit.box,contour={minX:b.min.x,maxX:b.max.x,minZ:b.min.z,maxZ:b.max.z},seen=ud.seenBoxes.find(entry=>entry.box===b);if(seen){seen.lastSeen=elapsed;seen.contour=contour}else ud.seenBoxes.push({box:b,lastSeen:elapsed,contour});}
+ ud.seenBoxes=ud.seenBoxes.filter(entry=>entry.contour&&elapsed-entry.lastSeen<12);
  if(t.sensorGizmo){const pivot=t.sensorGizmo,beam=t.sensorBeam,tip=t.sensorHitGizmo,rayLength=30,dx=Math.sin(ud.angle),dz=Math.cos(ud.angle),direction=new THREE.Vector3(dx,0,dz);pivot.visible=teacherRayGizmosVisible;pivot.position.set(p.x,p.y+.85,p.z);pivot.rotation.set(0,0,0);beam.scale.set(1,rayLength,1);beam.position.set(dx*rayLength*.5,0,dz*rayLength*.5);beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction);beam.material.color.set(0x42e8ff);if(tip){tip.visible=teacherRayGizmosVisible;tip.position.set(dx*rayLength,0,dz*rayLength);tip.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction)}}
  return ud;
 }
@@ -342,11 +342,14 @@ function moveTeacherSensor(t,target,dt,speed){
  const seenBoxes=ud.seenBoxes||[];
  let selected=null,selectedScore=Infinity;
  for(const entry of seenBoxes){
-  const b=entry.box,age=elapsed-entry.lastSeen;
-  if(age>12)continue;
-  const blocksRoute=!teacherSensorClear(p.x,p.z,target.x,target.z);
+  const b=entry.contour,age=elapsed-entry.lastSeen;if(age>12)continue;
+  const tx=target.x-p.x,tz=target.z-p.z;let lo=0,hi=1,blocksRoute=true;
+  for(const [origin,delta,min,max] of [[p.x,tx,b.minX-.75,b.maxX+.75],[p.z,tz,b.minZ-.75,b.maxZ+.75]]){
+   if(Math.abs(delta)<1e-8){if(origin<min||origin>max){blocksRoute=false;break}}
+   else{let a=(min-origin)/delta,q=(max-origin)/delta;if(a>q){const t=a;a=q;q=t}lo=Math.max(lo,a);hi=Math.min(hi,q);if(hi<lo){blocksRoute=false;break}}
+  }
   if(!blocksRoute)continue;
-  const cx=(b.min.x+b.max.x)*.5,cz=(b.min.z+b.max.z)*.5;
+  const cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;
   const distance=Math.hypot(cx-p.x,cz-p.z);
   const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
   const along=((cx-p.x)*tx+(cz-p.z)*tz)/tl;
@@ -358,10 +361,10 @@ function moveTeacherSensor(t,target,dt,speed){
  if(!selected&&ud.box&&elapsed-ud.boxSeenAt>12){ud.box=null;ud.avoidPoint=null;}
  // Remember the detected obstacle and select the safest corner that still makes progress.
  if(ud.box){
-  const b=ud.box,pad=.95,corners=[
-   {x:b.min.x-pad,z:b.min.z-pad},{x:b.min.x-pad,z:b.max.z+pad},
-   {x:b.max.x+pad,z:b.min.z-pad},{x:b.max.x+pad,z:b.max.z+pad}
-  ];
+  const b=seenBoxes.find(entry=>entry.box===ud.box)?.contour,pad=.95,corners=b?[
+   {x:b.minX-pad,z:b.minZ-pad},{x:b.minX-pad,z:b.maxZ+pad},
+   {x:b.maxX+pad,z:b.minZ-pad},{x:b.maxX+pad,z:b.maxZ+pad}
+  ]:[];
   let chosen=null,best=Infinity;
   for(const c of corners){
    if(!teacherSensorClear(p.x,p.z,c.x,c.z))continue;
@@ -371,7 +374,7 @@ function moveTeacherSensor(t,target,dt,speed){
   }
   if(chosen)ud.avoidPoint=chosen;
   const reached=ud.avoidPoint&&Math.hypot(p.x-ud.avoidPoint.x,p.z-ud.avoidPoint.z)<.7;
-  const nearestX=Math.max(b.min.x,Math.min(p.x,b.max.x)),nearestZ=Math.max(b.min.z,Math.min(p.z,b.max.z));
+  const nearestX=Math.max(b?.minX??p.x,Math.min(p.x,b?.maxX??p.x)),nearestZ=Math.max(b?.minZ??p.z,Math.min(p.z,b?.maxZ??p.z));
   const clearOfBox=Math.hypot(p.x-nearestX,p.z-nearestZ)>1.15;
   if(reached&&clearOfBox){ud.box=null;ud.avoidPoint=null}
   else if(elapsed-ud.boxSeenAt>5&&!ud.avoidPoint){ud.box=null}

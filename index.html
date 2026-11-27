@@ -9,8 +9,45 @@
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}
 </script>
 <script type="module">
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js';
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js';import polygonClipping from 'https://esm.sh/polygon-clipping@0.15.7';
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/loaders/GLTFLoader.js';
+
+// Geometry-derived polygon-clipped navigation surface. Mesh triangles are projected
+// into X/Z, unioned, and subtracted from the floor footprint with polygon-clipping.
+let fpeClippedNavMesh=null,fpeClippedNavRegions=[],fpeClippedNavSignature='';
+function fpeClippedNavHull(points){
+ points.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],hi=[];
+ for(const p of points){while(lo.length>1&&cross(lo[lo.length-2],lo[lo.length-1],p)<=1e-7)lo.pop();lo.push(p)}
+ for(let i=points.length-1;i>=0;i--){const p=points[i];while(hi.length>1&&cross(hi[hi.length-2],hi[hi.length-1],p)<=1e-7)hi.pop();hi.push(p)}
+ lo.pop();hi.pop();return lo.concat(hi);
+}
+function fpeClippedNavFootprint(mesh){
+ mesh.updateMatrixWorld(true);const g=mesh.geometry;if(!g)return null;const pos=g.attributes.position;if(!pos)return null;const pts=[];
+ for(let i=0;i<pos.count;i++){const v=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(mesh.matrixWorld);pts.push([v.x,v.z])}
+ const hull=fpeClippedNavHull(pts);return hull.length>=3?[[...hull,hull[0]]]:null;
+}
+function fpeClippedNavBuild(){
+ const clips=[];
+ for(const source of fpeNavigationMeshes){const meshes=source.isObject3D?[source]:(source.meshes||source.children||[]);for(const m of meshes){if(!m?.isMesh)continue;const p=fpeClippedNavFootprint(m);if(p)clips.push(p)}}
+ const floor=({minX:-70,maxX:70,minZ:-70,maxZ:70});let regions=[[[[floor.minX,floor.minZ],[floor.maxX,floor.minZ],[floor.maxX,floor.maxZ],[floor.minX,floor.maxZ],[floor.minX,floor.minZ]]]];
+ if(clips.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
+ fpeClippedNavRegions=regions;
+ if(fpeClippedNavMesh){scene.remove(fpeClippedNavMesh);fpeClippedNavMesh.geometry.dispose()}
+ const positions=[],indices=[];let base=0;
+ for(const poly of regions){if(!poly.length)continue;const rings=poly.map(r=>r.slice(0,-1).map(p=>new THREE.Vector2(p[0],p[1])));if(rings[0].length<3)continue;
+  const flat=[...rings[0],...rings.slice(1).flat()];const tris=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
+  for(const p of flat)positions.push(p.x,.035,p.y);
+  for(const tri of tris)indices.push(base+tri[0],base+tri[1],base+tri[2]);base+=flat.length;
+ }
+ const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
+ fpeClippedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x35d69a,side:THREE.DoubleSide,transparent:true,opacity:.22,depthWrite:false}));fpeClippedNavMesh.name='Polygon-clipped navigation surface';fpeClippedNavMesh.userData.navigationSurface=true;fpeClippedNavMesh.visible=false;scene.add(fpeClippedNavMesh);
+ fpeClippedNavSignature=String(clips.length)+':'+positions.length;return fpeClippedNavRegions;
+}
+function fpeClippedNavInside(x,z){
+ for(const poly of fpeClippedNavRegions){let inside=false;const ring=poly[0];for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))inside=!inside}if(inside){let hole=false;for(let h=1;h<poly.length;h++){const r=poly[h];let hit=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const a=r[i],b=r[j];if(((a[1]>z)!==(b[1]>z))&&(x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]))hit=!hit}if(hit){hole=true;break}}if(!hole)return true}}
+ return false;
+}
+function fpeClippedNavSegmentClear(ax,az,bx,bz,pad=.35){const d=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(d/Math.max(.2,pad)));for(let i=0;i<=n;i++){const t=i/n;if(!fpeClippedNavInside(ax+(bx-ax)*t,az+(bz-az)*t))return false}return true;}
 const scene=new THREE.Scene();const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,260);camera.rotation.order='YXZ';
 const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.shadowMap.enabled=false;document.body.appendChild(renderer.domElement);
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);scene.add(sun);
@@ -21,10 +58,12 @@ const daySky=new THREE.Color(0x9ba8b9),nightSky=new THREE.Color(0x101323),sky=ne
 const mat=(color,roughness=.9)=>new THREE.MeshStandardMaterial({color,roughness});
 const floorMat=mat(0xb7b3a9),wallMat=mat(0xd8d3c7),trimMat=mat(0x68646a),deskMat=mat(0x76513a),paperMat=mat(0xf5edcf),oreoMat=mat(0x30251f),creamMat=mat(0xe8dfd2);
 const obstacles=[],steeringBounds=[],deskScoreBounds=[],items=[],survivors=[],teachers=[],lights=[],initialItems=[],itemRespawns=[];
+const fpeNavigationMeshes=[];
 const fpeGlobalObstacleMap={cell:8,cells:new Map(),sourceCount:-1};
-function rebuildFPEGlobalObstacleMap(){const map=fpeGlobalObstacleMap;map.cells.clear();for(const box of steeringBounds){const contour={minX:box.min.x,maxX:box.max.x,minZ:box.min.z,maxZ:box.max.z},entry={box,contour};for(let ix=Math.floor(contour.minX/map.cell);ix<=Math.floor(contour.maxX/map.cell);ix++)for(let iz=Math.floor(contour.minZ/map.cell);iz<=Math.floor(contour.maxZ/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=steeringBounds.length}
+function rebuildFPEGlobalObstacleMap(){const map=fpeGlobalObstacleMap;map.cells.clear();for(const box of steeringBounds){const contour={minX:box.min.x,maxX:box.max.x,minZ:box.min.z,maxZ:box.max.z},entry={box,contour};for(let ix=Math.floor(contour.minX/map.cell);ix<=Math.floor(contour.maxX/map.cell);ix++)for(let iz=Math.floor(contour.minZ/map.cell);iz<=Math.floor(contour.maxZ/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=steeringBounds.length;fpeClippedNavBuild()}
 function queryFPEGlobalObstacleMap(x,z,radius=30){const map=fpeGlobalObstacleMap;if(map.sourceCount!==steeringBounds.length)rebuildFPEGlobalObstacleMap();const found=new Map(),minX=Math.floor((x-radius)/map.cell),maxX=Math.floor((x+radius)/map.cell),minZ=Math.floor((z-radius)/map.cell),maxZ=Math.floor((z+radius)/map.cell);for(let ix=minX;ix<=maxX;ix++)for(let iz=minZ;iz<=maxZ;iz++)for(const e of map.cells.get(ix+','+iz)||[]){if(found.has(e.box))continue;const b=e.contour,cx=Math.max(b.minX,Math.min(x,b.maxX)),cz=Math.max(b.minZ,Math.min(z,b.maxZ));if(Math.hypot(cx-x,cz-z)<=radius)found.set(e.box,e)}return [...found.values()]}
 function fpeMapSegmentClear(ax,az,bx,bz,pad=.48){
+ if(fpeClippedNavRegions.length&&!fpeClippedNavSegmentClear(ax,az,bx,bz,Math.max(.2,pad)))return false;
  const mx=(ax+bx)*.5,mz=(az+bz)*.5,r=Math.hypot(bx-ax,bz-az)*.5+pad+.5;
  const entries=queryFPEGlobalObstacleMap(mx,mz,r);
  for(const entry of entries){const b=entry.contour,minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;let lo=0,hi=1;
@@ -37,7 +76,7 @@ function fpeMapSegmentClear(ax,az,bx,bz,pad=.48){
  return true;
 }
 function refreshFPEAgentMapMemory(agent){const p=agent.root.position,nearby=queryFPEGlobalObstacleMap(p.x,p.z,30);agent.seenBoxes||(agent.seenBoxes=[]);for(const entry of nearby){const old=agent.seenBoxes.find(e=>e.box===entry.box);if(old){old.lastSeen=elapsed;old.contour=entry.contour}else agent.seenBoxes.push({box:entry.box,lastSeen:elapsed,contour:entry.contour})}agent.seenBoxes=agent.seenBoxes.filter(e=>e.contour&&elapsed-e.lastSeen<12)}
-function box(x,y,z,w,h,d,m,solid=true,carveGroundScore=false){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=false;o.receiveShadow=false;scene.add(o);if(solid){const bounds=new THREE.Box3().setFromObject(o);obstacles.push(bounds);steeringBounds.push(bounds);if(carveGroundScore)deskScoreBounds.push(bounds);o.userData.avoidVector=true}return o}
+function box(x,y,z,w,h,d,m,solid=true,carveGroundScore=false){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=false;o.receiveShadow=false;scene.add(o);if(solid){const bounds=new THREE.Box3().setFromObject(o);obstacles.push(bounds);steeringBounds.push(bounds);bounds.mesh=o;fpeNavigationMeshes.push(o);if(carveGroundScore)deskScoreBounds.push(bounds);o.userData.avoidVector=true}return o}
 function wallBox(x,y,z,w,h,d){const o=box(x,y,z,w,h,d,wallMat,false);o.userData.avoidVector=true;o.userData.teacherIgnoreRaycast=true;/* Navigation deliberately ignores wall bounds so actors can pass through walls. */return o}
 const schoolWallEdges=new Set();
 function addSchoolWallEdge(axis,fixed,center){

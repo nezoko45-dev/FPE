@@ -301,7 +301,7 @@ function moveTeacherWithRays(t,target,dt,speed){
   const tangent=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).multiplyScalar(ud.wallFollowSide);
   // Bias slightly toward the target, but keep the wall tangent as the main direction.
   const candidates=[tangent.clone().lerp(toward,.12).normalize(),tangent.clone().lerp(toward,.24).normalize(),tangent];
-  const step=speed*frameDt,safe=dir=>teacherBoundsClear(p.x+dir.x*step,p.z+dir.z*step,.48)&&teacherBoundsClear(p.x+dir.x*step*2,p.z+dir.z*step*2,.48);
+  const step=speed*frameDt,safe=dir=>teacherBoundsClear(p.x+dir.x*step,p.z+dir.z*step,.28)&&teacherBoundsClear(p.x+dir.x*step*2,p.z+dir.z*step*2,.28);
   let chosen=candidates.find(safe);
   if(!chosen){
    ud.wallFollowSide*=-1;
@@ -320,7 +320,7 @@ function moveTeacherWithRays(t,target,dt,speed){
  if(!teacherBoundsClear(nx,nz,.48)){
   const tangent=ud.wallFollowNormal?new THREE.Vector3(-ud.wallFollowNormal.z,0,ud.wallFollowNormal.x).multiplyScalar(ud.wallFollowSide||1):toward;
   nx=p.x+tangent.x*step;nz=p.z+tangent.z*step;
-  if(!teacherBoundsClear(nx,nz,.48))return false;
+  if(!teacherBoundsClear(nx,nz,.28))return false;
   moveDirection=tangent;root.rotation.y=Math.atan2(tangent.x,tangent.z);
  }
  p.x=nx;p.z=nz;if(t.moveDir?.set)t.moveDir.set(moveDirection.x,0,moveDirection.z);return true;

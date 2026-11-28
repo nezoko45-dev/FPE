@@ -311,15 +311,24 @@ function moveTeacherWithRays(t,target,dt,speed){
  if(guidanceHit&&guidanceHit.face){
   const normal=guidanceHit.face.normal.clone().transformDirection(guidanceHit.object.matrixWorld).setY(0).normalize();
   if(normal.lengthSq()>.1){
-   if(ud.guidanceObstacle!==guidanceHit.object||!ud.guidanceSide){
-    const a=new THREE.Vector3(-normal.z,0,normal.x),b=a.clone().negate();
-    ud.guidanceSide=a.dot(toward)>=b.dot(toward)?1:-1;
+   const tangentA=new THREE.Vector3(-normal.z,0,normal.x);
+   const tangentB=tangentA.clone().negate();
+   // Keep the tangent that best matches the previous heading. Only choose
+   // a fresh side when entering obstacle guidance; never alternate sides
+   // merely because the ray hits a neighboring mesh or a different face.
+   if(!ud.guidanceSide){
+    const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:toward;
+    ud.guidanceSide=tangentA.dot(previous)>=tangentB.dot(previous)?1:-1;
+   }else{
+    const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:null;
+    if(previous&&tangentA.dot(previous)>tangentB.dot(previous)+.08)ud.guidanceSide=1;
+    else if(previous&&tangentB.dot(previous)>tangentA.dot(previous)+.08)ud.guidanceSide=-1;
    }
-   preferred.set(-normal.z*ud.guidanceSide,0,normal.x*ud.guidanceSide);
+   preferred.copy(ud.guidanceSide>0?tangentA:tangentB);
    ud.guidanceObstacle=guidanceHit.object;ud.guidanceNormal=normal.clone();
   }
  }else if(!guidanceHit){
-  // If the guidance ray is clear, steer back toward the selected target.
+  // Release the tangent lock only after the guidance ray is genuinely clear.
   ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
  }
  // Pick the best safe heading around the guidance direction; no additional rays.
@@ -329,7 +338,8 @@ function moveTeacherWithRays(t,target,dt,speed){
   const dir=preferred.clone().applyAxisAngle(new THREE.Vector3(0,1,0),angle).normalize();
   const nx=p.x+dir.x*step,nz=p.z+dir.z*step,fx=p.x+dir.x*step*2,fz=p.z+dir.z*step*2;
   if(!fpeMapSegmentClear(p.x,p.z,fx,fz,.34)||!teacherBoundsClear(nx,nz,.34))continue;
-  candidates.push({dir,score:dir.dot(preferred)*.68+dir.dot(toward)*.32});
+  const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:null;
+  candidates.push({dir,score:dir.dot(preferred)*.62+dir.dot(toward)*.18+(previous?dir.dot(previous)*.20:0)});
  }
  candidates.sort((a,b)=>b.score-a.score);
  let moveDirection=candidates[0]?.dir||null;

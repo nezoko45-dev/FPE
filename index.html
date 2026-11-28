@@ -165,10 +165,10 @@ function findOpenSchoolPoint(x,z,maxRadius=10){
 }
 
 // Simple continuous-line navigation: build a direct connection, then add only obstacle-corner bends when needed.
-function trailSegmentClear(ax,az,bx,bz){return fpeMapSegmentClear(ax,az,bx,bz,.48)}
+function trailSegmentClear(ax,az,bx,bz){return fpeMapSegmentClear(ax,az,bx,bz,.36)}
 function trailSegmentHitsBox(ax,az,bx,bz,box){
  const b=box.contour||{minX:box.min.x,maxX:box.max.x,minZ:box.min.z,maxZ:box.max.z};
- return !fpeMapSegmentClear(ax,az,bx,bz,.48) && (()=>{const entries=queryFPEGlobalObstacleMap((ax+bx)*.5,(az+bz)*.5,Math.hypot(bx-ax,bz-az)*.5+1);return entries.some(e=>e.contour===b||e.box===box|| (e.contour.minX===b.minX&&e.contour.maxX===b.maxX&&e.contour.minZ===b.minZ&&e.contour.maxZ===b.maxZ))})();
+ return !fpeMapSegmentClear(ax,az,bx,bz,.36) && (()=>{const entries=queryFPEGlobalObstacleMap((ax+bx)*.5,(az+bz)*.5,Math.hypot(bx-ax,bz-az)*.5+1);return entries.some(e=>e.contour===b||e.box===box|| (e.contour.minX===b.minX&&e.contour.maxX===b.maxX&&e.contour.minZ===b.minZ&&e.contour.maxZ===b.maxZ))})();
 }
 function buildSimpleTrail(start,target){
  const points=[{x:start.x,z:start.z},{x:target.x,z:target.z}];
@@ -271,61 +271,90 @@ function chooseTeacherTrailGoal(t){
 const teacherTargetRaycaster=new THREE.Raycaster(),teacherWallRaycaster=new THREE.Raycaster();
 function updateTeacherRayLine(line,a,b){if(!line)return;line.geometry.setFromPoints([a,b]);line.visible=teacherRayGizmosVisible}
 function teacherBoundsClear(x,z,radius=.55){for(const b of steeringBounds)if(x>b.min.x-radius&&x<b.max.x+radius&&z>b.min.z-radius&&z<b.max.z+radius)return false;return true}
+function recoverAgentFromObstacle(p,radius=.34){
+ let x=p.x,z=p.z;
+ // If an actor has already drifted into an expanded obstacle, move it to the
+ // nearest free edge before choosing its next steering direction.
+ for(let pass=0;pass<10;pass++){
+  let changed=false;
+  for(const b of steeringBounds){
+   const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
+   if(x>minX&&x<maxX&&z>minZ&&z<maxZ){
+    const exits=[{d:x-minX,axis:'x',v:minX-.025},{d:maxX-x,axis:'x',v:maxX+.025},{d:z-minZ,axis:'z',v:minZ-.025},{d:maxZ-z,axis:'z',v:maxZ+.025}].sort((a,b)=>a.d-b.d);
+    if(exits[0].axis==='x')x=exits[0].v;else z=exits[0].v;
+    changed=true;
+   }
+  }
+  if(!changed)break;
+ }
+ if(teacherBoundsClear(x,z,radius)){p.x=x;p.z=z;return true}
+ return false;
+}
 function moveTeacherWithRays(t,target,dt,speed){
  const root=t.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0)return false;
+ recoverAgentFromObstacle(p,.34);
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.12)return false;
- const origin=new THREE.Vector3(p.x,1.15,p.z),toward=new THREE.Vector3(dx/distance,0,dz/distance);
- // Ray 1: look directly toward the target.
- teacherTargetRaycaster.set(origin,toward);teacherTargetRaycaster.far=distance;
+ const origin=new THREE.Vector3(p.x,.65,p.z),toward=new THREE.Vector3(dx/distance,0,dz/distance);
+ // Target ray intersects desk bodies as well as full-height walls.
+ teacherTargetRaycaster.set(origin,toward);teacherTargetRaycaster.far=Math.max(.2,distance);
  const targetHit=teacherTargetRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
  updateTeacherRayLine(t.targetLine,origin,targetHit?targetHit.point:origin.clone().addScaledVector(toward,Math.min(distance,22)));
  let wallObstacle=ud.wallFollowObstacle||null,wallNormal=ud.wallFollowNormal||null,wallHit=null;
- // Ray 2: once a wall is acquired, keep probing into that same wall instead of
- // selecting a different nearby AABB every frame.
  if(targetHit){
   wallObstacle=targetHit.object;
   if(targetHit.face)wallNormal=targetHit.face.normal.clone().transformDirection(targetHit.object.matrixWorld).setY(0).normalize();
  }
- if(wallObstacle&&wallNormal){
-  const intoWall=wallNormal.clone().negate();
-  teacherWallRaycaster.set(origin,intoWall);teacherWallRaycaster.far=2.4;
+ if(wallObstacle&&wallNormal&&wallNormal.lengthSq()>.1){
+  teacherWallRaycaster.set(origin,wallNormal.clone().negate());teacherWallRaycaster.far=2.8;
   wallHit=teacherWallRaycaster.intersectObject(wallObstacle,false)[0]||null;
-  if(wallHit&&wallHit.face)wallNormal=wallHit.face.normal.clone().transformDirection(wallHit.object.matrixWorld).setY(0).normalize();
-  else if(!targetHit){wallObstacle=null;wallNormal=null}
+  if(wallHit&&wallHit.face){
+   const n=wallHit.face.normal.clone().transformDirection(wallHit.object.matrixWorld).setY(0).normalize();
+   if(n.lengthSq()>.1)wallNormal=n;
+  }else if(!targetHit){wallObstacle=null;wallNormal=null}
  }
- updateTeacherRayLine(t.wallLine,origin,wallHit?wallHit.point:origin.clone().addScaledVector(wallNormal?wallNormal.clone().negate():toward,2.4));
- let moveDirection=toward.clone();
- if(wallObstacle&&wallNormal){
+ updateTeacherRayLine(t.wallLine,origin,wallHit?wallHit.point:origin.clone().addScaledVector(wallNormal&&wallNormal.lengthSq()>.1?wallNormal.clone().negate():toward,2.8));
+ let preferred=toward.clone();
+ if(wallObstacle&&wallNormal&&wallNormal.lengthSq()>.1){
   if(ud.wallFollowObstacle!==wallObstacle||!ud.wallFollowSide){
    const a=new THREE.Vector3(-wallNormal.z,0,wallNormal.x),b=a.clone().negate();
    ud.wallFollowSide=a.dot(toward)>=b.dot(toward)?1:-1;
   }
-  const tangent=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).multiplyScalar(ud.wallFollowSide);
-  // Bias slightly toward the target, but keep the wall tangent as the main direction.
-  const candidates=[tangent.clone().lerp(toward,.12).normalize(),tangent.clone().lerp(toward,.24).normalize(),tangent];
-  const step=speed*frameDt,safe=dir=>teacherBoundsClear(p.x+dir.x*step,p.z+dir.z*step,.28)&&teacherBoundsClear(p.x+dir.x*step*2,p.z+dir.z*step*2,.28);
-  let chosen=candidates.find(safe);
-  if(!chosen){
-   ud.wallFollowSide*=-1;
-   const around=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).multiplyScalar(ud.wallFollowSide);
-   chosen=[around.clone().lerp(toward,.12).normalize(),around].find(safe);
-  }
-  moveDirection=chosen||tangent;
+  preferred.set(-wallNormal.z*ud.wallFollowSide,0,wallNormal.x*ud.wallFollowSide);
   ud.wallFollowObstacle=wallObstacle;ud.wallFollowNormal=wallNormal.clone();
  }else{
   ud.wallFollowObstacle=null;ud.wallFollowNormal=null;ud.wallFollowSide=0;
  }
- // Move along the selected steering vector immediately; rotation is visual only.
+ // Search a fan around the wall tangent (or target heading). This lets agents
+ // round desk corners and wall ends instead of repeatedly trying one blocked tangent.
+ const angles=[0,-.3,.3,-.6,.6,-.9,.9,-1.2,1.2,-1.57,1.57,-1.95,1.95,2.35,-2.35,Math.PI];
+ const step=Math.max(.001,speed*frameDt),candidates=[];
+ for(const a of angles){
+  const dir=preferred.clone().applyAxisAngle(new THREE.Vector3(0,1,0),a).normalize();
+  const ex=p.x+dir.x*step,ez=p.z+dir.z*step;
+  const farX=p.x+dir.x*step*2,farZ=p.z+dir.z*step*2;
+  if(!fpeMapSegmentClear(p.x,p.z,farX,farZ,.34)||!teacherBoundsClear(ex,ez,.34))continue;
+  const score=dir.dot(preferred)*.72+dir.dot(toward)*.28;
+  candidates.push({dir,score});
+ }
+ candidates.sort((a,b)=>b.score-a.score);
+ let moveDirection=candidates[0]?.dir||null;
+ if(!moveDirection){
+  // Last-resort escape scan: choose the clearest direction around the actor.
+  let best=-Infinity;
+  for(let i=0;i<32;i++){
+   const a=i/32*Math.PI*2,dir=new THREE.Vector3(Math.sin(a),0,Math.cos(a));
+   const ex=p.x+dir.x*step,ez=p.z+dir.z*step;
+   if(!fpeMapSegmentClear(p.x,p.z,ex,ez,.30)||!teacherBoundsClear(ex,ez,.30))continue;
+   const score=dir.dot(toward);
+   if(score>best){best=score;moveDirection=dir}
+  }
+ }
+ if(!moveDirection)return false;
  const desired=Math.atan2(moveDirection.x,moveDirection.z),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.5*frameDt,5.5*frameDt);
- const step=speed*frameDt;let nx=p.x+moveDirection.x*step,nz=p.z+moveDirection.z*step;
- if(!teacherBoundsClear(nx,nz,.48)){
-  const tangent=ud.wallFollowNormal?new THREE.Vector3(-ud.wallFollowNormal.z,0,ud.wallFollowNormal.x).multiplyScalar(ud.wallFollowSide||1):toward;
-  nx=p.x+tangent.x*step;nz=p.z+tangent.z*step;
-  if(!teacherBoundsClear(nx,nz,.28))return false;
-  moveDirection=tangent;root.rotation.y=Math.atan2(tangent.x,tangent.z);
- }
+ const nx=p.x+moveDirection.x*step,nz=p.z+moveDirection.z*step;
+ if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.34)||!teacherBoundsClear(nx,nz,.34))return false;
  p.x=nx;p.z=nz;if(t.moveDir?.set)t.moveDir.set(moveDirection.x,0,moveDirection.z);return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherWithRays(t,target,dt,speed)}

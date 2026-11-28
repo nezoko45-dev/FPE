@@ -304,7 +304,7 @@ function moveTeacherWithRays(t,target,dt,speed){
  // current steering heading and supplies a surface normal when an obstacle is near.
  let guidance=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection.clone().setY(0).normalize():toward.clone();
  if(!guidance.lengthSq())guidance.copy(toward);
- teacherWallRaycaster.set(origin,guidance);teacherWallRaycaster.far=2.8;
+ teacherWallRaycaster.set(origin,guidance);teacherWallRaycaster.far=Infinity;
  const guidanceHit=teacherWallRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
  updateTeacherRayLine(t.wallLine,origin,guidanceHit?guidanceHit.point:origin.clone().addScaledVector(guidance,2.8));
  let preferred=toward.clone();

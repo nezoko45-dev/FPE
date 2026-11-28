@@ -300,15 +300,22 @@ function moveTeacherWithRays(t,target,dt,speed){
  teacherTargetRaycaster.set(origin,toward);teacherTargetRaycaster.far=Math.max(.2,distance);
  const targetHit=teacherTargetRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
  updateTeacherRayLine(t.targetLine,origin,targetHit?targetHit.point:origin.clone().addScaledVector(toward,Math.min(distance,22)));
- // Ray 2 is exclusively the local guidance sensor. It looks along the agent's
- // current steering heading and supplies a surface normal when an obstacle is near.
- let guidance=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection.clone().setY(0).normalize():toward.clone();
+ // Ray 2 always points toward the nearest wall/desk surface around this actor.
+ // Find the closest point on the obstacle bounds, then cast the single guidance
+ // ray directly at that surface (the ray itself remains unlimited in range).
+ let nearestSurface=null,nearestDistance=Infinity;
+ for(const b of steeringBounds){
+  const sx=THREE.MathUtils.clamp(p.x,b.min.x,b.max.x),sz=THREE.MathUtils.clamp(p.z,b.min.z,b.max.z);
+  const ox=sx-p.x,oz=sz-p.z,d=Math.hypot(ox,oz);
+  if(d>.015&&d<nearestDistance){nearestDistance=d;nearestSurface=new THREE.Vector3(sx,.65,sz)}
+ }
+ let guidance=nearestSurface?nearestSurface.clone().sub(origin).setY(0).normalize():toward.clone();
  if(!guidance.lengthSq())guidance.copy(toward);
  teacherWallRaycaster.set(origin,guidance);teacherWallRaycaster.far=Infinity;
  const guidanceHit=teacherWallRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
- updateTeacherRayLine(t.wallLine,origin,guidanceHit?guidanceHit.point:origin.clone().addScaledVector(guidance,2.8));
+ updateTeacherRayLine(t.wallLine,origin,guidanceHit?guidanceHit.point:(nearestSurface||origin.clone().addScaledVector(guidance,2.8)));
  let preferred=toward.clone();
- if(guidanceHit&&guidanceHit.face){
+ if(guidanceHit&&guidanceHit.face&&nearestDistance<=3.5){
   const normal=guidanceHit.face.normal.clone().transformDirection(guidanceHit.object.matrixWorld).setY(0).normalize();
   if(normal.lengthSq()>.1){
    const tangentA=new THREE.Vector3(-normal.z,0,normal.x);
@@ -327,8 +334,9 @@ function moveTeacherWithRays(t,target,dt,speed){
    preferred.copy(ud.guidanceSide>0?tangentA:tangentB);
    ud.guidanceObstacle=guidanceHit.object;ud.guidanceNormal=normal.clone();
   }
- }else if(!guidanceHit){
-  // Release the tangent lock only after the guidance ray is genuinely clear.
+ }else if(!guidanceHit||nearestDistance>3.5){
+  // The ray still points at the nearest obstacle at any distance, but tangent
+  // following only engages when close enough to actually navigate around it.
   ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
  }
  // Pick the best safe heading around the guidance direction; no additional rays.

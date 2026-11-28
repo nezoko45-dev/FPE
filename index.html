@@ -296,61 +296,45 @@ function moveTeacherWithRays(t,target,dt,speed){
  recoverAgentFromObstacle(p,.34);
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.12)return false;
  const origin=new THREE.Vector3(p.x,.65,p.z),toward=new THREE.Vector3(dx/distance,0,dz/distance);
- // Target ray intersects desk bodies as well as full-height walls.
+ // Ray 1 is exclusively for target alignment / line of sight.
  teacherTargetRaycaster.set(origin,toward);teacherTargetRaycaster.far=Math.max(.2,distance);
  const targetHit=teacherTargetRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
  updateTeacherRayLine(t.targetLine,origin,targetHit?targetHit.point:origin.clone().addScaledVector(toward,Math.min(distance,22)));
- let wallObstacle=ud.wallFollowObstacle||null,wallNormal=ud.wallFollowNormal||null,wallHit=null;
- if(targetHit){
-  wallObstacle=targetHit.object;
-  if(targetHit.face)wallNormal=targetHit.face.normal.clone().transformDirection(targetHit.object.matrixWorld).setY(0).normalize();
- }
- if(wallObstacle&&wallNormal&&wallNormal.lengthSq()>.1){
-  teacherWallRaycaster.set(origin,wallNormal.clone().negate());teacherWallRaycaster.far=2.8;
-  wallHit=teacherWallRaycaster.intersectObject(wallObstacle,false)[0]||null;
-  if(wallHit&&wallHit.face){
-   const n=wallHit.face.normal.clone().transformDirection(wallHit.object.matrixWorld).setY(0).normalize();
-   if(n.lengthSq()>.1)wallNormal=n;
-  }else if(!targetHit){wallObstacle=null;wallNormal=null}
- }
- updateTeacherRayLine(t.wallLine,origin,wallHit?wallHit.point:origin.clone().addScaledVector(wallNormal&&wallNormal.lengthSq()>.1?wallNormal.clone().negate():toward,2.8));
+ // Ray 2 is exclusively the local guidance sensor. It looks along the agent's
+ // current steering heading and supplies a surface normal when an obstacle is near.
+ let guidance=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection.clone().setY(0).normalize():toward.clone();
+ if(!guidance.lengthSq())guidance.copy(toward);
+ teacherWallRaycaster.set(origin,guidance);teacherWallRaycaster.far=2.8;
+ const guidanceHit=teacherWallRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
+ updateTeacherRayLine(t.wallLine,origin,guidanceHit?guidanceHit.point:origin.clone().addScaledVector(guidance,2.8));
  let preferred=toward.clone();
- if(wallObstacle&&wallNormal&&wallNormal.lengthSq()>.1){
-  if(ud.wallFollowObstacle!==wallObstacle||!ud.wallFollowSide){
-   const a=new THREE.Vector3(-wallNormal.z,0,wallNormal.x),b=a.clone().negate();
-   ud.wallFollowSide=a.dot(toward)>=b.dot(toward)?1:-1;
+ if(guidanceHit&&guidanceHit.face){
+  const normal=guidanceHit.face.normal.clone().transformDirection(guidanceHit.object.matrixWorld).setY(0).normalize();
+  if(normal.lengthSq()>.1){
+   if(ud.guidanceObstacle!==guidanceHit.object||!ud.guidanceSide){
+    const a=new THREE.Vector3(-normal.z,0,normal.x),b=a.clone().negate();
+    ud.guidanceSide=a.dot(toward)>=b.dot(toward)?1:-1;
+   }
+   preferred.set(-normal.z*ud.guidanceSide,0,normal.x*ud.guidanceSide);
+   ud.guidanceObstacle=guidanceHit.object;ud.guidanceNormal=normal.clone();
   }
-  preferred.set(-wallNormal.z*ud.wallFollowSide,0,wallNormal.x*ud.wallFollowSide);
-  ud.wallFollowObstacle=wallObstacle;ud.wallFollowNormal=wallNormal.clone();
- }else{
-  ud.wallFollowObstacle=null;ud.wallFollowNormal=null;ud.wallFollowSide=0;
+ }else if(!guidanceHit){
+  // If the guidance ray is clear, steer back toward the selected target.
+  ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
  }
- // Search a fan around the wall tangent (or target heading). This lets agents
- // round desk corners and wall ends instead of repeatedly trying one blocked tangent.
- const angles=[0,-.3,.3,-.6,.6,-.9,.9,-1.2,1.2,-1.57,1.57,-1.95,1.95,2.35,-2.35,Math.PI];
+ // Pick the best safe heading around the guidance direction; no additional rays.
+ const angles=[0,-.28,.28,-.56,.56,-.84,.84,-1.12,1.12,-1.4,1.4,-1.7,1.7,-2.05,2.05,2.45,-2.45,Math.PI];
  const step=Math.max(.001,speed*frameDt),candidates=[];
- for(const a of angles){
-  const dir=preferred.clone().applyAxisAngle(new THREE.Vector3(0,1,0),a).normalize();
-  const ex=p.x+dir.x*step,ez=p.z+dir.z*step;
-  const farX=p.x+dir.x*step*2,farZ=p.z+dir.z*step*2;
-  if(!fpeMapSegmentClear(p.x,p.z,farX,farZ,.34)||!teacherBoundsClear(ex,ez,.34))continue;
-  const score=dir.dot(preferred)*.72+dir.dot(toward)*.28;
-  candidates.push({dir,score});
+ for(const angle of angles){
+  const dir=preferred.clone().applyAxisAngle(new THREE.Vector3(0,1,0),angle).normalize();
+  const nx=p.x+dir.x*step,nz=p.z+dir.z*step,fx=p.x+dir.x*step*2,fz=p.z+dir.z*step*2;
+  if(!fpeMapSegmentClear(p.x,p.z,fx,fz,.34)||!teacherBoundsClear(nx,nz,.34))continue;
+  candidates.push({dir,score:dir.dot(preferred)*.68+dir.dot(toward)*.32});
  }
  candidates.sort((a,b)=>b.score-a.score);
  let moveDirection=candidates[0]?.dir||null;
- if(!moveDirection){
-  // Last-resort escape scan: choose the clearest direction around the actor.
-  let best=-Infinity;
-  for(let i=0;i<32;i++){
-   const a=i/32*Math.PI*2,dir=new THREE.Vector3(Math.sin(a),0,Math.cos(a));
-   const ex=p.x+dir.x*step,ez=p.z+dir.z*step;
-   if(!fpeMapSegmentClear(p.x,p.z,ex,ez,.30)||!teacherBoundsClear(ex,ez,.30))continue;
-   const score=dir.dot(toward);
-   if(score>best){best=score;moveDirection=dir}
-  }
- }
  if(!moveDirection)return false;
+ ud.guidanceDirection=moveDirection.clone();
  const desired=Math.atan2(moveDirection.x,moveDirection.z),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.5*frameDt,5.5*frameDt);
  const nx=p.x+moveDirection.x*step,nz=p.z+moveDirection.z*step;

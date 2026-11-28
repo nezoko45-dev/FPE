@@ -72,7 +72,7 @@ function fpeClippedNavBuild(){
  let regions=floorPolys.length?polygonClipping.union(...floorPolys):[];
  if(clips.length&&regions.length){const merged=polygonClipping.union(...clips);regions=polygonClipping.difference(regions,merged)}
  fpeClippedNavRegions=regions;
- if(fpeClippedNavMesh){scene.remove(fpeClippedNavMesh);fpeClippedNavMesh.geometry.dispose()}
+ if(fpeClippedNavMesh){scene.remove(fpeClippedNavMesh);fpeClippedNavMesh.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material.dispose()}})}
  const positions=[],indices=[];let base=0;
  for(const poly of regions){
   if(!poly.length)continue;
@@ -94,7 +94,10 @@ function fpeClippedNavBuild(){
   base+=flat.length;
  }
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setIndex(indices);geo.computeVertexNormals();
- fpeClippedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x35d69a,side:THREE.DoubleSide,transparent:true,opacity:.22,depthWrite:false}));fpeClippedNavMesh.name='Polygon-clipped navigation surface';fpeClippedNavMesh.userData.navigationSurface=true;fpeClippedNavMesh.visible=fpeClippedNavGizmosVisible;scene.add(fpeClippedNavMesh);
+ const navGroup=new THREE.Group();navGroup.name='Polygon-clipped triangulated navigation mesh';
+ const fill=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x35d69a,side:THREE.DoubleSide,transparent:true,opacity:.2,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));fill.userData.navigationSurface=true;fill.renderOrder=19;navGroup.add(fill);
+ const edges=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x72f0bc,side:THREE.DoubleSide,transparent:true,opacity:.82,wireframe:true,depthTest:false}));edges.userData.navigationTriangleEdges=true;edges.renderOrder=22;navGroup.add(edges);
+ fpeClippedNavMesh=navGroup;fpeClippedNavMesh.visible=fpeClippedNavGizmosVisible;scene.add(fpeClippedNavMesh);
  fpeClippedNavSignature=String(clips.length)+':'+positions.length;return fpeClippedNavRegions;
 }
 function fpeClippedNavInside(x,z){

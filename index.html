@@ -480,14 +480,83 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
   }
   return true;
  }
+ function fpeSameNavPoint(a,b){return Math.abs(a.x-b.x)<1e-5&&Math.abs(a.z-b.z)<1e-5}
+ function fpeNavTriangleHasEdge(tri,a,b){
+  let hasA=false,hasB=false;
+  for(const v of tri.v){if(fpeSameNavPoint(v,a))hasA=true;if(fpeSameNavPoint(v,b))hasB=true}
+  return hasA&&hasB;
+ }
+ function fpeBuildNavmeshEdgePath(start,target){
+  ensureFPENavmesh();
+  const origin={x:start.x,z:start.z},destination={x:target.x,z:target.z};
+  const from=fpeFindTriangle(origin.x,origin.z);if(!from)return null;
+  let routeEnd=destination,to=fpeFindTriangle(destination.x,destination.z),offMesh=!to;
+  if(offMesh){
+   let edge=null,best=Infinity;
+   for(const r of [.3,.5,.75,1,1.4,1.9,2.5,3.2]){
+    for(let i=0;i<24;i++){
+     const angle=i*Math.PI/12,q={x:destination.x+Math.cos(angle)*r,z:destination.z+Math.sin(angle)*r};
+     if(!fpeFindTriangle(q.x,q.z)||!teacherBoundsClear(q.x,q.z,.015))continue;
+     if(!fpeMapSegmentClear(q.x,q.z,destination.x,destination.z,.015))continue;
+     const d=Math.hypot(q.x-destination.x,q.z-destination.z);
+     if(d<best){best=d;edge=q}
+    }
+    if(edge)break;
+   }
+   if(!edge)return null;
+   routeEnd=edge;to=fpeFindTriangle(edge.x,edge.z);
+  }
+  if(!to)return null;
+  const route=fpeTriRoute(from,to);if(!route)return null;
+  if(route.length===1){
+   const direct=[origin,routeEnd];
+   if(!fpeNarrowCorridorPathClear(direct))return null;
+   if(offMesh)direct.push(destination);
+   direct.edgeFollow=true;return direct;
+  }
+  const portals=[];
+  for(let i=0;i<route.length-1;i++){
+   const link=route[i].links.find(q=>q.to===route[i+1].id);
+   if(!link)return null;
+   portals.push(link.portal);
+  }
+  // Choose portal endpoints so every segment between portals is an actual
+  // edge of the intervening triangle, rather than a straight shortcut.
+  let costs=portals[0].map(v=>Math.hypot(v.x-origin.x,v.z-origin.z));
+  const parents=[];
+  for(let k=1;k<portals.length;k++){
+   const nextCosts=[Infinity,Infinity],parent=[-1,-1],middle=route[k];
+   for(let j=0;j<2;j++)for(let i=0;i<2;i++){
+    const a=portals[k-1][i],b=portals[k][j];
+    if(!fpeNavTriangleHasEdge(middle,a,b))continue;
+    const candidate=costs[i]+Math.hypot(b.x-a.x,b.z-a.z);
+    if(candidate<nextCosts[j]){nextCosts[j]=candidate;parent[j]=i}
+   }
+   if(!Number.isFinite(nextCosts[0])&&!Number.isFinite(nextCosts[1]))return null;
+   parents.push(parent);costs=nextCosts;
+  }
+  let last=0,best=Infinity;
+  for(let i=0;i<2;i++){const v=portals[portals.length-1][i],score=costs[i]+Math.hypot(routeEnd.x-v.x,routeEnd.z-v.z);if(score<best){best=score;last=i}}
+  const chosen=new Array(portals.length);chosen[chosen.length-1]=last;
+  for(let k=parents.length-1;k>=0;k--)chosen[k]=parents[k][chosen[k+1]];
+  const path=[origin];
+  for(let k=0;k<portals.length;k++){
+   const v=portals[k][chosen[k]];
+   if(!fpeSameNavPoint(path[path.length-1],v))path.push({x:v.x,z:v.z});
+  }
+  if(!fpeSameNavPoint(path[path.length-1],routeEnd))path.push(routeEnd);
+  if(offMesh)path.push(destination);
+  if(!fpeNarrowCorridorPathClear(path))return null;
+  path.edgeFollow=true;
+  return path;
+ }
  function buildTeacherCorridorCurve(start,target){
   ensureFPENavmesh();
   const a={x:start.x,z:start.z},b={x:target.x,z:target.z};
-  // Teachers take the straight route only when it is physically clear and
-  // continuously walkable. If blocked, the shared builder finds a connected
-  // triangle corridor and funnels through its opening.
+  // Direct pursuit while clear; once blocked, trace the connected navmesh
+  // triangle edges through the corridor until direct pursuit opens again.
   if(fpeFindTriangle(b.x,b.z)&&fpeNavSegmentWalkable(a.x,a.z,b.x,b.z)&&fpeMapSegmentClear(a.x,a.z,b.x,b.z,.015))return [a,b];
-  return buildVisibilityCurve(start,target);
+  return fpeBuildNavmeshEdgePath(a,b);
  }
  function buildVisibilityCurve(start,target){
   // Use the connected triangle corridor and funnel for the entire walkable
@@ -541,7 +610,7 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  const stale=(!hasPath&&retryReady)||(hasPath&&(pathTargetMismatch||shift>4.5||modeChanged||ud.visibilityNeedsRefresh)&&retryReady);
  if(stale){
   const built=routeBuilder(p,target);
-  ud.visibilityPath=built||[];
+  ud.visibilityPath=built||[];ud.visibilityEdgeFollow=!!(built&&built.edgeFollow);
   ud.visibilityTargetX=tx;ud.visibilityTargetZ=tz;ud.visibilityTargetOnNavmesh=targetOnNavmesh;ud.visibilityNeedsRefresh=false;
   ud.visibilityProgress=0;ud.visibilityLengths=null;ud.visibilityLastX=p.x;ud.visibilityLastZ=p.z;ud.visibilityLastProgressAt=now;
   ud.visibilityRetryAt=built?now+.55:now+1.1;
@@ -559,7 +628,7 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  const span=Math.max(1e-6,lengths[seg]-lengths[seg-1]),u=THREE.MathUtils.clamp((next-lengths[seg-1])/span,0,1),a=path[seg-1],b=path[seg];
  const nx=THREE.MathUtils.lerp(a.x,b.x,u),nz=THREE.MathUtils.lerp(a.z,b.z,u),dx=nx-p.x,dz=nz-p.z,dist=Math.hypot(dx,dz);
  if(dist<1e-5){ud.visibilityProgress=next;return next<total-.025}
- if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.08)){ud.visibilityNeedsRefresh=true;ud.visibilityRetryAt=now+.35;return false}
+ if(!fpeMapSegmentClear(p.x,p.z,nx,nz,ud.visibilityEdgeFollow?.015:.08)){ud.visibilityNeedsRefresh=true;ud.visibilityRetryAt=now+.35;return false}
  p.x=nx;p.z=nz;ud.visibilityProgress=next;
  const vx=dx/dist,vz=dz/dist,yaw=Math.atan2(vx,vz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5*frameDt,5*frameDt);

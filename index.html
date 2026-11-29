@@ -296,10 +296,10 @@ function moveTeacherWithRays(t,target,dt,speed){
  recoverAgentFromObstacle(p,.34);
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.12)return false;
  const origin=new THREE.Vector3(p.x,.65,p.z),toward=new THREE.Vector3(dx/distance,0,dz/distance);
- // Ray 1 is exclusively for target alignment / line of sight.
- teacherTargetRaycaster.set(origin,toward);teacherTargetRaycaster.far=Math.max(.2,distance);
- const targetHit=teacherTargetRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
- updateTeacherRayLine(t.targetLine,origin,targetHit?targetHit.point:origin.clone().addScaledVector(toward,Math.min(distance,22)));
+ // Ray 1 continuously senses the selected target through obstacles.
+ // It has unlimited range and is not stopped/shortened by wall or desk hits.
+ teacherTargetRaycaster.set(origin,toward);teacherTargetRaycaster.far=Infinity;
+ updateTeacherRayLine(t.targetLine,origin,new THREE.Vector3(target.x,.65,target.z));
  // Ray 2 always points toward the nearest wall/desk surface around this actor.
  // Find the closest point on the obstacle bounds, then cast the single guidance
  // ray directly at that surface (the ray itself remains unlimited in range).

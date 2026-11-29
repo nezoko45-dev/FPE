@@ -471,22 +471,30 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
   }
   return points.length>2&&fpeNavPathWalkable(points)?points.slice(1):null;
  }
+ function fpeNarrowCorridorPathClear(points){
+  if(!points||points.length<2)return false;
+  for(let i=1;i<points.length;i++){
+   const a=points[i-1],b=points[i],distance=Math.hypot(b.x-a.x,b.z-a.z),steps=Math.max(1,Math.ceil(distance/.12));
+   if(!fpeMapSegmentClear(a.x,a.z,b.x,b.z,.015))return false;
+   for(let j=0;j<=steps;j++){const q=j/steps;if(!fpeFindTriangle(a.x+(b.x-a.x)*q,a.z+(b.z-a.z)*q))return false}
+  }
+  return true;
+ }
  function buildVisibilityCurve(start,target){
-  // Targets on the walkable mesh use direct pursuit whenever the segment is clear.
-  // Targets inside/outside a navmesh cutout are approached via the nearest clear
-  // point on the mesh edge, then reached by a final clear off-mesh segment.
+  // Use the connected triangle corridor and funnel for the entire walkable
+  // route. Never replace it with a direct visibility line just because that
+  // line happens to miss the obstacle bounds; narrow corridors still matter.
   ensureFPENavmesh();
   const origin={x:start.x,z:start.z},destination={x:target.x,z:target.z};
-  const targetOnNavmesh=!!fpeFindTriangle(destination.x,destination.z);
+  const from=fpeFindTriangle(origin.x,origin.z),targetOnNavmesh=!!fpeFindTriangle(destination.x,destination.z);
   let routeEnd=destination,offMesh=!targetOnNavmesh;
   if(offMesh){
    let edge=null,best=Infinity;
-   // Find a nearby walkable edge point whose final approach to the target is clear.
-   for(const r of [.45,.8,1.15,1.5,1.9,2.4,3.0]){
-    for(let i=0;i<16;i++){
-     const a=i*Math.PI/8,q={x:destination.x+Math.cos(a)*r,z:destination.z+Math.sin(a)*r};
-     if(!fpeFindTriangle(q.x,q.z)||!teacherBoundsClear(q.x,q.z,.36))continue;
-     if(!fpeMapSegmentClear(q.x,q.z,destination.x,destination.z,.08))continue;
+   for(const r of [.35,.55,.8,1.1,1.5,2.0,2.6,3.2]){
+    for(let i=0;i<24;i++){
+     const a=i*Math.PI/12,q={x:destination.x+Math.cos(a)*r,z:destination.z+Math.sin(a)*r};
+     if(!fpeFindTriangle(q.x,q.z)||!teacherBoundsClear(q.x,q.z,.04))continue;
+     if(!fpeMapSegmentClear(q.x,q.z,destination.x,destination.z,.015))continue;
      const d=Math.hypot(q.x-destination.x,q.z-destination.z);
      if(d<best){best=d;edge=q}
     }
@@ -495,47 +503,18 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
    if(!edge)return null;
    routeEnd=edge;
   }
-  let raw;
-  if(fpeNavSegmentWalkable(origin.x,origin.z,routeEnd.x,routeEnd.z)&&
-     fpeMapSegmentClear(origin.x,origin.z,routeEnd.x,routeEnd.z,.08)){
-   raw=[origin,routeEnd];
-  }else{
-   const detours=buildNavCutoutTrail(origin,routeEnd);
-   if(!detours||!detours.length)return null;
-   raw=[origin,...detours];
-   if(Math.hypot(raw[raw.length-1].x-routeEnd.x,raw[raw.length-1].z-routeEnd.z)>.001)raw.push(routeEnd);
-  }
+  const to=fpeFindTriangle(routeEnd.x,routeEnd.z);
+  if(!from||!to)return null;
+  const corridor=fpeTriRoute(from,to);
+  if(!corridor)return null;
+  const funnel=fpeFunnel(origin,routeEnd,corridor);
+  let path=funnel.length>1?funnel:[origin,routeEnd];
+  if(!fpeNarrowCorridorPathClear(path))return null;
   if(offMesh){
-   if(!fpeMapSegmentClear(routeEnd.x,routeEnd.z,destination.x,destination.z,.08))return null;
-   raw.push(destination);
+   if(!fpeMapSegmentClear(routeEnd.x,routeEnd.z,destination.x,destination.z,.015))return null;
+   path=[...path,destination];
   }
-  if(raw.length<=2)return raw;
-
-  // Smooth only corners on the walkable portion. Keep the edge-to-target
-  // approach straight so the final segment can legitimately leave the mesh.
-  const smooth=[origin],lastCorner=offMesh?raw.length-2:raw.length-1;
-  for(let i=1;i<lastCorner;i++){
-   const a=raw[i-1],c=raw[i],b=raw[i+1];
-   const ax=c.x-a.x,az=c.z-a.z,bx=b.x-c.x,bz=b.z-c.z;
-   const al=Math.hypot(ax,az),bl=Math.hypot(bx,bz);
-   if(al<.08||bl<.08){smooth.push(c);continue}
-   const trim=Math.min(.68,al*.3,bl*.3);
-   if(trim<.14){smooth.push(c);continue}
-   const entry={x:c.x-ax/al*trim,z:c.z-az/al*trim};
-   const exit={x:c.x+bx/bl*trim,z:c.z+bz/bl*trim};
-   smooth.push(entry);
-   for(let j=1;j<=5;j++){
-    const t=j/5,u=1-t;
-    smooth.push({x:u*u*entry.x+2*u*t*c.x+t*t*exit.x,z:u*u*entry.z+2*u*t*c.z+t*t*exit.z});
-   }
-  }
-  if(offMesh){smooth.push(routeEnd,destination)}
-  else smooth.push(destination);
-  if(offMesh){
-   const walkable=smooth.slice(0,-1);
-   return fpeNavPathWalkable(walkable)&&fpeMapSegmentClear(routeEnd.x,routeEnd.z,destination.x,destination.z,.08)?smooth:raw;
-  }
-  return fpeNavPathWalkable(smooth)?smooth:raw;
+  return path;
  }
  function moveTeacherWithRays(t,target,dt,speed){
  const root=t.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));

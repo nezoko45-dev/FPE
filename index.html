@@ -419,12 +419,13 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
   return true;
  }
  // Snap detour corners onto surviving triangles around the actual navmesh cutout.
- function fpeNavOpenNear(x,z,maxRadius=2.5){
+ // Bounded snap search: avoid dense radial scans around every cutout corner.
+ function fpeNavOpenNear(x,z,maxRadius=1.8){
   if(fpeFindTriangle(x,z)&&teacherBoundsClear(x,z,.36))return {x,z};
-  for(let r=.2;r<=maxRadius;r+=.2){
-   const count=Math.max(12,Math.ceil(r*8));
-   for(let i=0;i<count;i++){
-    const a=i/count*Math.PI*2,q={x:x+Math.cos(a)*r,z:z+Math.sin(a)*r};
+  const dirs=8;
+  for(const r of [.45,.9,1.35,1.8]){
+   for(let i=0;i<dirs;i++){
+    const a=i/dirs*Math.PI*2,q={x:x+Math.cos(a)*r,z:z+Math.sin(a)*r};
     if(fpeFindTriangle(q.x,q.z)&&teacherBoundsClear(q.x,q.z,.36))return q;
    }
   }
@@ -432,19 +433,23 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  }
  function buildNavCutoutTrail(start,target){
   const points=[{x:start.x,z:start.z},{x:target.x,z:target.z}];
-  for(let pass=0;pass<16;pass++){
+  // At most six local detours; no nested corner-pair search.
+  for(let pass=0;pass<6;pass++){
    let changed=false;
    for(let i=0;i<points.length-1;i++){
     const a=points[i],b=points[i+1];
     if(fpeMapSegmentClear(a.x,a.z,b.x,b.z,.36)&&fpeNavSegmentWalkable(a.x,a.z,b.x,b.z))continue;
+    const dx=b.x-a.x,dz=b.z-a.z,dd=dx*dx+dz*dz;
     let obstacle=null,best=Infinity;
+    // Slab intersection finds the first crossed bound without stepping along the whole segment.
     for(const box of steeringBounds){
      const pad=.52,minX=box.min.x-pad,maxX=box.max.x+pad,minZ=box.min.z-pad,maxZ=box.max.z+pad;
-     const distance=Math.hypot(b.x-a.x,b.z-a.z),steps=Math.max(2,Math.ceil(distance/.2));
-     for(let k=0;k<=steps;k++){
-      const t=k/steps,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;
-      if(x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ){if(t<best){best=t;obstacle=box}break}
-     }
+     let lo=0,hi=1;
+     if(Math.abs(dx)<1e-8){if(a.x<minX||a.x>maxX)continue}
+     else{let t1=(minX-a.x)/dx,t2=(maxX-a.x)/dx;if(t1>t2){const q=t1;t1=t2;t2=q}lo=Math.max(lo,t1);hi=Math.min(hi,t2)}
+     if(Math.abs(dz)<1e-8){if(a.z<minZ||a.z>maxZ)continue}
+     else{let t1=(minZ-a.z)/dz,t2=(maxZ-a.z)/dz;if(t1>t2){const q=t1;t1=t2;t2=q}lo=Math.max(lo,t1);hi=Math.min(hi,t2)}
+     if(lo<=hi&&hi>=0&&lo<=1&&lo<best){best=Math.max(0,lo);obstacle=box}
     }
     if(!obstacle)continue;
     const pad=.92,corners=[
@@ -453,27 +458,13 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
     ];
     let pick=null,score=Infinity;
     for(const corner of corners){
-     const q=fpeNavOpenNear(corner.x,corner.z,2.5);if(!q)continue;
+     const q=fpeNavOpenNear(corner.x,corner.z);if(!q)continue;
      if(!fpeMapSegmentClear(a.x,a.z,q.x,q.z,.36)||!fpeNavSegmentWalkable(a.x,a.z,q.x,q.z))continue;
      if(!fpeMapSegmentClear(q.x,q.z,b.x,b.z,.36)||!fpeNavSegmentWalkable(q.x,q.z,b.x,b.z))continue;
      const cost=Math.hypot(q.x-a.x,q.z-a.z)+Math.hypot(b.x-q.x,b.z-q.z);
      if(cost<score){score=cost;pick=q}
     }
-    if(!pick){
-     for(let side=0;side<4;side++){
-      const entry=fpeNavOpenNear(corners[side].x,corners[side].z,2.5);
-      if(!entry||!fpeMapSegmentClear(a.x,a.z,entry.x,entry.z,.36)||!fpeNavSegmentWalkable(a.x,a.z,entry.x,entry.z))continue;
-      for(let other=0;other<4;other++){
-       if(other===side)continue;
-       const exit=fpeNavOpenNear(corners[other].x,corners[other].z,2.5);if(!exit)continue;
-       if(!fpeMapSegmentClear(entry.x,entry.z,exit.x,exit.z,.36)||!fpeNavSegmentWalkable(entry.x,entry.z,exit.x,exit.z))continue;
-       if(!fpeMapSegmentClear(exit.x,exit.z,b.x,b.z,.36)||!fpeNavSegmentWalkable(exit.x,exit.z,b.x,b.z))continue;
-       const cost=Math.hypot(entry.x-a.x,entry.z-a.z)+Math.hypot(exit.x-entry.x,exit.z-entry.z)+Math.hypot(b.x-exit.x,b.z-exit.z);
-       if(cost<score){score=cost;pick={entry,exit}}
-      }
-     }
-    }
-    if(pick){if(pick.entry&&pick.exit)points.splice(i+1,0,pick.entry,pick.exit);else points.splice(i+1,0,pick);changed=true;break}
+    if(pick){points.splice(i+1,0,pick);changed=true;break}
    }
    if(!changed)break;
   }
@@ -519,13 +510,13 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  const hasPath=!!ud.visibilityPath&&ud.visibilityPath.length>=2;
  // Keep a valid route while the target moves; never retry a failed route every frame.
  const retryReady=now>=(ud.visibilityRetryAt||0);
- const stale=(!hasPath&&retryReady)||(hasPath&&(shift>2.75||ud.visibilityNeedsRefresh)&&retryReady);
+ const stale=(!hasPath&&retryReady)||(hasPath&&(shift>4.5||ud.visibilityNeedsRefresh)&&retryReady);
  if(stale){
   const built=buildVisibilityCurve(p,target);
   ud.visibilityPath=built||[];
   ud.visibilityTargetX=tx;ud.visibilityTargetZ=tz;ud.visibilityNeedsRefresh=false;
   ud.visibilityProgress=0;ud.visibilityLengths=null;ud.visibilityLastX=p.x;ud.visibilityLastZ=p.z;ud.visibilityLastProgressAt=now;
-  ud.visibilityRetryAt=built?now+.18:now+.85;
+  ud.visibilityRetryAt=built?now+.55:now+1.1;
  }
  const path=ud.visibilityPath;if(path.length<2)return false;
  if(!ud.visibilityLengths||ud.visibilityLengths.length!==path.length){
@@ -534,13 +525,13 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  }
  const lengths=ud.visibilityLengths,total=lengths[lengths.length-1];if(total<.06)return false;
  if(Math.hypot(p.x-(ud.visibilityLastX??p.x),p.z-(ud.visibilityLastZ??p.z))>.035){ud.visibilityLastX=p.x;ud.visibilityLastZ=p.z;ud.visibilityLastProgressAt=now}
- else if(now-(ud.visibilityLastProgressAt??now)>.9){ud.visibilityNeedsRefresh=true;ud.visibilityRetryAt=Math.min(ud.visibilityRetryAt||0,now+.35);return false}
+ else if(now-(ud.visibilityLastProgressAt??now)>.9){ud.visibilityNeedsRefresh=true;ud.visibilityRetryAt=now+.45;return false}
  const next=Math.min(total,(ud.visibilityProgress||0)+speed*frameDt);
  let seg=1;while(seg<lengths.length-1&&lengths[seg]<next)seg++;
  const span=Math.max(1e-6,lengths[seg]-lengths[seg-1]),u=THREE.MathUtils.clamp((next-lengths[seg-1])/span,0,1),a=path[seg-1],b=path[seg];
  const nx=THREE.MathUtils.lerp(a.x,b.x,u),nz=THREE.MathUtils.lerp(a.z,b.z,u),dx=nx-p.x,dz=nz-p.z,dist=Math.hypot(dx,dz);
  if(dist<1e-5){ud.visibilityProgress=next;return next<total-.025}
- if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.36)){ud.visibilityNeedsRefresh=true;ud.visibilityRetryAt=Math.min(ud.visibilityRetryAt||0,now+.25);return false}
+ if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.36)){ud.visibilityNeedsRefresh=true;ud.visibilityRetryAt=now+.35;return false}
  p.x=nx;p.z=nz;ud.visibilityProgress=next;
  const vx=dx/dist,vz=dz/dist,yaw=Math.atan2(vx,vz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5*frameDt,5*frameDt);

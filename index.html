@@ -367,11 +367,42 @@ function fpeFunnel(start,end,route){
  }
  out.push(end);return out;
 }
+function fpeSmoothFunnelCorners(start,path){
+ if(!path||path.length<2)return path||[];
+ const raw=path.map(p=>({x:p.x,z:p.z})),out=[];
+ let previous={x:start.x,z:start.z};
+ for(let i=0;i<raw.length-1;i++){
+  const corner=raw[i],next=raw[i+1];
+  const ax=corner.x-previous.x,az=corner.z-previous.z,bx=next.x-corner.x,bz=next.z-corner.z;
+  const al=Math.hypot(ax,az),bl=Math.hypot(bx,bz);
+  if(al<.08||bl<.08){out.push(corner);previous=corner;continue}
+  const trim=Math.min(.72,al*.34,bl*.34);
+  if(trim<.16){out.push(corner);previous=corner;continue}
+  const entry={x:corner.x-ax/al*trim,z:corner.z-az/al*trim};
+  const exit={x:corner.x+bx/bl*trim,z:corner.z+bz/bl*trim};
+  if(!out.length)out.push(entry);
+  else out.push(entry);
+  for(let j=1;j<=5;j++){
+   const t=j/5,u=1-t;
+   out.push({x:u*u*entry.x+2*u*t*corner.x+t*t*exit.x,z:u*u*entry.z+2*u*t*corner.z+t*t*exit.z});
+  }
+  previous=corner;
+ }
+ out.push(raw[raw.length-1]);
+ // Never let a rounded corner cut through an obstacle or outside the walkable clearance.
+ let ax=start.x,az=start.z;
+ for(const q of out){
+  if(!fpeMapSegmentClear(ax,az,q.x,q.z,.36)||!teacherBoundsClear(q.x,q.z,.36))return raw;
+  ax=q.x;az=q.z;
+ }
+ return out;
+}
 function fpeGetFunnelPath(agent,target){
  ensureFPENavmesh();const p=agent.root.position,from=fpeFindTriangle(p.x,p.z),to=fpeFindTriangle(target.x,target.z);if(!from||!to)return null;
  const route=fpeTriRoute(from,to);if(!route)return null;
  const path=fpeFunnel({x:p.x,z:p.z},{x:target.x,z:target.z},route);
- return path.length>1?path.slice(1):[];
+ const corners=path.length>1?path.slice(1):[];
+ return fpeSmoothFunnelCorners({x:p.x,z:p.z},corners);
 }
 function moveTeacherWithRays(t,target,dt,speed){
  const root=t.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));

@@ -545,9 +545,12 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  const targetOnNavmesh=!!fpeFindTriangle(tx,tz);
  const modeChanged=ud.visibilityTargetOnNavmesh!==undefined&&ud.visibilityTargetOnNavmesh!==targetOnNavmesh;
  const hasPath=!!ud.visibilityPath&&ud.visibilityPath.length>=2;
- // Keep a valid route while the target moves; never retry a failed route every frame.
+ // A cached route belongs to one destination. Refresh whenever a new goal is
+ // selected, even when it is only a short distance from the previous goal.
+ const pathEnd=hasPath?ud.visibilityPath[ud.visibilityPath.length-1]:null;
+ const pathTargetMismatch=!!pathEnd&&Math.hypot(pathEnd.x-tx,pathEnd.z-tz)>.65;
  const retryReady=now>=(ud.visibilityRetryAt||0);
- const stale=(!hasPath&&retryReady)||(hasPath&&(shift>4.5||modeChanged||ud.visibilityNeedsRefresh)&&retryReady);
+ const stale=(!hasPath&&retryReady)||(hasPath&&(pathTargetMismatch||shift>4.5||modeChanged||ud.visibilityNeedsRefresh)&&retryReady);
  if(stale){
   const built=buildVisibilityCurve(p,target);
   ud.visibilityPath=built||[];

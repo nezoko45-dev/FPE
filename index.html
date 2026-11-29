@@ -472,9 +472,14 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
   return points.length>2&&fpeNavPathWalkable(points)?points.slice(1):null;
  }
  function buildVisibilityCurve(start,target){
-  // Triangle connectivity -> portal funnel -> safe corner smoothing.
+  // Prefer one straight movement segment whenever the navmesh and object bounds are clear.
+  // Only invoke triangle routing/funnel steering when an obstacle or cutout blocks that line.
   ensureFPENavmesh();
   const origin={x:start.x,z:start.z},destination={x:target.x,z:target.z};
+  if(fpeNavSegmentWalkable(origin.x,origin.z,destination.x,destination.z)&&
+     fpeMapSegmentClear(origin.x,origin.z,destination.x,destination.z,.36)){
+    return [origin,destination];
+  }
   let from=fpeFindTriangle(origin.x,origin.z),to=fpeFindTriangle(destination.x,destination.z);
   let routeStart=origin,routeEnd=destination;
   if(!from){const q=fpeNavOpenNear(origin.x,origin.z,1.8);if(!q)return null;routeStart=q;from=fpeFindTriangle(q.x,q.z)}

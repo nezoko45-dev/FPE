@@ -405,31 +405,52 @@ function fpeGetFunnelPath(agent,target){
  const corners=path.length>1?path.slice(1):[];
  return fpeSmoothFunnelCorners({x:p.x,z:p.z},corners);
 }
-function buildVisibilityCurve(start,target){
- // First choice is always a straight, unrestricted segment: the navmesh does not
- // fence agents in. Only real obstacle bounds can force a detour.
- const raw=buildSimpleTrail(start,target);
- if(!raw||!raw.length)return null;
- const points=[{x:start.x,z:start.z},...raw.map(q=>({x:q.x,z:q.z}))];
- for(let i=1;i<points.length;i++)if(!fpeMapSegmentClear(points[i-1].x,points[i-1].z,points[i].x,points[i].z,.36))return null;
- if(points.length<3)return points;
- const curve=[points[0]];
- for(let i=1;i<points.length-1;i++){
-  const a=points[i-1],c=points[i],b=points[i+1],al=Math.hypot(c.x-a.x,c.z-a.z),bl=Math.hypot(b.x-c.x,b.z-c.z);
-  const trim=Math.min(.62,al*.28,bl*.28);
-  if(trim<.12){curve.push(c);continue}
-  const entry={x:c.x+(a.x-c.x)*trim/al,z:c.z+(a.z-c.z)*trim/al};
-  const exit={x:c.x+(b.x-c.x)*trim/bl,z:c.z+(b.z-c.z)*trim/bl};
-  let last=curve[curve.length-1],safe=fpeMapSegmentClear(last.x,last.z,entry.x,entry.z,.36);
-  const arc=[];
-  for(let j=1;j<=7&&safe;j++){const q=j/7,u=1-q;arc.push({x:u*u*entry.x+2*u*q*c.x+q*q*exit.x,z:u*u*entry.z+2*u*q*c.z+q*q*exit.z});const prev=arc.length>1?arc[arc.length-2]:entry;if(!fpeMapSegmentClear(prev.x,prev.z,arc[arc.length-1].x,arc[arc.length-1].z,.36))safe=false}
-  if(safe){curve.push(entry,...arc)}else curve.push(c);
+function fpeNavSegmentWalkable(ax,az,bx,bz){
+  const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(distance/.2));
+  for(let i=0;i<=steps;i++){const q=i/steps;if(!fpeFindTriangle(ax+(bx-ax)*q,az+(bz-az)*q))return false}
+  return true;
  }
- curve.push(points[points.length-1]);
- for(let i=1;i<curve.length;i++)if(!fpeMapSegmentClear(curve[i-1].x,curve[i-1].z,curve[i].x,curve[i].z,.36))return points;
- return curve;
-}
-function moveTeacherWithRays(t,target,dt,speed){
+ function fpeNavPathWalkable(points){
+  if(!points||points.length<2)return false;
+  for(let i=1;i<points.length;i++){
+   const a=points[i-1],b=points[i];
+   if(!fpeMapSegmentClear(a.x,a.z,b.x,b.z,.36)||!fpeNavSegmentWalkable(a.x,a.z,b.x,b.z))return false;
+  }
+  return true;
+ }
+ function buildVisibilityCurve(start,target){
+  ensureFPENavmesh();
+  const direct=[{x:start.x,z:start.z},{x:target.x,z:target.z}];
+  let points=fpeNavPathWalkable(direct)?direct:null;
+  if(!points){
+   const raw=buildSimpleTrail(start,target);
+   if(!raw||!raw.length)return null;
+   const candidate=[{x:start.x,z:start.z},...raw.map(q=>({x:q.x,z:q.z}))];
+   if(!fpeNavPathWalkable(candidate))return null;
+   points=candidate;
+  }
+  if(points.length<3)return points;
+  const curve=[points[0]];
+  for(let i=1;i<points.length-1;i++){
+   const a=points[i-1],c=points[i],b=points[i+1],al=Math.hypot(c.x-a.x,c.z-a.z),bl=Math.hypot(b.x-c.x,b.z-c.z);
+   const trim=Math.min(.62,al*.28,bl*.28);
+   if(trim<.12){curve.push(c);continue}
+   const entry={x:c.x+(a.x-c.x)*trim/al,z:c.z+(a.z-c.z)*trim/al};
+   const exit={x:c.x+(b.x-c.x)*trim/bl,z:c.z+(b.z-c.z)*trim/bl};
+   let safe=fpeMapSegmentClear(curve[curve.length-1].x,curve[curve.length-1].z,entry.x,entry.z,.36)&&fpeNavSegmentWalkable(curve[curve.length-1].x,curve[curve.length-1].z,entry.x,entry.z);
+   const arc=[];
+   for(let j=1;j<=7&&safe;j++){
+    const q=j/7,u=1-q;
+    arc.push({x:u*u*entry.x+2*u*q*c.x+q*q*exit.x,z:u*u*entry.z+2*u*q*c.z+q*q*exit.z});
+    const prev=arc.length>1?arc[arc.length-2]:entry;
+    if(!fpeMapSegmentClear(prev.x,prev.z,arc[arc.length-1].x,arc[arc.length-1].z,.36)||!fpeNavSegmentWalkable(prev.x,prev.z,arc[arc.length-1].x,arc[arc.length-1].z))safe=false;
+   }
+   if(safe)curve.push(entry,...arc);else curve.push(c);
+  }
+  curve.push(points[points.length-1]);
+  return fpeNavPathWalkable(curve)?curve:points;
+ }
+ function moveTeacherWithRays(t,target,dt,speed){
  const root=t.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const now=elapsed,tx=target.x,tz=target.z;

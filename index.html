@@ -345,10 +345,10 @@ function moveTeacherWithRays(t,target,dt,speed){
  // keeps making direct progress instead of orbiting an obstacle.
  const tangentA=preferred.clone(),tangentB=preferred.clone().negate();
  const blended=[
-  tangentA.clone().lerp(toward,.18).normalize(),
+  tangentA.clone().lerp(toward,.12).normalize(),
   tangentA,
-  tangentA.clone().lerp(toward,.38).normalize(),
-  tangentB.clone().lerp(toward,.18).normalize(),
+  tangentA.clone().lerp(toward,.28).normalize(),
+  tangentB.clone().lerp(toward,.12).normalize(),
   tangentB
  ];
  const angles=[0,-.28,.28,-.56,.56,-.84,.84,-1.12,1.12,-1.4,1.4,-1.7,1.7,-2.05,2.05,2.45,-2.45,Math.PI];
@@ -361,7 +361,7 @@ function moveTeacherWithRays(t,target,dt,speed){
    if(!fpeMapSegmentClear(p.x,p.z,fx,fz,.34)||!teacherBoundsClear(nx,nz,.34))continue;
    // Give target progress the strongest vote; retain tangent and previous
    // heading as stabilizers so wall-following stays smooth without taking over.
-   const score=dir.dot(toward)*.52+dir.dot(preferred)*.28+(previous?dir.dot(previous)*.20:0);
+   const score=dir.dot(toward)*.43+dir.dot(preferred)*.39+(previous?dir.dot(previous)*.18:0);
    candidates.push({dir,score});
   }
  }

@@ -330,6 +330,16 @@ function fpeFindAgentFOVObject(agent,target){
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
+ // Keep each agent's FOV snapshot tied to its current goal. When a teacher
+ // switches between the player and a survivor, it captures a fresh detour
+ // instead of continuing to follow a lock chosen for the previous target.
+ if(ud.fovGoalTarget!==target){
+  ud.fovGoalTarget=target;
+  ud.fovSnapshotPosition=null;
+  ud.fovLockedObjectId=null;
+  ud.fovLockTimer=0;
+  ud.fovLockedDirection=null;
+ }
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.12)return false;
  const directX=dx/distance,directZ=dz/distance;

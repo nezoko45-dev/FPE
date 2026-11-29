@@ -337,6 +337,9 @@ function moveTeacherWithRays(t,target,dt,speed){
  );
  const wallFacesTarget=!!(wallNormal&&wallNormal.lengthSq()>.1&&targetSteering.dot(wallNormal)<-.12);
  const wallGuidanceActive=!!(wallSteering.lengthSq()>.1&&targetCorridorBlocked&&wallFacesTarget);
+ // Preferred candidate direction is the wall vector only while assisting;
+ // otherwise it remains aligned with target pursuit.
+ const preferred=targetSteering.clone();
  if(wallGuidanceActive){
   preferred.copy(wallSteering);
   ud.wallFollowActive=true;

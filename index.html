@@ -353,7 +353,15 @@ function moveTeacherWithRays(t,target,dt,speed){
   p.x,p.z,p.x+targetSteering.x*2.8,p.z+targetSteering.z*2.8,.52
  );
  const wallFacesTarget=!!(wallNormal&&wallNormal.lengthSq()>.1&&targetSteering.dot(wallNormal)<-.12);
- const wallGuidanceActive=!!(wallSteering.lengthSq()>.1&&targetCorridorBlocked&&wallFacesTarget);
+ // Hysteresis: once an obstacle engages wall-following, keep it engaged
+ // briefly while the target corridor flickers clear/blocked at corners.
+ if(targetCorridorBlocked&&wallFacesTarget&&wallSteering.lengthSq()>.1){
+  ud.wallFollowUntil=elapsed+1.1;
+ }
+ const wallGuidanceActive=!!(
+  wallSteering.lengthSq()>.1&&
+  ((targetCorridorBlocked&&wallFacesTarget)||elapsed<(ud.wallFollowUntil||0))
+ );
  // Preferred candidate direction is the wall vector only while assisting;
  // otherwise it remains aligned with target pursuit.
  const preferred=targetSteering.clone();
@@ -363,7 +371,8 @@ function moveTeacherWithRays(t,target,dt,speed){
   ud.guidanceObstacle=null;ud.guidanceNormal=wallNormal.clone();
  }else{
   preferred.copy(targetSteering);
-  ud.wallFollowActive=false;ud.wallTangent=null;
+  ud.wallFollowActive=false;
+  if(elapsed>=(ud.wallFollowUntil||0))ud.wallTangent=null;
   ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
  }
  // Blend the two independent steering vectors into one movement direction.
@@ -394,10 +403,12 @@ function moveTeacherWithRays(t,target,dt,speed){
    if(!teacherBoundsClear(nx,nz,.52))continue;
    if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.52))continue;
    const lookClear=fpeMapSegmentClear(p.x,p.z,lookX,lookZ,.52);
-   const score=dir.dot(toward)*.56+
-    (wallGuidanceActive?dir.dot(preferred)*.30:0)+
-    (wallGuidanceActive&&escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.08:0)+
-    (previous?dir.dot(previous)*.06:0);
+   // Strong directional inertia prevents left/right candidate flipping.
+   // Pursuit still wins over wall-following, but the prior heading breaks ties.
+   const score=dir.dot(toward)*.43+
+    (wallGuidanceActive?dir.dot(preferred)*.22:0)+
+    (wallGuidanceActive&&escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.07:0)+
+    (previous?dir.dot(previous)*.28:0);
    candidates.push({dir,score,lookClear});
   }
  }
@@ -415,7 +426,7 @@ function moveTeacherWithRays(t,target,dt,speed){
    const a=n*Math.PI/24,dir=new THREE.Vector3(Math.sin(a),0,Math.cos(a));
    const nx=p.x+dir.x*step,nz=p.z+dir.z*step;
    if(!teacherBoundsClear(nx,nz,.52)||!fpeMapSegmentClear(p.x,p.z,nx,nz,.52))continue;
-   const score=dir.dot(toward)*.78+(escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.14:0)+(previous?dir.dot(previous)*.08:0);
+   const score=dir.dot(toward)*.58+(escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.10:0)+(previous?dir.dot(previous)*.32:0);
    if(score>bestScore){bestScore=score;best=dir}
   }
   moveDirection=best;

@@ -327,38 +327,38 @@ function moveTeacherWithRays(t,target,dt,speed){
   const hitNormal=guidanceHit.face.normal.clone().transformDirection(guidanceHit.object.matrixWorld).setY(0).normalize();
   if(hitNormal.lengthSq()>.1)wallNormal=hitNormal;
  }
- // Hysteresis keeps wall-follow mode alive as the closest face changes
- // around corners. Do not drop the lock just because one frame's ray misses.
+ // The wall ray is a helper sensor, not a navigation command. Only
+ // activate wall assistance when the actor is close to a surface AND its
+ // direct target corridor is actually blocked. Nearby side/back walls must
+ // never pull an actor into a corner.
+ const targetCorridorBlocked=!fpeMapSegmentClear(
+  p.x,p.z,p.x+toward.x*1.35,p.z+toward.z*1.35,.34
+ );
+ const wallFacesTarget=!!(wallNormal&&wallNormal.lengthSq()>.1&&toward.dot(wallNormal)<-.12);
  const wallGuidanceActive=!!(wallNormal&&wallNormal.lengthSq()>.1&&
-  (nearestDistance<(ud.wallFollowActive?10:8)||guidanceHit));
+  nearestDistance<3.2&&targetCorridorBlocked&&wallFacesTarget);
  if(wallGuidanceActive){
   const tangentA=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).normalize();
   const tangentB=tangentA.clone().negate();
   const oldTangent=ud.wallTangent&&ud.wallTangent.lengthSq()>.01?ud.wallTangent:null;
-  // Choose the tangent that continues the existing travel direction. Only
-  // choose toward the target when first entering wall-follow mode.
-  let chosen;
-  if(oldTangent){
-   chosen=tangentA.dot(oldTangent)>=tangentB.dot(oldTangent)?tangentA:tangentB;
-  }else{
-   chosen=tangentA.dot(toward)>=tangentB.dot(toward)?tangentA:tangentB;
-  }
+  // Retain the same side around a wall, but keep the target as the main goal.
+  let chosen=oldTangent
+   ?(tangentA.dot(oldTangent)>=tangentB.dot(oldTangent)?tangentA:tangentB)
+   :(tangentA.dot(toward)>=tangentB.dot(toward)?tangentA:tangentB);
   if(!ud.wallTangent)ud.wallTangent=new THREE.Vector3();
-  // Smoothly rotate the stored tangent as the wall curves, without allowing
-  // the sign to reverse when the nearest face or ray hit changes.
-  ud.wallTangent.lerp(chosen,.28).normalize();
+  ud.wallTangent.lerp(chosen,.22).normalize();
   preferred.copy(ud.wallTangent);
   ud.wallFollowActive=true;
   ud.guidanceObstacle=guidanceHit?.object||null;ud.guidanceNormal=wallNormal.clone();
  }else{
+  // Do not keep a stale wall lock when the target path is clear.
   ud.wallFollowActive=false;ud.wallTangent=null;
   ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
  }
- // Fuse target attraction and wall tangent into ONE steering vector.
- // The target ray supplies the goal direction; the wall ray supplies the
- // tangent constraint. Neither gets to issue a separate movement command.
+ // Target pursuit always dominates. Wall tangent is a small correction
+ // used only while the direct target corridor is obstructed.
  const unifiedSteering=wallGuidanceActive
-  ?toward.clone().multiplyScalar(.42).add(preferred.clone().multiplyScalar(.78))
+  ?toward.clone().multiplyScalar(.82).add(preferred.clone().multiplyScalar(.18))
   :toward.clone();
  if(unifiedSteering.lengthSq()<.001)unifiedSteering.copy(toward);
  unifiedSteering.normalize();
@@ -384,9 +384,10 @@ function moveTeacherWithRays(t,target,dt,speed){
    const lookClear=fpeMapSegmentClear(p.x,p.z,lookX,lookZ,.34);
    // Prefer progress around the wall, but let a short legal step win at a
    // corner even if the longer look-ahead still touches the next wall face.
-   const score=dir.dot(toward)*.34+dir.dot(preferred)*.38+
-    (escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.16:0)+
-    (previous?dir.dot(previous)*.12:0)+(lookClear?.08:-.12);
+   const score=dir.dot(toward)*.72+
+    (wallGuidanceActive?dir.dot(preferred)*.12:0)+
+    (wallGuidanceActive&&escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.10:0)+
+    (previous?dir.dot(previous)*.06:0)+(lookClear?.08:-.12);
    candidates.push({dir,score});
   }
  }
@@ -400,7 +401,7 @@ function moveTeacherWithRays(t,target,dt,speed){
    const a=n*Math.PI/24,dir=new THREE.Vector3(Math.sin(a),0,Math.cos(a));
    const nx=p.x+dir.x*step,nz=p.z+dir.z*step;
    if(!teacherBoundsClear(nx,nz,.28)||!fpeMapSegmentClear(p.x,p.z,nx,nz,.28))continue;
-   const score=dir.dot(toward)*.55+(escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.35:0)+(previous?dir.dot(previous)*.10:0);
+   const score=dir.dot(toward)*.78+(escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.14:0)+(previous?dir.dot(previous)*.08:0);
    if(score>bestScore){bestScore=score;best=dir}
   }
   moveDirection=best;

@@ -94,7 +94,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){teacherRayGizmosVisible=!teacherRayGizmosVisible;teachers.concat(survivors).forEach(a=>{if(a.targetLine)a.targetLine.visible=teacherRayGizmosVisible;if(a.wallLine)a.wallLine.visible=teacherRayGizmosVisible;});}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){setFPENavmeshVisible(!fpeNavVisible);}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -292,7 +292,9 @@ function recoverAgentFromObstacle(p,radius=.34){
 }
 
 const FPE_NAV_CELL=1;
-const fpeNav={triangles:[],cells:new Map(),version:"",lastBuild:0};
+let fpeNavVisible=false;
+const fpeNav={triangles:[],cells:new Map(),version:"",lastBuild:0,wire:null};
+function setFPENavmeshVisible(visible){fpeNavVisible=!!visible;if(fpeNav.wire)fpeNav.wire.visible=fpeNavVisible}
 function fpeCross(a,b,c){return (b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x)}
 function fpePointInTri(p,t){const a=t.v[0],b=t.v[1],c=t.v[2],d=fpeCross(a,b,c);if(Math.abs(d)<1e-8)return false;const u=fpeCross(a,b,p)/d,v=fpeCross(b,c,p)/d,w=fpeCross(c,a,p)/d;return u>=-1e-5&&v>=-1e-5&&w>=-1e-5}
 function fpeSegHit(a,b,c,d){const ab1=fpeCross(a,b,c),ab2=fpeCross(a,b,d),cd1=fpeCross(c,d,a),cd2=fpeCross(c,d,b);return ab1*ab2<=1e-8&&cd1*cd2<=1e-8}
@@ -332,6 +334,17 @@ function rebuildFPETriNavmesh(){
   const [a,b]=list,portal=[a.a,a.b];
   a.tri.links.push({to:b.tri.id,portal});b.tri.links.push({to:a.tri.id,portal});
  }
+ // Build a single lightweight wire overlay from the actual walkable triangle edges.
+ if(mesh.wire){scene.remove(mesh.wire);mesh.wire.geometry.dispose();mesh.wire.material.dispose();mesh.wire=null}
+ const edgeSet=new Set(),positions=[];
+ for(const tri of mesh.triangles)for(let i=0;i<3;i++){
+  const a=tri.v[i],b=tri.v[(i+1)%3],key=fpeNavEdgeKey(a,b);
+  if(edgeSet.has(key))continue;edgeSet.add(key);
+  positions.push(a.x,.035,a.z,b.x,.035,b.z);
+ }
+ const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+ const material=new THREE.LineBasicMaterial({color:0x39d9ff,transparent:true,opacity:.62,depthTest:false});
+ mesh.wire=new THREE.LineSegments(geometry,material);mesh.wire.renderOrder=25;mesh.wire.visible=fpeNavVisible;scene.add(mesh.wire);
  mesh.version=generatedTiles.size+':'+steeringBounds.length;mesh.lastBuild=elapsed;
 }
 function ensureFPENavmesh(){const v=generatedTiles.size+':'+steeringBounds.length;if(fpeNav.version!==v)rebuildFPETriNavmesh()}

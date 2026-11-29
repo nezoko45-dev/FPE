@@ -305,9 +305,13 @@ function moveTeacherWithRays(t,target,dt,speed){
  // The selected face can switch as the actor moves past desks, room walls,
  // and corners. For an actor inside an expanded bound, choose its nearest
  // exit face instead of producing a zero-length normal.
- let nearestSurface=null,nearestDistance=Infinity,wallNormal=null;
- const WALL_SWITCH_RANGE=14;
- for(const b of steeringBounds){
+ let nearestSurface=null,nearestDistance=Infinity,wallNormal=null,nearestObjectBounds=null;
+ const WALL_SWITCH_RANGE=18;
+ // Query the spatial object-bounds map instead of scanning render geometry.
+ // These Box3 bounds are the actual collision/avoidance volumes used by movement.
+ const nearbyObjectBounds=queryFPEGlobalObstacleMap(p.x,p.z,WALL_SWITCH_RANGE);
+ for(const entry of nearbyObjectBounds){
+  const b=entry.box;
   let sx=THREE.MathUtils.clamp(p.x,b.min.x,b.max.x);
   let sz=THREE.MathUtils.clamp(p.z,b.min.z,b.max.z);
   let ox=sx-p.x,oz=sz-p.z,d=Math.hypot(ox,oz),nx=0,nz=0;
@@ -321,7 +325,8 @@ function moveTeacherWithRays(t,target,dt,speed){
    const face=faces[0];sx=face.x;sz=face.z;d=face.d;nx=face.nx;nz=face.nz;
   }else{nx=(p.x-sx)/d;nz=(p.z-sz)/d}
   if(d>WALL_SWITCH_RANGE||d>=nearestDistance)continue;
-  nearestDistance=d;nearestSurface=new THREE.Vector3(sx,.65,sz);
+  nearestDistance=d;nearestObjectBounds=b;
+  nearestSurface=new THREE.Vector3(sx,.65,sz);
   wallNormal=new THREE.Vector3(nx,0,nz).normalize();
  }
  let wallSteering=new THREE.Vector3();
@@ -340,10 +345,13 @@ function moveTeacherWithRays(t,target,dt,speed){
   // immediately when it enters the nearby set.
   ud.wallTangent=null;
  }
- // Draw the wall vector as a long tangent indicator. Its length is visual
- // only; the vector itself has no distance/range cutoff.
- const wallVisualEnd=origin.clone().addScaledVector(wallSteering.lengthSq()>.1?wallSteering:targetSteering,18);
- updateTeacherRayLine(t.wallLine,origin,wallVisualEnd);
+ // Orange vector points directly toward the selected object's bounds.
+ // The movement steering still follows the tangent calculated from that
+ // bound's nearest face, keeping sensing and traversal as separate vectors.
+ const boundsVector=nearestSurface?nearestSurface.clone().sub(origin):new THREE.Vector3();
+ if(boundsVector.lengthSq()>.01)boundsVector.normalize().multiplyScalar(Math.min(18,nearestDistance));
+ const boundsVisualEnd=origin.clone().add(boundsVector.lengthSq()>.01?boundsVector:targetSteering.clone().multiplyScalar(18));
+ updateTeacherRayLine(t.wallLine,origin,boundsVisualEnd);
 
  // Wall vector assists only when the direct target corridor is obstructed
  // and the nearest wall actually faces the target. It never replaces pursuit.

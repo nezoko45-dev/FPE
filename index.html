@@ -472,24 +472,49 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
   return points.length>2&&fpeNavPathWalkable(points)?points.slice(1):null;
  }
  function buildVisibilityCurve(start,target){
-  // Open, unobstructed navmesh = one direct segment. Only object/cutout intersections
-  // create a detour; do not route through triangle portals or funnel corners.
+  // Targets on the walkable mesh use direct pursuit whenever the segment is clear.
+  // Targets inside/outside a navmesh cutout are approached via the nearest clear
+  // point on the mesh edge, then reached by a final clear off-mesh segment.
   ensureFPENavmesh();
   const origin={x:start.x,z:start.z},destination={x:target.x,z:target.z};
-  if(fpeNavSegmentWalkable(origin.x,origin.z,destination.x,destination.z)&&
-     fpeMapSegmentClear(origin.x,origin.z,destination.x,destination.z,.36)){
-    return [origin,destination];
+  const targetOnNavmesh=!!fpeFindTriangle(destination.x,destination.z);
+  let routeEnd=destination,offMesh=!targetOnNavmesh;
+  if(offMesh){
+   let edge=null,best=Infinity;
+   // Find a nearby walkable edge point whose final approach to the target is clear.
+   for(const r of [.45,.8,1.15,1.5,1.9,2.4,3.0]){
+    for(let i=0;i<16;i++){
+     const a=i*Math.PI/8,q={x:destination.x+Math.cos(a)*r,z:destination.z+Math.sin(a)*r};
+     if(!fpeFindTriangle(q.x,q.z)||!teacherBoundsClear(q.x,q.z,.36))continue;
+     if(!fpeMapSegmentClear(q.x,q.z,destination.x,destination.z,.30))continue;
+     const d=Math.hypot(q.x-destination.x,q.z-destination.z);
+     if(d<best){best=d;edge=q}
+    }
+    if(edge)break;
+   }
+   if(!edge)return null;
+   routeEnd=edge;
   }
-  const detours=buildNavCutoutTrail(origin,destination);
-  if(!detours||!detours.length)return null;
-  const raw=[origin,...detours];
-  if(Math.hypot(raw[raw.length-1].x-destination.x,raw[raw.length-1].z-destination.z)>.001)raw.push(destination);
+  let raw;
+  if(fpeNavSegmentWalkable(origin.x,origin.z,routeEnd.x,routeEnd.z)&&
+     fpeMapSegmentClear(origin.x,origin.z,routeEnd.x,routeEnd.z,.36)){
+   raw=[origin,routeEnd];
+  }else{
+   const detours=buildNavCutoutTrail(origin,routeEnd);
+   if(!detours||!detours.length)return null;
+   raw=[origin,...detours];
+   if(Math.hypot(raw[raw.length-1].x-routeEnd.x,raw[raw.length-1].z-routeEnd.z)>.001)raw.push(routeEnd);
+  }
+  if(offMesh){
+   if(!fpeMapSegmentClear(routeEnd.x,routeEnd.z,destination.x,destination.z,.30))return null;
+   raw.push(destination);
+  }
   if(raw.length<=2)return raw;
 
-  // Round only the actual cutout corners so agents arc around objects instead of
-  // making sharp left-right turns at the corner points.
-  const smooth=[origin];
-  for(let i=1;i<raw.length-1;i++){
+  // Smooth only corners on the walkable portion. Keep the edge-to-target
+  // approach straight so the final segment can legitimately leave the mesh.
+  const smooth=[origin],lastCorner=offMesh?raw.length-2:raw.length-1;
+  for(let i=1;i<lastCorner;i++){
    const a=raw[i-1],c=raw[i],b=raw[i+1];
    const ax=c.x-a.x,az=c.z-a.z,bx=b.x-c.x,bz=b.z-c.z;
    const al=Math.hypot(ax,az),bl=Math.hypot(bx,bz);
@@ -504,7 +529,12 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
     smooth.push({x:u*u*entry.x+2*u*t*c.x+t*t*exit.x,z:u*u*entry.z+2*u*t*c.z+t*t*exit.z});
    }
   }
-  smooth.push(destination);
+  if(offMesh){smooth.push(routeEnd,destination)}
+  else smooth.push(destination);
+  if(offMesh){
+   const walkable=smooth.slice(0,-1);
+   return fpeNavPathWalkable(walkable)&&fpeMapSegmentClear(routeEnd.x,routeEnd.z,destination.x,destination.z,.30)?smooth:raw;
+  }
   return fpeNavPathWalkable(smooth)?smooth:raw;
  }
  function moveTeacherWithRays(t,target,dt,speed){
@@ -512,14 +542,16 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  if(!target||frameDt<=0||speed<=0)return false;
  const now=elapsed,tx=target.x,tz=target.z;
  const shift=Math.hypot(tx-(ud.visibilityTargetX??tx),tz-(ud.visibilityTargetZ??tz));
+ const targetOnNavmesh=!!fpeFindTriangle(tx,tz);
+ const modeChanged=ud.visibilityTargetOnNavmesh!==undefined&&ud.visibilityTargetOnNavmesh!==targetOnNavmesh;
  const hasPath=!!ud.visibilityPath&&ud.visibilityPath.length>=2;
  // Keep a valid route while the target moves; never retry a failed route every frame.
  const retryReady=now>=(ud.visibilityRetryAt||0);
- const stale=(!hasPath&&retryReady)||(hasPath&&(shift>4.5||ud.visibilityNeedsRefresh)&&retryReady);
+ const stale=(!hasPath&&retryReady)||(hasPath&&(shift>4.5||modeChanged||ud.visibilityNeedsRefresh)&&retryReady);
  if(stale){
   const built=buildVisibilityCurve(p,target);
   ud.visibilityPath=built||[];
-  ud.visibilityTargetX=tx;ud.visibilityTargetZ=tz;ud.visibilityNeedsRefresh=false;
+  ud.visibilityTargetX=tx;ud.visibilityTargetZ=tz;ud.visibilityTargetOnNavmesh=targetOnNavmesh;ud.visibilityNeedsRefresh=false;
   ud.visibilityProgress=0;ud.visibilityLengths=null;ud.visibilityLastX=p.x;ud.visibilityLastZ=p.z;ud.visibilityLastProgressAt=now;
   ud.visibilityRetryAt=built?now+.55:now+1.1;
  }
@@ -606,7 +638,7 @@ function updateSurvivorCollecting(s,dt){
   s.collectTarget=chosen;s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null;
   if(chosenPath){
    const ud=s.root.userData||(s.root.userData={});
-   ud.funnelPath=chosenPath;ud.funnelPathIndex=0;ud.funnelRefreshAt=elapsed+.32;ud.visibilityPath=chosenPath;ud.visibilityTargetX=chosen.mesh.position.x;ud.visibilityTargetZ=chosen.mesh.position.z;ud.visibilityProgress=0;ud.visibilityLengths=null;ud.visibilityNeedsRefresh=false;ud.visibilityRetryAt=elapsed+.18;
+   ud.funnelPath=chosenPath;ud.funnelPathIndex=0;ud.funnelRefreshAt=elapsed+.32;ud.visibilityPath=chosenPath;ud.visibilityTargetX=chosen.mesh.position.x;ud.visibilityTargetZ=chosen.mesh.position.z;ud.visibilityTargetOnNavmesh=!!fpeFindTriangle(chosen.mesh.position.x,chosen.mesh.position.z);ud.visibilityProgress=0;ud.visibilityLengths=null;ud.visibilityNeedsRefresh=false;ud.visibilityRetryAt=elapsed+.18;
    ud.funnelTargetX=chosen.mesh.position.x;ud.funnelTargetZ=chosen.mesh.position.z;
   }
  }

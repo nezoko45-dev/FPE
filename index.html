@@ -363,7 +363,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   // recalculate it while this object's steering duration remains active.
   desiredX=ud.fovLockedDirection.x;desiredZ=ud.fovLockedDirection.z;
  }else if(blocked||timer>0||newFOVLock){
-  const look=Math.min(1.55,Math.max(.8,distance*.3));
+  const look=newFOVLock&&fovObject?Math.min(5.5,Math.max(1.55,fovObject.distance+.75)):Math.min(1.55,Math.max(.8,distance*.3));
   let best=-Infinity,bestX=directX,bestZ=directZ;
   for(let deg=-165;deg<=165;deg+=15){
    const a=deg*Math.PI/180,c=Math.cos(a),sn=Math.sin(a);

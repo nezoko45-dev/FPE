@@ -368,7 +368,8 @@ function fpeFunnel(start,end,route){
  out.push(end);return out;
 }
 function fpeSmoothFunnelCorners(start,path){
- if(!path||path.length<2)return path||[];
+ if(!path||!path.length)return [{x:start.x,z:start.z}];
+ if(path.length<2)return [{x:start.x,z:start.z},...path.map(p=>({x:p.x,z:p.z}))];
  const raw=path.map(p=>({x:p.x,z:p.z})),out=[];
  let previous={x:start.x,z:start.z};
  for(let i=0;i<raw.length-1;i++){

@@ -367,11 +367,11 @@ function fpeFunnel(start,end,route){
   const nl=portals[i][0],nr=portals[i][1];
   if(fpeArea2(apex,right,nr)<=0){
    if((Math.abs(apex.x-right.x)+Math.abs(apex.z-right.z)<1e-7)||fpeArea2(apex,left,nr)>0){right=nr;rightI=i}
-   else{out.push(left);apex=left;apexI=leftI;left=apex;right=apex;leftI=apexI;rightI=apexI;i=apexI+1;continue}
+   else{out.push(left);apex=left;apexI=leftI;left=apex;right=apex;leftI=apexI;rightI=apexI;i=apexI;continue}
   }
   if(fpeArea2(apex,left,nl)>=0){
    if((Math.abs(apex.x-left.x)+Math.abs(apex.z-left.z)<1e-7)||fpeArea2(apex,right,nl)<0){left=nl;leftI=i}
-   else{out.push(right);apex=right;apexI=rightI;left=apex;right=apex;leftI=apexI;rightI=apexI;i=apexI+1;continue}
+   else{out.push(right);apex=right;apexI=rightI;left=apex;right=apex;leftI=apexI;rightI=apexI;i=apexI;continue}
   }
  }
  out.push(end);return out;

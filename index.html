@@ -643,7 +643,73 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  if(t.targetLine)t.targetLine.visible=false;if(t.wallLine)t.wallLine.visible=false;
  return next<total-.025;
 }
-function moveTeacherSensor(t,target,dt,speed){return moveTeacherWithRays(t,target,dt,speed,buildTeacherCorridorCurve)}
+function moveTeacherPersistentVector(t,target,dt,speed){
+ const root=t.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
+ if(!target||frameDt<=0||speed<=0)return false;
+ const tx=target.x,tz=target.z,dx=tx-p.x,dz=tz-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.12)return false;
+ const directX=dx/distance,directZ=dz/distance;
+ const targetOnMesh=!!fpeFindTriangle(tx,tz),onMesh=!!fpeFindTriangle(p.x,p.z);
+ // Off-mesh targets retain the existing edge-route approach to their nearest
+ // reachable navmesh edge; on-mesh targets use continuous persistent steering.
+ if(!targetOnMesh||!onMesh)return moveTeacherWithRays(t,target,dt,speed,buildTeacherCorridorCurve);
+ let vx=ud.cutoutSteerX??directX,vz=ud.cutoutSteerZ??directZ;
+ let vl=Math.hypot(vx,vz);if(vl<1e-5){vx=directX;vz=directZ;vl=1}
+ vx/=vl;vz/=vl;
+ const probe=Math.min(1.35,Math.max(.72,distance*.45));
+ const directClear=fpeNavSegmentWalkable(p.x,p.z,tx,tz)&&fpeMapSegmentClear(p.x,p.z,tx,tz,.015);
+ let desiredX=directX,desiredZ=directZ,blocked=!directClear;
+ if(blocked){
+  // Look ahead against the actual triangle cutout. Score viable directions
+  // by progress toward the target and continuity with the previous vector.
+  let best=-Infinity,bestX=0,bestZ=0;
+  for(let deg=-162;deg<=162;deg+=18){
+   const a=deg*Math.PI/180,c=Math.cos(a),sn=Math.sin(a);
+   const cx=vx*c-vz*sn,cz=vx*sn+vz*c;
+   const ex=p.x+cx*probe,ez=p.z+cz*probe;
+   if(!fpeNavSegmentWalkable(p.x,p.z,ex,ez)||!fpeMapSegmentClear(p.x,p.z,ex,ez,.015))continue;
+   const toward=cx*directX+cz*directZ,continuity=cx*vx+cz*vz;
+   const score=toward*.78+continuity*.62;
+   if(score>best){best=score;bestX=cx;bestZ=cz}
+  }
+  if(best>-Infinity){desiredX=bestX;desiredZ=bestZ}
+  else{
+   // Short probes keep the agent from freezing at tight cutout corners.
+   for(let len of [.72,.48,.28]){
+    let found=false;
+    for(let deg=-170;deg<=170;deg+=10){
+     const a=deg*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),cx=vx*c-vz*sn,cz=vx*sn+vz*c;
+     const ex=p.x+cx*len,ez=p.z+cz*len;
+     if(!fpeNavSegmentWalkable(p.x,p.z,ex,ez)||!fpeMapSegmentClear(p.x,p.z,ex,ez,.015))continue;
+     const score=(cx*directX+cz*directZ)*.8+(cx*vx+cz*vz)*.7;
+     if(score>best){best=score;bestX=cx;bestZ=cz;found=true}
+    }
+    if(found)break;
+   }
+   if(best>-Infinity){desiredX=bestX;desiredZ=bestZ}else return false;
+  }
+ }
+ // Persist the bend direction and rotate toward it gradually, avoiding
+ // frame-to-frame side switching and sharp zigzags along the cutout.
+ const desiredYaw=Math.atan2(desiredX,desiredZ),currentYaw=Math.atan2(vx,vz);
+ let delta=Math.atan2(Math.sin(desiredYaw-currentYaw),Math.cos(desiredYaw-currentYaw));
+ const turnRate=blocked?2.65:3.6;
+ const yaw=currentYaw+THREE.MathUtils.clamp(delta,-turnRate*frameDt,turnRate*frameDt);
+ vx=Math.sin(yaw);vz=Math.cos(yaw);
+ const step=Math.min(speed*frameDt,distance),nx=p.x+vx*step,nz=p.z+vz*step;
+ if(!fpeNavSegmentWalkable(p.x,p.z,nx,nz)||!fpeMapSegmentClear(p.x,p.z,nx,nz,.015)){
+  ud.cutoutSteerX=desiredX;ud.cutoutSteerZ=desiredZ;
+  return false;
+ }
+ p.x=nx;p.z=nz;ud.cutoutSteerX=vx;ud.cutoutSteerZ=vz;
+ const faceX=blocked?vx:directX,faceZ=blocked?vz:directZ,yawFace=Math.atan2(faceX,faceZ);
+ const rotationDelta=Math.atan2(Math.sin(yawFace-root.rotation.y),Math.cos(yawFace-root.rotation.y));
+ root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5*frameDt,5*frameDt);
+ if(t.moveDir?.set)t.moveDir.set(vx,0,vz);
+ if(t.targetLine)t.targetLine.visible=false;if(t.wallLine)t.wallLine.visible=false;
+ return true;
+}
+function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){
  const p=t.root.position;let goal=t.trailRoamGoal;
  if(!goal||Math.hypot(goal.x-p.x,goal.z-p.z)<.8||elapsed>(t.trailRoamUntil||0)||elapsed-(t.trailRoamAt||0)>4&&t.trailRoamProgress&&Math.hypot(p.x-t.trailRoamProgress.x,p.z-t.trailRoamProgress.z)<.2){

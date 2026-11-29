@@ -327,21 +327,31 @@ function moveTeacherWithRays(t,target,dt,speed){
   const hitNormal=guidanceHit.face.normal.clone().transformDirection(guidanceHit.object.matrixWorld).setY(0).normalize();
   if(hitNormal.lengthSq()>.1)wallNormal=hitNormal;
  }
- const wallGuidanceActive=!!(wallNormal&&wallNormal.lengthSq()>.1);
+ // Hysteresis keeps wall-follow mode alive as the closest face changes
+ // around corners. Do not drop the lock just because one frame's ray misses.
+ const wallGuidanceActive=!!(wallNormal&&wallNormal.lengthSq()>.1&&
+  (nearestDistance<(ud.wallFollowActive?10:8)||guidanceHit));
  if(wallGuidanceActive){
-  const tangentA=new THREE.Vector3(-wallNormal.z,0,wallNormal.x);
+  const tangentA=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).normalize();
   const tangentB=tangentA.clone().negate();
-  // Pick the side with the better route toward the target on entry, then
-  // preserve it around corners instead of flipping between tangent sides.
-  if(!ud.guidanceSide){
-   const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:toward;
-   const scoreA=tangentA.dot(toward)*.7+tangentA.dot(previous)*.3;
-   const scoreB=tangentB.dot(toward)*.7+tangentB.dot(previous)*.3;
-   ud.guidanceSide=scoreA>=scoreB?1:-1;
+  const oldTangent=ud.wallTangent&&ud.wallTangent.lengthSq()>.01?ud.wallTangent:null;
+  // Choose the tangent that continues the existing travel direction. Only
+  // choose toward the target when first entering wall-follow mode.
+  let chosen;
+  if(oldTangent){
+   chosen=tangentA.dot(oldTangent)>=tangentB.dot(oldTangent)?tangentA:tangentB;
+  }else{
+   chosen=tangentA.dot(toward)>=tangentB.dot(toward)?tangentA:tangentB;
   }
-  preferred.copy(ud.guidanceSide>0?tangentA:tangentB);
+  if(!ud.wallTangent)ud.wallTangent=new THREE.Vector3();
+  // Smoothly rotate the stored tangent as the wall curves, without allowing
+  // the sign to reverse when the nearest face or ray hit changes.
+  ud.wallTangent.lerp(chosen,.28).normalize();
+  preferred.copy(ud.wallTangent);
+  ud.wallFollowActive=true;
   ud.guidanceObstacle=guidanceHit?.object||null;ud.guidanceNormal=wallNormal.clone();
  }else{
+  ud.wallFollowActive=false;ud.wallTangent=null;
   ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
  }
  // Fuse target attraction and wall tangent into ONE steering vector.

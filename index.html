@@ -339,15 +339,31 @@ function moveTeacherWithRays(t,target,dt,speed){
   // following only engages when close enough to actually navigate around it.
   ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
  }
- // Pick the best safe heading around the guidance direction; no additional rays.
+ // Target pursuit is independent from wall sensing: the target ray and
+ // selected target remain authoritative even while the wall ray supplies a
+ // tangent. Blend the tangent toward the target (Rake-style) so the agent
+ // keeps making direct progress instead of orbiting an obstacle.
+ const tangentA=preferred.clone(),tangentB=preferred.clone().negate();
+ const blended=[
+  tangentA.clone().lerp(toward,.18).normalize(),
+  tangentA,
+  tangentA.clone().lerp(toward,.38).normalize(),
+  tangentB.clone().lerp(toward,.18).normalize(),
+  tangentB
+ ];
  const angles=[0,-.28,.28,-.56,.56,-.84,.84,-1.12,1.12,-1.4,1.4,-1.7,1.7,-2.05,2.05,2.45,-2.45,Math.PI];
  const step=Math.max(.001,speed*frameDt),candidates=[];
- for(const angle of angles){
-  const dir=preferred.clone().applyAxisAngle(new THREE.Vector3(0,1,0),angle).normalize();
-  const nx=p.x+dir.x*step,nz=p.z+dir.z*step,fx=p.x+dir.x*step*2,fz=p.z+dir.z*step*2;
-  if(!fpeMapSegmentClear(p.x,p.z,fx,fz,.34)||!teacherBoundsClear(nx,nz,.34))continue;
-  const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:null;
-  candidates.push({dir,score:dir.dot(preferred)*.62+dir.dot(toward)*.18+(previous?dir.dot(previous)*.20:0)});
+ const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:null;
+ for(const base of blended){
+  for(const angle of angles){
+   const dir=base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),angle).normalize();
+   const nx=p.x+dir.x*step,nz=p.z+dir.z*step,fx=p.x+dir.x*step*2,fz=p.z+dir.z*step*2;
+   if(!fpeMapSegmentClear(p.x,p.z,fx,fz,.34)||!teacherBoundsClear(nx,nz,.34))continue;
+   // Give target progress the strongest vote; retain tangent and previous
+   // heading as stabilizers so wall-following stays smooth without taking over.
+   const score=dir.dot(toward)*.52+dir.dot(preferred)*.28+(previous?dir.dot(previous)*.20:0);
+   candidates.push({dir,score});
+  }
  }
  candidates.sort((a,b)=>b.score-a.score);
  let moveDirection=candidates[0]?.dir||null;

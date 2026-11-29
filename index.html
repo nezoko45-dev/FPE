@@ -301,29 +301,44 @@ function moveTeacherWithRays(t,target,dt,speed){
  const targetSteering=toward.clone().normalize();
  updateTeacherRayLine(t.targetLine,origin,new THREE.Vector3(target.x,.65,target.z));
 
- // Steering vector 2: an unlimited wall-parallel vector derived from the
- // closest obstacle bounds. It runs along the wall, rather than pointing
- // into the wall, and is computed geometrically without raycasting.
- let nearestSurface=null,nearestDistance=Infinity;
+ // Steering vector 2: continuously inspect every nearby obstacle face.
+ // The selected face can switch as the actor moves past desks, room walls,
+ // and corners. For an actor inside an expanded bound, choose its nearest
+ // exit face instead of producing a zero-length normal.
+ let nearestSurface=null,nearestDistance=Infinity,wallNormal=null;
+ const WALL_SWITCH_RANGE=14;
  for(const b of steeringBounds){
-  const sx=THREE.MathUtils.clamp(p.x,b.min.x,b.max.x),sz=THREE.MathUtils.clamp(p.z,b.min.z,b.max.z);
-  const ox=sx-p.x,oz=sz-p.z,d=Math.hypot(ox,oz);
-  if(d>.015&&d<nearestDistance){nearestDistance=d;nearestSurface=new THREE.Vector3(sx,.65,sz)}
+  let sx=THREE.MathUtils.clamp(p.x,b.min.x,b.max.x);
+  let sz=THREE.MathUtils.clamp(p.z,b.min.z,b.max.z);
+  let ox=sx-p.x,oz=sz-p.z,d=Math.hypot(ox,oz),nx=0,nz=0;
+  if(d<.015){
+   const faces=[
+    {d:Math.abs(p.x-b.min.x),x:b.min.x,z:p.z,nx:-1,nz:0},
+    {d:Math.abs(b.max.x-p.x),x:b.max.x,z:p.z,nx:1,nz:0},
+    {d:Math.abs(p.z-b.min.z),x:p.x,z:b.min.z,nx:0,nz:-1},
+    {d:Math.abs(b.max.z-p.z),x:p.x,z:b.max.z,nx:0,nz:1}
+   ].sort((a,c)=>a.d-c.d);
+   const face=faces[0];sx=face.x;sz=face.z;d=face.d;nx=face.nx;nz=face.nz;
+  }else{nx=(p.x-sx)/d;nz=(p.z-sz)/d}
+  if(d>WALL_SWITCH_RANGE||d>=nearestDistance)continue;
+  nearestDistance=d;nearestSurface=new THREE.Vector3(sx,.65,sz);
+  wallNormal=new THREE.Vector3(nx,0,nz).normalize();
  }
- let wallNormal=null,wallSteering=new THREE.Vector3();
- if(nearestSurface){
-  wallNormal=origin.clone().sub(nearestSurface).setY(0).normalize();
-  if(wallNormal.lengthSq()>.1){
-   const tangentA=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).normalize();
-   const tangentB=tangentA.clone().negate();
-   const oldTangent=ud.wallTangent&&ud.wallTangent.lengthSq()>.01?ud.wallTangent:null;
-   const chosen=oldTangent
-    ?(tangentA.dot(oldTangent)>=tangentB.dot(oldTangent)?tangentA:tangentB)
-    :(tangentA.dot(targetSteering)>=tangentB.dot(targetSteering)?tangentA:tangentB);
-   if(!ud.wallTangent)ud.wallTangent=new THREE.Vector3();
-   ud.wallTangent.lerp(chosen,.22).normalize();
-   wallSteering.copy(ud.wallTangent);
-  }
+ let wallSteering=new THREE.Vector3();
+ if(nearestSurface&&wallNormal&&wallNormal.lengthSq()>.1){
+  const tangentA=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).normalize();
+  const tangentB=tangentA.clone().negate();
+  const oldTangent=ud.wallTangent&&ud.wallTangent.lengthSq()>.01?ud.wallTangent:null;
+  const chosen=oldTangent
+   ?(tangentA.dot(oldTangent)>=tangentB.dot(oldTangent)?tangentA:tangentB)
+   :(tangentA.dot(targetSteering)>=tangentB.dot(targetSteering)?tangentA:tangentB);
+  if(!ud.wallTangent)ud.wallTangent=new THREE.Vector3();
+  ud.wallTangent.lerp(chosen,.22).normalize();
+  wallSteering.copy(ud.wallTangent);
+ }else{
+  // No nearby face: release the old tangent so the next wall can be selected
+  // immediately when it enters the nearby set.
+  ud.wallTangent=null;
  }
  // Draw the wall vector as a long tangent indicator. Its length is visual
  // only; the vector itself has no distance/range cutoff.

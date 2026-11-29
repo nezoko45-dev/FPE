@@ -406,7 +406,7 @@ function fpeGetFunnelPath(agent,target){
  return fpeSmoothFunnelCorners({x:p.x,z:p.z},corners);
 }
 function fpeNavSegmentWalkable(ax,az,bx,bz){
-  const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(distance/.2));
+  const distance=Math.hypot(bx-ax,bz-az),steps=Math.max(1,Math.ceil(distance/.4));
   for(let i=0;i<=steps;i++){const q=i/steps;if(!fpeFindTriangle(ax+(bx-ax)*q,az+(bz-az)*q))return false}
   return true;
  }
@@ -537,7 +537,7 @@ function updateSurvivorCollecting(s,dt){
    .map(it=>({it,d:(it.mesh.position.x-p.x)**2+(it.mesh.position.z-p.z)**2}))
    .sort((a,b)=>a.d-b.d);
   let chosen=null,chosenPath=null;
-  for(const candidate of candidates.slice(0,16)){
+  for(const candidate of candidates.slice(0,5)){
    const path=buildVisibilityCurve(p,candidate.it.mesh.position);
    if(path&&path.length>1){chosen=candidate.it;chosenPath=path;break}
    s.unreachableItems.set(candidate.it,elapsed+4);
@@ -545,7 +545,7 @@ function updateSurvivorCollecting(s,dt){
   s.collectTarget=chosen;s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null;
   if(chosenPath){
    const ud=s.root.userData||(s.root.userData={});
-   ud.funnelPath=chosenPath;ud.funnelPathIndex=0;ud.funnelRefreshAt=elapsed+.32;
+   ud.funnelPath=chosenPath;ud.funnelPathIndex=0;ud.funnelRefreshAt=elapsed+.32;ud.visibilityPath=chosenPath;ud.visibilityTargetX=chosen.mesh.position.x;ud.visibilityTargetZ=chosen.mesh.position.z;ud.visibilityProgress=0;ud.visibilityLengths=null;ud.visibilityNeedsRefresh=false;
    ud.funnelTargetX=chosen.mesh.position.x;ud.funnelTargetZ=chosen.mesh.position.z;
   }
  }
@@ -566,7 +566,7 @@ function chooseSurvivorTrailGoal(s){
  // the agent can go straight or must curve around actual object bounds.
  for(let i=0;i<40;i++){
   const a=Math.random()*Math.PI*2,d=4+Math.random()*15,x=p.x+Math.cos(a)*d,z=p.z+Math.sin(a)*d;
-  if(teacherGroundScore(x,z)===1&&buildVisibilityCurve(p,{x,z}))return {x,y:0,z};
+  if(teacherGroundScore(x,z)===1&&fpeFindTriangle(x,z))return {x,y:0,z};
  }
  return findOpenSchoolPoint(p.x+(Math.random()-.5)*10,p.z+(Math.random()-.5)*10,8);
 }

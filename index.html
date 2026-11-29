@@ -296,71 +296,61 @@ function moveTeacherWithRays(t,target,dt,speed){
  recoverAgentFromObstacle(p,.34);
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.12)return false;
  const origin=new THREE.Vector3(p.x,.65,p.z),toward=new THREE.Vector3(dx/distance,0,dz/distance);
- // Ray 1 continuously senses the selected target through obstacles.
- // It has unlimited range and is not stopped/shortened by wall or desk hits.
- teacherTargetRaycaster.set(origin,toward);teacherTargetRaycaster.far=Infinity;
+ // Steering vector 1: direct target pursuit. This is the primary goal
+ // direction and is never shortened by an obstacle or ray hit.
+ const targetSteering=toward.clone().normalize();
  updateTeacherRayLine(t.targetLine,origin,new THREE.Vector3(target.x,.65,target.z));
- // Ray 2 always points toward the nearest wall/desk surface around this actor.
- // Find the closest point on the obstacle bounds, then cast the single guidance
- // ray directly at that surface (the ray itself remains unlimited in range).
+
+ // Steering vector 2: an unlimited wall-parallel vector derived from the
+ // closest obstacle bounds. It runs along the wall, rather than pointing
+ // into the wall, and is computed geometrically without raycasting.
  let nearestSurface=null,nearestDistance=Infinity;
  for(const b of steeringBounds){
   const sx=THREE.MathUtils.clamp(p.x,b.min.x,b.max.x),sz=THREE.MathUtils.clamp(p.z,b.min.z,b.max.z);
   const ox=sx-p.x,oz=sz-p.z,d=Math.hypot(ox,oz);
   if(d>.015&&d<nearestDistance){nearestDistance=d;nearestSurface=new THREE.Vector3(sx,.65,sz)}
  }
- let guidance=nearestSurface?nearestSurface.clone().sub(origin).setY(0).normalize():toward.clone();
- if(!guidance.lengthSq())guidance.copy(toward);
- teacherWallRaycaster.set(origin,guidance);teacherWallRaycaster.far=Infinity;
- const guidanceHit=teacherWallRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
- updateTeacherRayLine(t.wallLine,origin,guidanceHit?guidanceHit.point:(nearestSurface||origin.clone().addScaledVector(guidance,2.8)));
- let preferred=toward.clone();
- // Build the wall normal from the nearest bounds surface as well as the ray
- // hit. Mesh ray hits can miss thin/irregular wall geometry even when the
- // bounds correctly identify the obstacle, which previously dropped tangent
- // guidance and sent agents back into the wall.
- let wallNormal=null;
- if(nearestSurface&&nearestDistance<8){
+ let wallNormal=null,wallSteering=new THREE.Vector3();
+ if(nearestSurface){
   wallNormal=origin.clone().sub(nearestSurface).setY(0).normalize();
+  if(wallNormal.lengthSq()>.1){
+   const tangentA=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).normalize();
+   const tangentB=tangentA.clone().negate();
+   const oldTangent=ud.wallTangent&&ud.wallTangent.lengthSq()>.01?ud.wallTangent:null;
+   const chosen=oldTangent
+    ?(tangentA.dot(oldTangent)>=tangentB.dot(oldTangent)?tangentA:tangentB)
+    :(tangentA.dot(targetSteering)>=tangentB.dot(targetSteering)?tangentA:tangentB);
+   if(!ud.wallTangent)ud.wallTangent=new THREE.Vector3();
+   ud.wallTangent.lerp(chosen,.22).normalize();
+   wallSteering.copy(ud.wallTangent);
+  }
  }
- if(guidanceHit&&guidanceHit.face){
-  const hitNormal=guidanceHit.face.normal.clone().transformDirection(guidanceHit.object.matrixWorld).setY(0).normalize();
-  if(hitNormal.lengthSq()>.1)wallNormal=hitNormal;
- }
- // The wall ray is a helper sensor, not a navigation command. Only
- // activate wall assistance when the actor is close to a surface AND its
- // direct target corridor is actually blocked. Nearby side/back walls must
- // never pull an actor into a corner.
+ // Draw the wall vector as a long tangent indicator. Its length is visual
+ // only; the vector itself has no distance/range cutoff.
+ const wallVisualEnd=origin.clone().addScaledVector(wallSteering.lengthSq()>.1?wallSteering:targetSteering,18);
+ updateTeacherRayLine(t.wallLine,origin,wallVisualEnd);
+
+ // Wall vector assists only when the direct target corridor is obstructed
+ // and the nearest wall actually faces the target. It never replaces pursuit.
  const targetCorridorBlocked=!fpeMapSegmentClear(
-  p.x,p.z,p.x+toward.x*1.35,p.z+toward.z*1.35,.34
+  p.x,p.z,p.x+targetSteering.x*1.35,p.z+targetSteering.z*1.35,.34
  );
- const wallFacesTarget=!!(wallNormal&&wallNormal.lengthSq()>.1&&toward.dot(wallNormal)<-.12);
- const wallGuidanceActive=!!(wallNormal&&wallNormal.lengthSq()>.1&&
-  nearestDistance<3.2&&targetCorridorBlocked&&wallFacesTarget);
+ const wallFacesTarget=!!(wallNormal&&wallNormal.lengthSq()>.1&&targetSteering.dot(wallNormal)<-.12);
+ const wallGuidanceActive=!!(wallSteering.lengthSq()>.1&&targetCorridorBlocked&&wallFacesTarget);
  if(wallGuidanceActive){
-  const tangentA=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).normalize();
-  const tangentB=tangentA.clone().negate();
-  const oldTangent=ud.wallTangent&&ud.wallTangent.lengthSq()>.01?ud.wallTangent:null;
-  // Retain the same side around a wall, but keep the target as the main goal.
-  let chosen=oldTangent
-   ?(tangentA.dot(oldTangent)>=tangentB.dot(oldTangent)?tangentA:tangentB)
-   :(tangentA.dot(toward)>=tangentB.dot(toward)?tangentA:tangentB);
-  if(!ud.wallTangent)ud.wallTangent=new THREE.Vector3();
-  ud.wallTangent.lerp(chosen,.22).normalize();
-  preferred.copy(ud.wallTangent);
+  preferred.copy(wallSteering);
   ud.wallFollowActive=true;
-  ud.guidanceObstacle=guidanceHit?.object||null;ud.guidanceNormal=wallNormal.clone();
+  ud.guidanceObstacle=null;ud.guidanceNormal=wallNormal.clone();
  }else{
-  // Do not keep a stale wall lock when the target path is clear.
+  preferred.copy(targetSteering);
   ud.wallFollowActive=false;ud.wallTangent=null;
   ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
  }
- // Target pursuit always dominates. Wall tangent is a small correction
- // used only while the direct target corridor is obstructed.
+ // Blend the two independent steering vectors into one movement direction.
  const unifiedSteering=wallGuidanceActive
-  ?toward.clone().multiplyScalar(.82).add(preferred.clone().multiplyScalar(.18))
-  :toward.clone();
- if(unifiedSteering.lengthSq()<.001)unifiedSteering.copy(toward);
+  ?targetSteering.clone().multiplyScalar(.82).add(wallSteering.clone().multiplyScalar(.18))
+  :targetSteering.clone();
+ if(unifiedSteering.lengthSq()<.001)unifiedSteering.copy(targetSteering);
  unifiedSteering.normalize();
  // Search a full circle around the unified heading. A narrow fan can leave
  // an agent with no legal move when it reaches an inside corner.

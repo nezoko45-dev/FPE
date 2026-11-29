@@ -315,41 +315,46 @@ function moveTeacherWithRays(t,target,dt,speed){
  const guidanceHit=teacherWallRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
  updateTeacherRayLine(t.wallLine,origin,guidanceHit?guidanceHit.point:(nearestSurface||origin.clone().addScaledVector(guidance,2.8)));
  let preferred=toward.clone();
+ // Build the wall normal from the nearest bounds surface as well as the ray
+ // hit. Mesh ray hits can miss thin/irregular wall geometry even when the
+ // bounds correctly identify the obstacle, which previously dropped tangent
+ // guidance and sent agents back into the wall.
+ let wallNormal=null;
+ if(nearestSurface&&nearestDistance<8){
+  wallNormal=origin.clone().sub(nearestSurface).setY(0).normalize();
+ }
  if(guidanceHit&&guidanceHit.face){
-  const normal=guidanceHit.face.normal.clone().transformDirection(guidanceHit.object.matrixWorld).setY(0).normalize();
-  if(normal.lengthSq()>.1){
-   const tangentA=new THREE.Vector3(-normal.z,0,normal.x);
-   const tangentB=tangentA.clone().negate();
-   // Keep the tangent that best matches the previous heading. Only choose
-   // a fresh side when entering obstacle guidance; never alternate sides
-   // merely because the ray hits a neighboring mesh or a different face.
-   if(!ud.guidanceSide){
-    const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:toward;
-    ud.guidanceSide=tangentA.dot(previous)>=tangentB.dot(previous)?1:-1;
-   }else{
-    const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:null;
-    if(previous&&tangentA.dot(previous)>tangentB.dot(previous)+.08)ud.guidanceSide=1;
-    else if(previous&&tangentB.dot(previous)>tangentA.dot(previous)+.08)ud.guidanceSide=-1;
-   }
-   preferred.copy(ud.guidanceSide>0?tangentA:tangentB);
-   ud.guidanceObstacle=guidanceHit.object;ud.guidanceNormal=normal.clone();
+  const hitNormal=guidanceHit.face.normal.clone().transformDirection(guidanceHit.object.matrixWorld).setY(0).normalize();
+  if(hitNormal.lengthSq()>.1)wallNormal=hitNormal;
+ }
+ const wallGuidanceActive=!!(wallNormal&&wallNormal.lengthSq()>.1);
+ if(wallGuidanceActive){
+  const tangentA=new THREE.Vector3(-wallNormal.z,0,wallNormal.x);
+  const tangentB=tangentA.clone().negate();
+  // Pick the side with the better route toward the target on entry, then
+  // preserve it around corners instead of flipping between tangent sides.
+  if(!ud.guidanceSide){
+   const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:toward;
+   const scoreA=tangentA.dot(toward)*.7+tangentA.dot(previous)*.3;
+   const scoreB=tangentB.dot(toward)*.7+tangentB.dot(previous)*.3;
+   ud.guidanceSide=scoreA>=scoreB?1:-1;
   }
- }else if(!guidanceHit){
-  // The ray still points at the nearest obstacle at any distance, but tangent
-  // following only engages when close enough to actually navigate around it.
+  preferred.copy(ud.guidanceSide>0?tangentA:tangentB);
+  ud.guidanceObstacle=guidanceHit?.object||null;ud.guidanceNormal=wallNormal.clone();
+ }else{
   ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
  }
- // Target pursuit is independent from wall sensing: the target ray and
- // selected target remain authoritative even while the wall ray supplies a
- // tangent. Blend the tangent toward the target (Rake-style) so the agent
- // keeps making direct progress instead of orbiting an obstacle.
+ // While a wall is being rounded, favor the tangent strongly. Target
+ // attraction remains active so the actor leaves the wall once it clears.
  const tangentA=preferred.clone(),tangentB=preferred.clone().negate();
- const blended=[
-  tangentA.clone().lerp(toward,.12).normalize(),
+ const blended=wallGuidanceActive?[
+  tangentA.clone().lerp(toward,.08).normalize(),
   tangentA,
-  tangentA.clone().lerp(toward,.28).normalize(),
-  tangentB.clone().lerp(toward,.12).normalize(),
-  tangentB
+  tangentA.clone().lerp(toward,.16).normalize(),
+  tangentB.clone().lerp(toward,.08).normalize()
+ ]:[
+  toward.clone(),
+  toward.clone()
  ];
  const angles=[0,-.28,.28,-.56,.56,-.84,.84,-1.12,1.12,-1.4,1.4,-1.7,1.7,-2.05,2.05,2.45,-2.45,Math.PI];
  const step=Math.max(.001,speed*frameDt),candidates=[];
@@ -361,7 +366,9 @@ function moveTeacherWithRays(t,target,dt,speed){
    if(!fpeMapSegmentClear(p.x,p.z,fx,fz,.34)||!teacherBoundsClear(nx,nz,.34))continue;
    // Give target progress the strongest vote; retain tangent and previous
    // heading as stabilizers so wall-following stays smooth without taking over.
-   const score=dir.dot(toward)*.43+dir.dot(preferred)*.39+(previous?dir.dot(previous)*.18:0);
+   const score=wallGuidanceActive
+    ?dir.dot(toward)*.20+dir.dot(preferred)*.62+(previous?dir.dot(previous)*.18:0)
+    :dir.dot(toward)*.78+(previous?dir.dot(previous)*.22:0);
    candidates.push({dir,score});
   }
  }

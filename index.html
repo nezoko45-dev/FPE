@@ -355,12 +355,14 @@ function moveTeacherWithRays(t,target,dt,speed){
  const wallFacesTarget=!!(wallNormal&&wallNormal.lengthSq()>.1&&targetSteering.dot(wallNormal)<-.12);
  // Hysteresis: once an obstacle engages wall-following, keep it engaged
  // briefly while the target corridor flickers clear/blocked at corners.
- if(targetCorridorBlocked&&wallFacesTarget&&wallSteering.lengthSq()>.1){
-  ud.wallFollowUntil=elapsed+1.1;
+ if(targetCorridorBlocked&&wallSteering.lengthSq()>.1){
+  // Keep following the obstacle across corners; don't require the newly
+  // selected face normal to point directly at the target on every frame.
+  ud.wallFollowUntil=elapsed+2.4;
  }
  const wallGuidanceActive=!!(
   wallSteering.lengthSq()>.1&&
-  ((targetCorridorBlocked&&wallFacesTarget)||elapsed<(ud.wallFollowUntil||0))
+  (targetCorridorBlocked||elapsed<(ud.wallFollowUntil||0))
  );
  // Preferred candidate direction is the wall vector only while assisting;
  // otherwise it remains aligned with target pursuit.
@@ -377,7 +379,7 @@ function moveTeacherWithRays(t,target,dt,speed){
  }
  // Blend the two independent steering vectors into one movement direction.
  const unifiedSteering=wallGuidanceActive
-  ?targetSteering.clone().multiplyScalar(.82).add(wallSteering.clone().multiplyScalar(.18))
+  ?targetSteering.clone().multiplyScalar(.28).add(wallSteering.clone().multiplyScalar(.72))
   :targetSteering.clone();
  if(unifiedSteering.lengthSq()<.001)unifiedSteering.copy(targetSteering);
  unifiedSteering.normalize();
@@ -398,17 +400,17 @@ function moveTeacherWithRays(t,target,dt,speed){
    const nx=p.x+dir.x*step,nz=p.z+dir.z*step;
    // Keep a full body-width safety margin and test a fixed forward horizon,
    // not just the tiny frame displacement. This prevents repeated wall hits.
-   const lookAhead=Math.max(1.35,Math.min(2.4,step*3.2));
+   const lookAhead=Math.max(2.0,Math.min(3.6,step*4.5));
    const lookX=p.x+dir.x*lookAhead,lookZ=p.z+dir.z*lookAhead;
    if(!teacherBoundsClear(nx,nz,.52))continue;
    if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.52))continue;
    const lookClear=fpeMapSegmentClear(p.x,p.z,lookX,lookZ,.52);
    // Strong directional inertia prevents left/right candidate flipping.
    // Pursuit still wins over wall-following, but the prior heading breaks ties.
-   const score=dir.dot(toward)*.43+
-    (wallGuidanceActive?dir.dot(preferred)*.22:0)+
-    (wallGuidanceActive&&escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.07:0)+
-    (previous?dir.dot(previous)*.28:0);
+   const score=dir.dot(toward)*(wallGuidanceActive?.20:.52)+
+    (wallGuidanceActive?dir.dot(preferred)*.54:0)+
+    (wallGuidanceActive&&escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.04:0)+
+    (previous?dir.dot(previous)*.22:0);
    candidates.push({dir,score,lookClear});
   }
  }

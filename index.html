@@ -378,34 +378,37 @@ function moveTeacherWithRays(t,target,dt,speed){
  if(!target||frameDt<=0||speed<=0)return false;
  ensureFPENavmesh();
  const now=elapsed,tx=target.x,tz=target.z;
- const stale=!ud.funnelPath||now>=(ud.funnelRefreshAt||0)||Math.hypot(tx-(ud.funnelTargetX||0),tz-(ud.funnelTargetZ||0))>1.25||!ud.funnelPath.length;
+ // Keep the current corridor: periodic refreshes were resetting the corner index
+ // before agents could finish turning around an obstacle.
+ const targetShift=Math.hypot(tx-(ud.funnelTargetX??tx),tz-(ud.funnelTargetZ??tz));
+ const stale=!ud.funnelPath||!ud.funnelPath.length||targetShift>1.25||ud.funnelNeedsRefresh;
  if(stale){
   ud.funnelPath=fpeGetFunnelPath(t,target)||[];
-  ud.funnelPathIndex=0;ud.funnelRefreshAt=now+.32;ud.funnelTargetX=tx;ud.funnelTargetZ=tz;
+  ud.funnelPathIndex=0;ud.funnelTargetX=tx;ud.funnelTargetZ=tz;
+  ud.funnelNeedsRefresh=false;ud.funnelLastX=p.x;ud.funnelLastZ=p.z;ud.funnelLastProgressAt=now;
  }
- let path=ud.funnelPath;
- if(!path.length){
-  // If a target lies outside the currently generated mesh, extend the school
-  // around the actor/target and rebuild before falling back to direct movement.
-  return false;
+ const path=ud.funnelPath;
+ if(!path.length)return false;
+ // If an agent has not made measurable progress, rebuild its corridor once
+ // from its actual current position rather than continually resetting it.
+ if(Math.hypot(p.x-(ud.funnelLastX??p.x),p.z-(ud.funnelLastZ??p.z))>.035){
+  ud.funnelLastX=p.x;ud.funnelLastZ=p.z;ud.funnelLastProgressAt=now;
+ }else if(now-(ud.funnelLastProgressAt??now)>.85&&!ud.funnelNeedsRefresh){
+  ud.funnelNeedsRefresh=true;return false;
  }
  while(ud.funnelPathIndex<path.length-1&&Math.hypot(path[ud.funnelPathIndex].x-p.x,path[ud.funnelPathIndex].z-p.z)<.48)ud.funnelPathIndex++;
- let corner=path[ud.funnelPathIndex]||{x:tx,z:tz};
- // Funnel corners define the movement path; agents never travel centroid-to-centroid.
+ const corner=path[ud.funnelPathIndex]||{x:tx,z:tz};
  const dx=corner.x-p.x,dz=corner.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.06){if(ud.funnelPathIndex<path.length-1){ud.funnelPathIndex++;return true}return false}
- const look=Math.min(dist,Math.max(.7,speed*.42));
- const desiredX=dx/dist,desiredZ=dz/dist;
- const step=Math.min(speed*frameDt,dist);
- let nx=p.x+desiredX*step,nz=p.z+desiredZ*step;
+ const desiredX=dx/dist,desiredZ=dz/dist,step=Math.min(speed*frameDt,dist);
+ const nx=p.x+desiredX*step,nz=p.z+desiredZ*step;
  if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.36)||!teacherBoundsClear(nx,nz,.36)){
-  ud.funnelRefreshAt=0;return false;
+  ud.funnelNeedsRefresh=true;return false;
  }
  p.x=nx;p.z=nz;
  const yaw=Math.atan2(desiredX,desiredZ),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-7.5*frameDt,7.5*frameDt);
  if(t.moveDir?.set)t.moveDir.set(desiredX,0,desiredZ);
- // Funnel corners are the only navigation direction source.
  if(t.targetLine)t.targetLine.visible=false;
  if(t.wallLine)t.wallLine.visible=false;
  return true;

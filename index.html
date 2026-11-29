@@ -472,36 +472,25 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
   return points.length>2&&fpeNavPathWalkable(points)?points.slice(1):null;
  }
  function buildVisibilityCurve(start,target){
+  // Triangle connectivity -> portal funnel -> safe corner smoothing.
   ensureFPENavmesh();
-  const direct=[{x:start.x,z:start.z},{x:target.x,z:target.z}];
-  let points=fpeNavPathWalkable(direct)?direct:null;
-  if(!points){
-   const raw=buildNavCutoutTrail(start,target)||buildSimpleTrail(start,target);
-   if(!raw||!raw.length)return null;
-   const candidate=[{x:start.x,z:start.z},...raw.map(q=>({x:q.x,z:q.z}))];
-   if(!fpeNavPathWalkable(candidate))return null;
-   points=candidate;
-  }
-  if(points.length<3)return points;
-  const curve=[points[0]];
-  for(let i=1;i<points.length-1;i++){
-   const a=points[i-1],c=points[i],b=points[i+1],al=Math.hypot(c.x-a.x,c.z-a.z),bl=Math.hypot(b.x-c.x,b.z-c.z);
-   const trim=Math.min(.62,al*.28,bl*.28);
-   if(trim<.12){curve.push(c);continue}
-   const entry={x:c.x+(a.x-c.x)*trim/al,z:c.z+(a.z-c.z)*trim/al};
-   const exit={x:c.x+(b.x-c.x)*trim/bl,z:c.z+(b.z-c.z)*trim/bl};
-   let safe=fpeMapSegmentClear(curve[curve.length-1].x,curve[curve.length-1].z,entry.x,entry.z,.36)&&fpeNavSegmentWalkable(curve[curve.length-1].x,curve[curve.length-1].z,entry.x,entry.z);
-   const arc=[];
-   for(let j=1;j<=7&&safe;j++){
-    const q=j/7,u=1-q;
-    arc.push({x:u*u*entry.x+2*u*q*c.x+q*q*exit.x,z:u*u*entry.z+2*u*q*c.z+q*q*exit.z});
-    const prev=arc.length>1?arc[arc.length-2]:entry;
-    if(!fpeMapSegmentClear(prev.x,prev.z,arc[arc.length-1].x,arc[arc.length-1].z,.36)||!fpeNavSegmentWalkable(prev.x,prev.z,arc[arc.length-1].x,arc[arc.length-1].z))safe=false;
-   }
-   if(safe)curve.push(entry,...arc);else curve.push(c);
-  }
-  curve.push(points[points.length-1]);
-  return fpeNavPathWalkable(curve)?curve:points;
+  const origin={x:start.x,z:start.z},destination={x:target.x,z:target.z};
+  let from=fpeFindTriangle(origin.x,origin.z),to=fpeFindTriangle(destination.x,destination.z);
+  let routeStart=origin,routeEnd=destination;
+  if(!from){const q=fpeNavOpenNear(origin.x,origin.z,1.8);if(!q)return null;routeStart=q;from=fpeFindTriangle(q.x,q.z)}
+  if(!to){const q=fpeNavOpenNear(destination.x,destination.z,1.8);if(!q)return null;routeEnd=q;to=fpeFindTriangle(q.x,q.z)}
+  if(!from||!to)return null;
+  const triangles=fpeTriRoute(from,to);
+  if(!triangles)return null;
+  const raw=fpeFunnel(routeStart,routeEnd,triangles);
+  if(!raw||raw.length<2)return null;
+  const corners=raw.slice(1);
+  let smooth=fpeSmoothFunnelCorners(routeStart,corners);
+  if(!smooth||smooth.length<2)smooth=[routeStart,...corners];
+  if(Math.hypot(smooth[0].x-routeStart.x,smooth[0].z-routeStart.z)>.001)smooth=[routeStart,...smooth];
+  if(fpeNavPathWalkable(smooth))return smooth;
+  const unsmoothed=[routeStart,...corners];
+  return fpeNavPathWalkable(unsmoothed)?unsmoothed:null;
  }
  function moveTeacherWithRays(t,target,dt,speed){
  const root=t.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));

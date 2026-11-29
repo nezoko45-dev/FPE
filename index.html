@@ -66,8 +66,8 @@ function schoolTile(x,z){
  if(hallway){
   // Cross-shaped hall modules preserve a clear route to all four doorways.
   for(const side of [-1,1]){
-   wallBox(x+side*4.2,1.5,z-5.4,.16,3,5.2);
-   wallBox(x+side*4.2,1.5,z+5.4,.16,3,5.2);
+   wallBox(x+side*4.2,1.5,z-6.6,.16,3,2.8);
+   wallBox(x+side*4.2,1.5,z+6.6,.16,3,2.8);
    for(let n=0;n<3;n++)box(x+side*(7.1+n*.65),.75,z-6.8,.48,1.5,.55,deskMat,true,true);
   }
   const sign=new THREE.Mesh(new THREE.BoxGeometry(2.4,.8,.08),trimMat);sign.position.set(x,2.35,z-8.9);scene.add(sign);

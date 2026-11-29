@@ -611,14 +611,28 @@ function updateSurvivorCollecting(s,dt){
   }
  }
  if(!s.collectTarget)return false;
- const moved=moveSurvivorTrail(s,s.collectTarget.mesh.position,dt,2.0);
+ const collectItem=s.collectTarget;
+ const moved=moveSurvivorTrail(s,collectItem.mesh.position,dt,2.0);
+ // Reaching the final path point returns false (there is no remaining segment).
+ // Check pickup distance after movement before treating that return as a route failure.
+ if(Math.hypot(p.x-collectItem.mesh.position.x,p.z-collectItem.mesh.position.z)<1.15){
+  const idx=items.indexOf(collectItem);
+  if(idx>=0){scene.remove(collectItem.mesh);items.splice(idx,1);itemRespawns.push({kind:collectItem.kind,at:elapsed+10})}
+  s.collectTarget=null;s.collectFailedAt=0;s.collectRepathAt=0;return true;
+ }
  if(moved){
+  s.collectFailedAt=0;
   const gait=Math.sin(elapsed*8+s.phase)*.38;
   s.legs[0].rotation.x=gait;s.legs[1].rotation.x=-gait;s.arms[0].rotation.x=-gait*.55;s.arms[1].rotation.x=gait*.55;
   return true;
  }
- // A failed route must never freeze the survivor in collection mode.
- s.unreachableItems.set(s.collectTarget,elapsed+4);s.collectTarget=null;s.collectRepathAt=elapsed+.25;
+ // A temporary route refresh or blocked step is not a reason to abandon the item.
+ // Keep the target while the shared mover retries; only skip it after a sustained failure.
+ const ud=s.root.userData||(s.root.userData={});
+ if(ud.visibilityPath&&ud.visibilityPath.length>=2){s.collectFailedAt=0;return true}
+ if(!s.collectFailedAt)s.collectFailedAt=elapsed;
+ if(elapsed-s.collectFailedAt<2.6)return true;
+ s.unreachableItems.set(collectItem,elapsed+4);s.collectTarget=null;s.collectFailedAt=0;s.collectRepathAt=elapsed+.25;
  return false;
 }
 function chooseSurvivorTrailGoal(s){

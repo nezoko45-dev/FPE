@@ -290,179 +290,139 @@ function recoverAgentFromObstacle(p,radius=.34){
  if(teacherBoundsClear(x,z,radius)){p.x=x;p.z=z;return true}
  return false;
 }
+
+const FPE_NAV_CELL=1;
+const fpeNav={triangles:[],cells:new Map(),version:"",lastBuild:0};
+function fpeCross(a,b,c){return (b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x)}
+function fpePointInTri(p,t){const a=t.v[0],b=t.v[1],c=t.v[2],d=fpeCross(a,b,c);if(Math.abs(d)<1e-8)return false;const u=fpeCross(a,b,p)/d,v=fpeCross(b,c,p)/d,w=fpeCross(c,a,p)/d;return u>=-1e-5&&v>=-1e-5&&w>=-1e-5}
+function fpeSegHit(a,b,c,d){const ab1=fpeCross(a,b,c),ab2=fpeCross(a,b,d),cd1=fpeCross(c,d,a),cd2=fpeCross(c,d,b);return ab1*ab2<=1e-8&&cd1*cd2<=1e-8}
+function fpeTriBlocked(v,b,pad=.52){
+ const minX=b.min.x-pad,maxX=b.max.x+pad,minZ=b.min.z-pad,maxZ=b.max.z+pad;
+ if(v.every(q=>q.x<minX||q.x>maxX||q.z<minZ||q.z>maxZ))return false;
+ if(v.some(q=>q.x>=minX&&q.x<=maxX&&q.z>=minZ&&q.z<=maxZ))return true;
+ const corners=[{x:minX,z:minZ},{x:maxX,z:minZ},{x:maxX,z:maxZ},{x:minX,z:maxZ}];
+ if(corners.some(q=>fpePointInTri(q,{v})))return true;
+ for(let i=0;i<3;i++)for(let j=0;j<4;j++)if(fpeSegHit(v[i],v[(i+1)%3],corners[j],corners[(j+1)%4]))return true;
+ return false;
+}
+function fpeNavEdgeKey(a,b){const q=p=>Math.round(p.x*1000)+','+Math.round(p.z*1000);return [q(a),q(b)].sort().join('|')}
+function rebuildFPETriNavmesh(){
+ const mesh=fpeNav;mesh.triangles=[];mesh.cells.clear();
+ const tileCoords=[...generatedTiles].map(k=>k.split(',').map(Number));
+ const blockedByCell=new Map();
+ for(const [tx,tz] of tileCoords){
+  for(let iz=-10;iz<10;iz++)for(let ix=-10;ix<10;ix++){
+   const x=tx+ix,z=tz+iz,key=x+','+z;
+   const v0={x,z},v1={x:x+1,z},v2={x:x+1,z:z+1},v3={x,z:z+1};
+   const candidates=queryFPEGlobalObstacleMap(x+.5,z+.5,.95);
+   const blocked=(tri)=>candidates.some(e=>fpeTriBlocked(tri,e.box,.52));
+   const pair=[[v0,v1,v2],[v0,v2,v3]],ids=[];
+   for(const verts of pair){if(blocked(verts)){ids.push(-1);continue}
+    const center={x:(verts[0].x+verts[1].x+verts[2].x)/3,z:(verts[0].z+verts[1].z+verts[2].z)/3};
+    const id=mesh.triangles.length;mesh.triangles.push({id,v:verts,c:center,links:[]});ids.push(id);
+   }
+   mesh.cells.set(key,ids);
+  }
+ }
+ const edges=new Map();
+ for(const tri of mesh.triangles)for(let i=0;i<3;i++){
+  const a=tri.v[i],b=tri.v[(i+1)%3],key=fpeNavEdgeKey(a,b);let list=edges.get(key);if(!list)edges.set(key,list=[]);list.push({tri,a,b});
+ }
+ for(const list of edges.values())if(list.length===2){
+  const [a,b]=list,portal=[a.a,a.b];
+  a.tri.links.push({to:b.tri.id,portal});b.tri.links.push({to:a.tri.id,portal});
+ }
+ mesh.version=generatedTiles.size+':'+steeringBounds.length;mesh.lastBuild=elapsed;
+}
+function ensureFPENavmesh(){const v=generatedTiles.size+':'+steeringBounds.length;if(fpeNav.version!==v)rebuildFPETriNavmesh()}
+function fpeFindTriangle(x,z){
+ const ix=Math.floor(x),iz=Math.floor(z),ids=fpeNav.cells.get(ix+','+iz);if(!ids)return null;
+ const p={x,z};for(const id of ids)if(id>=0&&fpePointInTri(p,fpeNav.triangles[id]))return fpeNav.triangles[id];
+ return null;
+}
+function fpeHeapPush(h,n){h.push(n);let i=h.length-1;while(i){const p=(i-1)>>1;if(h[p].f<=n.f)break;h[i]=h[p];i=p;h[i]=n}}
+function fpeHeapPop(h){const top=h[0],last=h.pop();if(h.length){let i=0;while(true){let l=i*2+1,r=l+1,m=i;if(l<h.length&&h[l].f<h[m].f)m=l;if(r<h.length&&h[r].f<h[m].f)m=r;if(m===i)break;h[i]=h[m];i=m}h[i]=last}return top}
+function fpeTriRoute(startTri,endTri){
+ if(!startTri||!endTri)return null;if(startTri.id===endTri.id)return [startTri];
+ const tris=fpeNav.triangles,g=new Float64Array(tris.length);g.fill(Infinity);const came=new Int32Array(tris.length);came.fill(-1);const cameLink=new Array(tris.length),closed=new Uint8Array(tris.length),heap=[];
+ g[startTri.id]=0;fpeHeapPush(heap,{id:startTri.id,f:Math.hypot(startTri.c.x-endTri.c.x,startTri.c.z-endTri.c.z)});
+ while(heap.length){
+  const cur=fpeHeapPop(heap),id=cur.id;if(closed[id])continue;if(id===endTri.id)break;closed[id]=1;
+  for(const link of tris[id].links){const next=link.to;if(closed[next])continue;const a=tris[id].c,b=tris[next].c,ng=g[id]+Math.hypot(a.x-b.x,a.z-b.z);if(ng>=g[next])continue;g[next]=ng;came[next]=id;cameLink[next]=link;const h=Math.hypot(tris[next].c.x-endTri.c.x,tris[next].c.z-endTri.c.z);fpeHeapPush(heap,{id:next,f:ng+h})}
+ }
+ if(came[endTri.id]===-1)return null;
+ const route=[endTri];let id=endTri.id;while(id!==startTri.id){id=came[id];if(id<0)return null;route.push(tris[id])}route.reverse();return route;
+}
+function fpeArea2(a,b,c){return (b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x)}
+function fpeFunnel(start,end,route){
+ const portals=[[start,start]];
+ for(let i=0;i<route.length-1;i++){
+  const a=route[i],b=route[i+1],link=a.links.find(q=>q.to===b.id);if(!link)continue;
+  const p=link.portal,dx=b.c.x-a.c.x,dz=b.c.z-a.c.z;
+  const side=fpeCross(a.c,b.c,p[0]);portals.push(side>=0?[p[0],p[1]]:[p[1],p[0]]);
+ }
+ portals.push([end,end]);
+ const out=[start];let apex=start,left=portals[1][0],right=portals[1][1],apexI=0,leftI=1,rightI=1;
+ for(let i=2;i<portals.length;i++){
+  const nl=portals[i][0],nr=portals[i][1];
+  if(fpeArea2(apex,right,nr)<=0){
+   if((Math.abs(apex.x-right.x)+Math.abs(apex.z-right.z)<1e-7)||fpeArea2(apex,left,nr)>0){right=nr;rightI=i}
+   else{out.push(left);apex=left;apexI=leftI;left=apex;right=apex;leftI=apexI;rightI=apexI;i=apexI+1;continue}
+  }
+  if(fpeArea2(apex,left,nl)>=0){
+   if((Math.abs(apex.x-left.x)+Math.abs(apex.z-left.z)<1e-7)||fpeArea2(apex,right,nl)<0){left=nl;leftI=i}
+   else{out.push(right);apex=right;apexI=rightI;left=apex;right=apex;leftI=apexI;rightI=apexI;i=apexI+1;continue}
+  }
+ }
+ out.push(end);return out;
+}
+function fpeGetFunnelPath(agent,target){
+ ensureFPENavmesh();const p=agent.root.position,from=fpeFindTriangle(p.x,p.z),to=fpeFindTriangle(target.x,target.z);if(!from||!to)return null;
+ const route=fpeTriRoute(from,to);if(!route)return null;
+ const path=fpeFunnel({x:p.x,z:p.z},{x:target.x,z:target.z},route);
+ return path.length>1?path.slice(1):[];
+}
 function moveTeacherWithRays(t,target,dt,speed){
  const root=t.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
- if(!target||frameDt<=0)return false;
+ if(!target||frameDt<=0||speed<=0)return false;
+ ensureFPENavmesh();
  recoverAgentFromObstacle(p,.34);
- const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.12)return false;
- const origin=new THREE.Vector3(p.x,.65,p.z),toward=new THREE.Vector3(dx/distance,0,dz/distance);
- // Steering vector 1: direct target pursuit. This is the primary goal
- // direction and is never shortened by an obstacle or ray hit.
- const targetSteering=toward.clone().normalize();
- updateTeacherRayLine(t.targetLine,origin,new THREE.Vector3(target.x,.65,target.z));
-
- // Steering vector 2: continuously inspect every nearby obstacle face.
- // The selected face can switch as the actor moves past desks, room walls,
- // and corners. For an actor inside an expanded bound, choose its nearest
- // exit face instead of producing a zero-length normal.
- let nearestSurface=null,nearestDistance=Infinity,wallNormal=null,nearestObjectBounds=null;
- const WALL_SWITCH_RANGE=18;
- // Query the spatial object-bounds map instead of scanning render geometry.
- // These Box3 bounds are the actual collision/avoidance volumes used by movement.
- const nearbyObjectBounds=queryFPEGlobalObstacleMap(p.x,p.z,WALL_SWITCH_RANGE);
- for(const entry of nearbyObjectBounds){
-  const b=entry.box;
-  let sx=THREE.MathUtils.clamp(p.x,b.min.x,b.max.x);
-  let sz=THREE.MathUtils.clamp(p.z,b.min.z,b.max.z);
-  let ox=sx-p.x,oz=sz-p.z,d=Math.hypot(ox,oz),nx=0,nz=0;
-  if(d<.015){
-   const faces=[
-    {d:Math.abs(p.x-b.min.x),x:b.min.x,z:p.z,nx:-1,nz:0},
-    {d:Math.abs(b.max.x-p.x),x:b.max.x,z:p.z,nx:1,nz:0},
-    {d:Math.abs(p.z-b.min.z),x:p.x,z:b.min.z,nx:0,nz:-1},
-    {d:Math.abs(b.max.z-p.z),x:p.x,z:b.max.z,nx:0,nz:1}
-   ].sort((a,c)=>a.d-c.d);
-   const face=faces[0];sx=face.x;sz=face.z;d=face.d;nx=face.nx;nz=face.nz;
-  }else{nx=(p.x-sx)/d;nz=(p.z-sz)/d}
-  if(d>WALL_SWITCH_RANGE||d>=nearestDistance)continue;
-  nearestDistance=d;nearestObjectBounds=b;
-  nearestSurface=new THREE.Vector3(sx,.65,sz);
-  wallNormal=new THREE.Vector3(nx,0,nz).normalize();
+ const now=elapsed,tx=target.x,tz=target.z;
+ const stale=!ud.funnelPath||now>=(ud.funnelRefreshAt||0)||Math.hypot(tx-(ud.funnelTargetX||0),tz-(ud.funnelTargetZ||0))>1.25||!ud.funnelPath.length;
+ if(stale){
+  ud.funnelPath=fpeGetFunnelPath(t,target)||[];
+  ud.funnelPathIndex=0;ud.funnelRefreshAt=now+.32;ud.funnelTargetX=tx;ud.funnelTargetZ=tz;
  }
- let wallSteering=new THREE.Vector3();
- if(nearestSurface&&wallNormal&&wallNormal.lengthSq()>.1){
-  const tangentA=new THREE.Vector3(-wallNormal.z,0,wallNormal.x).normalize();
-  const tangentB=tangentA.clone().negate();
-  const oldTangent=ud.wallTangent&&ud.wallTangent.lengthSq()>.01?ud.wallTangent:null;
-  const chosen=oldTangent
-   ?(tangentA.dot(oldTangent)>=tangentB.dot(oldTangent)?tangentA:tangentB)
-   :(tangentA.dot(targetSteering)>=tangentB.dot(targetSteering)?tangentA:tangentB);
-  if(!ud.wallTangent)ud.wallTangent=new THREE.Vector3();
-  ud.wallTangent.lerp(chosen,.22).normalize();
-  wallSteering.copy(ud.wallTangent);
- }else{
-  // No nearby face: release the old tangent so the next wall can be selected
-  // immediately when it enters the nearby set.
-  ud.wallTangent=null;
- }
- // Orange vector points directly toward the selected object's bounds.
- // The movement steering still follows the tangent calculated from that
- // bound's nearest face, keeping sensing and traversal as separate vectors.
- const boundsVector=nearestSurface?nearestSurface.clone().sub(origin):new THREE.Vector3();
- if(boundsVector.lengthSq()>.01)boundsVector.normalize().multiplyScalar(Math.min(18,nearestDistance));
- const boundsVisualEnd=origin.clone().add(boundsVector.lengthSq()>.01?boundsVector:targetSteering.clone().multiplyScalar(18));
- updateTeacherRayLine(t.wallLine,origin,boundsVisualEnd);
-
- // Wall vector assists only when the direct target corridor is obstructed
- // and the nearest wall actually faces the target. It never replaces pursuit.
- // Look farther ahead than one movement step. This activates wall
- // assistance before the actor's body reaches the obstacle face.
- const targetCorridorBlocked=!fpeMapSegmentClear(
-  p.x,p.z,p.x+targetSteering.x*2.8,p.z+targetSteering.z*2.8,.52
- );
- const wallFacesTarget=!!(wallNormal&&wallNormal.lengthSq()>.1&&targetSteering.dot(wallNormal)<-.12);
- // Hysteresis: once an obstacle engages wall-following, keep it engaged
- // briefly while the target corridor flickers clear/blocked at corners.
- if(targetCorridorBlocked&&wallSteering.lengthSq()>.1){
-  // Keep following the obstacle across corners; don't require the newly
-  // selected face normal to point directly at the target on every frame.
-  ud.wallFollowUntil=elapsed+2.4;
- }
- const wallGuidanceActive=!!(
-  wallSteering.lengthSq()>.1&&
-  (targetCorridorBlocked||elapsed<(ud.wallFollowUntil||0))
- );
- // Preferred candidate direction is the wall vector only while assisting;
- // otherwise it remains aligned with target pursuit.
- const preferred=targetSteering.clone();
- if(wallGuidanceActive){
-  preferred.copy(wallSteering);
-  ud.wallFollowActive=true;
-  ud.guidanceObstacle=null;ud.guidanceNormal=wallNormal.clone();
- }else{
-  preferred.copy(targetSteering);
-  ud.wallFollowActive=false;
-  if(elapsed>=(ud.wallFollowUntil||0))ud.wallTangent=null;
-  ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;
- }
- // Blend the two independent steering vectors into one movement direction.
- const unifiedSteering=wallGuidanceActive
-  ?targetSteering.clone().multiplyScalar(.28).add(wallSteering.clone().multiplyScalar(.72))
-  :targetSteering.clone();
- if(unifiedSteering.lengthSq()<.001)unifiedSteering.copy(targetSteering);
- unifiedSteering.normalize();
- // Search a full circle around the unified heading. A narrow fan can leave
- // an agent with no legal move when it reaches an inside corner.
- const step=Math.max(.001,speed*frameDt),candidates=[];
- const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:null;
- const escapeNormal=wallNormal&&wallNormal.lengthSq()>.1?wallNormal.clone():new THREE.Vector3();
- const bases=[unifiedSteering.clone(),preferred.clone(),toward.clone()];
- if(escapeNormal.lengthSq()>.1)bases.push(unifiedSteering.clone().addScaledVector(escapeNormal,.9).normalize());
- const seen=new Set();
- for(const base of bases){
-  if(base.lengthSq()<.001)continue;
-  for(let n=0;n<24;n++){
-   const angle=n*Math.PI/12;
-   const dir=base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),angle).normalize();
-   const key=Math.round(dir.x*100)+','+Math.round(dir.z*100);if(seen.has(key))continue;seen.add(key);
-   const nx=p.x+dir.x*step,nz=p.z+dir.z*step;
-   // Keep a full body-width safety margin and test a fixed forward horizon,
-   // not just the tiny frame displacement. This prevents repeated wall hits.
-   // Shorter adaptive probe lets agents advance around tight corners instead
-   // of rejecting every turn because the corridor beyond the corner bends.
-   const lookAhead=Math.max(1.15,Math.min(2.0,step*3.0));
-   const lookX=p.x+dir.x*lookAhead,lookZ=p.z+dir.z*lookAhead;
-   if(!teacherBoundsClear(nx,nz,.52))continue;
-   if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.52))continue;
-   const lookClear=fpeMapSegmentClear(p.x,p.z,lookX,lookZ,.52);
-   // Strong directional inertia prevents left/right candidate flipping.
-   // Pursuit still wins over wall-following, but the prior heading breaks ties.
-   // At corners, reward directions that actually clear the next short
-   // segment; keep tangent travel dominant without locking the old heading.
-   const score=dir.dot(toward)*(wallGuidanceActive?.16:.52)+
-    (wallGuidanceActive?dir.dot(preferred)*.62:0)+
-    (wallGuidanceActive&&escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.06:0)+
-    (previous?dir.dot(previous)*.16:0)+
-    (lookClear?.22:0);
-   candidates.push({dir,score,lookClear});
-  }
- }
- // If any candidate has a clear forward corridor, discard every
- // candidate that would drive the actor into a wall shortly afterward.
- const safeCandidates=candidates.filter(c=>c.lookClear);
- // If the longer probe is blocked at a tight corner, evaluate the next
- // immediate step instead of blindly committing to a wall-facing direction.
- const cornerCandidates=safeCandidates.length?safeCandidates:
-  candidates.filter(c=>teacherBoundsClear(p.x+c.dir.x*step,p.z+c.dir.z*step,.52)&&
-   fpeMapSegmentClear(p.x,p.z,p.x+c.dir.x*step*1.35,p.z+c.dir.z*step*1.35,.52));
- const usableCandidates=cornerCandidates.length?cornerCandidates:candidates;
- usableCandidates.sort((a,b)=>b.score-a.score);
- let moveDirection=usableCandidates[0]?.dir||null;
- // Last-resort corner recovery: try every heading with a one-step clearance
- // test, biased away from the nearest wall and toward the target.
- if(!moveDirection){
-  let best=null,bestScore=-Infinity;
-  for(let n=0;n<48;n++){
-   const a=n*Math.PI/24,dir=new THREE.Vector3(Math.sin(a),0,Math.cos(a));
-   const nx=p.x+dir.x*step,nz=p.z+dir.z*step;
-   if(!teacherBoundsClear(nx,nz,.52)||!fpeMapSegmentClear(p.x,p.z,nx,nz,.52))continue;
-   const score=dir.dot(toward)*.58+(escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.10:0)+(previous?dir.dot(previous)*.32:0);
-   if(score>bestScore){bestScore=score;best=dir}
-  }
-  moveDirection=best;
- }
- if(!moveDirection){
-  // Keep the persistent tangent lock; a blocked frame must not reset it.
-  ud.cornerBlockedFrames=(ud.cornerBlockedFrames||0)+1;
+ let path=ud.funnelPath;
+ if(!path.length){
+  // If a target lies outside the currently generated mesh, extend the school
+  // around the actor/target and rebuild before falling back to direct movement.
   return false;
  }
- ud.cornerBlockedFrames=0;
- ud.guidanceDirection=moveDirection.clone();
- const desired=Math.atan2(moveDirection.x,moveDirection.z),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(delta,-5.5*frameDt,5.5*frameDt);
- const nx=p.x+moveDirection.x*step,nz=p.z+moveDirection.z*step;
- if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.34)||!teacherBoundsClear(nx,nz,.34))return false;
- p.x=nx;p.z=nz;if(t.moveDir?.set)t.moveDir.set(moveDirection.x,0,moveDirection.z);return true;
+ while(ud.funnelPathIndex<path.length-1&&Math.hypot(path[ud.funnelPathIndex].x-p.x,path[ud.funnelPathIndex].z-p.z)<.48)ud.funnelPathIndex++;
+ let corner=path[ud.funnelPathIndex]||{x:tx,z:tz};
+ // Funnel corners are the steering points. Movement never travels centroid-to-centroid.
+ const dx=corner.x-p.x,dz=corner.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.06){if(ud.funnelPathIndex<path.length-1){ud.funnelPathIndex++;return true}return false}
+ const look=Math.min(dist,Math.max(.7,speed*.42));
+ const desiredX=dx/dist,desiredZ=dz/dist;
+ const step=Math.min(speed*frameDt,dist);
+ let nx=p.x+desiredX*step,nz=p.z+desiredZ*step;
+ if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.36)||!teacherBoundsClear(nx,nz,.36)){
+  ud.funnelRefreshAt=0;return false;
+ }
+ p.x=nx;p.z=nz;
+ const yaw=Math.atan2(desiredX,desiredZ),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
+ root.rotation.y+=THREE.MathUtils.clamp(delta,-7.5*frameDt,7.5*frameDt);
+ if(t.moveDir?.set)t.moveDir.set(desiredX,0,desiredZ);
+ // Preserve the two visual sensors, but navmesh portals now own navigation.
+ const origin=new THREE.Vector3(p.x,.65,p.z);
+ updateTeacherRayLine(t.targetLine,origin,new THREE.Vector3(tx,.65,tz));
+ const near=queryFPEGlobalObstacleMap(p.x,p.z,18);let best=null,bestD=Infinity;
+ for(const e of near){const b=e.box,cx=THREE.MathUtils.clamp(p.x,b.min.x,b.max.x),cz=THREE.MathUtils.clamp(p.z,b.min.z,b.max.z),d=Math.hypot(cx-p.x,cz-p.z);if(d<bestD){bestD=d;best={x:cx,y:.65,z:cz}}}
+ const end=best?new THREE.Vector3(best.x,best.y,best.z):origin.clone().add(new THREE.Vector3(desiredX,0,desiredZ).multiplyScalar(18));
+ updateTeacherRayLine(t.wallLine,origin,end);
+ return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherWithRays(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){

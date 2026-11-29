@@ -405,51 +405,61 @@ function fpeGetFunnelPath(agent,target){
  const corners=path.length>1?path.slice(1):[];
  return fpeSmoothFunnelCorners({x:p.x,z:p.z},corners);
 }
+function buildVisibilityCurve(start,target){
+ // First choice is always a straight, unrestricted segment: the navmesh does not
+ // fence agents in. Only real obstacle bounds can force a detour.
+ const raw=buildSimpleTrail(start,target);
+ if(!raw||!raw.length)return null;
+ const points=[{x:start.x,z:start.z},...raw.map(q=>({x:q.x,z:q.z}))];
+ for(let i=1;i<points.length;i++)if(!fpeMapSegmentClear(points[i-1].x,points[i-1].z,points[i].x,points[i].z,.36))return null;
+ if(points.length<3)return points;
+ const curve=[points[0]];
+ for(let i=1;i<points.length-1;i++){
+  const a=points[i-1],c=points[i],b=points[i+1],al=Math.hypot(c.x-a.x,c.z-a.z),bl=Math.hypot(b.x-c.x,b.z-c.z);
+  const trim=Math.min(.62,al*.28,bl*.28);
+  if(trim<.12){curve.push(c);continue}
+  const entry={x:c.x+(a.x-c.x)*trim/al,z:c.z+(a.z-c.z)*trim/al};
+  const exit={x:c.x+(b.x-c.x)*trim/bl,z:c.z+(b.z-c.z)*trim/bl};
+  let last=curve[curve.length-1],safe=fpeMapSegmentClear(last.x,last.z,entry.x,entry.z,.36);
+  const arc=[];
+  for(let j=1;j<=7&&safe;j++){const q=j/7,u=1-q;arc.push({x:u*u*entry.x+2*u*q*c.x+q*q*exit.x,z:u*u*entry.z+2*u*q*c.z+q*q*exit.z});const prev=arc.length>1?arc[arc.length-2]:entry;if(!fpeMapSegmentClear(prev.x,prev.z,arc[arc.length-1].x,arc[arc.length-1].z,.36))safe=false}
+  if(safe){curve.push(entry,...arc)}else curve.push(c);
+ }
+ curve.push(points[points.length-1]);
+ for(let i=1;i<curve.length;i++)if(!fpeMapSegmentClear(curve[i-1].x,curve[i-1].z,curve[i].x,curve[i].z,.36))return points;
+ return curve;
+}
 function moveTeacherWithRays(t,target,dt,speed){
  const root=t.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
- ensureFPENavmesh();
  const now=elapsed,tx=target.x,tz=target.z;
- const targetShift=Math.hypot(tx-(ud.funnelTargetX??tx),tz-(ud.funnelTargetZ??tz));
- const stale=!ud.funnelPath||!ud.funnelPath.length||targetShift>1.25||ud.funnelNeedsRefresh;
+ const shift=Math.hypot(tx-(ud.visibilityTargetX??tx),tz-(ud.visibilityTargetZ??tz));
+ const stale=!ud.visibilityPath||ud.visibilityPath.length<2||shift>1.15||ud.visibilityNeedsRefresh;
  if(stale){
-  ud.funnelPath=fpeGetFunnelPath(t,target)||[];
-  ud.funnelTargetX=tx;ud.funnelTargetZ=tz;ud.funnelNeedsRefresh=false;
-  ud.funnelLastX=p.x;ud.funnelLastZ=p.z;ud.funnelLastProgressAt=now;
-  ud.funnelPathProgress=0;ud.funnelPathLengths=null;
+  ud.visibilityPath=buildVisibilityCurve(p,target)||[];
+  ud.visibilityTargetX=tx;ud.visibilityTargetZ=tz;ud.visibilityNeedsRefresh=false;
+  ud.visibilityProgress=0;ud.visibilityLengths=null;ud.visibilityLastX=p.x;ud.visibilityLastZ=p.z;ud.visibilityLastProgressAt=now;
  }
- const path=ud.funnelPath;
- if(path.length<2)return false;
- // Build cumulative arc lengths once. Movement advances by distance along the
- // curve rather than steering toward each sampled point as a separate waypoint.
- if(!ud.funnelPathLengths||ud.funnelPathLengths.length!==path.length){
+ const path=ud.visibilityPath;if(path.length<2)return false;
+ if(!ud.visibilityLengths||ud.visibilityLengths.length!==path.length){
   const lengths=[0];for(let i=1;i<path.length;i++)lengths[i]=lengths[i-1]+Math.hypot(path[i].x-path[i-1].x,path[i].z-path[i-1].z);
-  ud.funnelPathLengths=lengths;ud.funnelPathProgress=0;
+  ud.visibilityLengths=lengths;ud.visibilityProgress=0;
  }
- const lengths=ud.funnelPathLengths,total=lengths[lengths.length-1];
- if(total<.06)return false;
- if(Math.hypot(p.x-(ud.funnelLastX??p.x),p.z-(ud.funnelLastZ??p.z))>.035){
-  ud.funnelLastX=p.x;ud.funnelLastZ=p.z;ud.funnelLastProgressAt=now;
- }else if(now-(ud.funnelLastProgressAt??now)>.85&&!ud.funnelNeedsRefresh){
-  ud.funnelNeedsRefresh=true;return false;
- }
- const nextProgress=Math.min(total,(ud.funnelPathProgress||0)+speed*frameDt);
- let seg=1;while(seg<lengths.length-1&&lengths[seg]<nextProgress)seg++;
- const span=Math.max(1e-6,lengths[seg]-lengths[seg-1]),tAlong=THREE.MathUtils.clamp((nextProgress-lengths[seg-1])/span,0,1);
- const a=path[seg-1],b=path[seg],nx=THREE.MathUtils.lerp(a.x,b.x,tAlong),nz=THREE.MathUtils.lerp(a.z,b.z,tAlong);
- const dx=nx-p.x,dz=nz-p.z,dist=Math.hypot(dx,dz);
- if(dist<1e-5){ud.funnelPathProgress=nextProgress;return nextProgress<total}
- if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.36)||!teacherBoundsClear(nx,nz,.36)){
-  ud.funnelNeedsRefresh=true;return false;
- }
- p.x=nx;p.z=nz;ud.funnelPathProgress=nextProgress;
- const desiredX=dx/dist,desiredZ=dz/dist,yaw=Math.atan2(desiredX,desiredZ);
- const delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(delta,-5.0*frameDt,5.0*frameDt);
- if(t.moveDir?.set)t.moveDir.set(desiredX,0,desiredZ);
- if(t.targetLine)t.targetLine.visible=false;
- if(t.wallLine)t.wallLine.visible=false;
- return nextProgress<total-.025;
+ const lengths=ud.visibilityLengths,total=lengths[lengths.length-1];if(total<.06)return false;
+ if(Math.hypot(p.x-(ud.visibilityLastX??p.x),p.z-(ud.visibilityLastZ??p.z))>.035){ud.visibilityLastX=p.x;ud.visibilityLastZ=p.z;ud.visibilityLastProgressAt=now}
+ else if(now-(ud.visibilityLastProgressAt??now)>.9){ud.visibilityNeedsRefresh=true;return false}
+ const next=Math.min(total,(ud.visibilityProgress||0)+speed*frameDt);
+ let seg=1;while(seg<lengths.length-1&&lengths[seg]<next)seg++;
+ const span=Math.max(1e-6,lengths[seg]-lengths[seg-1]),u=THREE.MathUtils.clamp((next-lengths[seg-1])/span,0,1),a=path[seg-1],b=path[seg];
+ const nx=THREE.MathUtils.lerp(a.x,b.x,u),nz=THREE.MathUtils.lerp(a.z,b.z,u),dx=nx-p.x,dz=nz-p.z,dist=Math.hypot(dx,dz);
+ if(dist<1e-5){ud.visibilityProgress=next;return next<total-.025}
+ if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.36)){ud.visibilityNeedsRefresh=true;return false}
+ p.x=nx;p.z=nz;ud.visibilityProgress=next;
+ const vx=dx/dist,vz=dz/dist,yaw=Math.atan2(vx,vz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
+ root.rotation.y+=THREE.MathUtils.clamp(delta,-5*frameDt,5*frameDt);
+ if(t.moveDir?.set)t.moveDir.set(vx,0,vz);
+ if(t.targetLine)t.targetLine.visible=false;if(t.wallLine)t.wallLine.visible=false;
+ return next<total-.025;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherWithRays(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){
@@ -478,11 +488,11 @@ function stepTeacher(t,dt){
  const moved=moveTeacherWithRays(t,target,dt,t.speed);const state=distance<(t.animState==='run'?20:16)?'run':'walk';if(state!==t.animState){t.animState=state;teacherAnim(t,state)}if(!moved&&distance>1.8&&t.animState!=='idle'&&!t.trailGizmo){t.animState='idle';teacherAnim(t,'idle')}
 }
 function moveTrailAgent(agent,target,dt,speed){
- // Teachers and survivors use the same triangle-navmesh funnel movement.
+ // Teachers and survivors share visibility-first obstacle routing.
  return moveTeacherWithRays(agent,target,dt,speed);
 }
 function moveSurvivorTrail(s,target,dt,speed){
- // Survivors consult the same shared obstacle map as teachers.
+ // Survivors use the same direct-visibility and curved-detour solver as teachers.
  refreshFPEAgentMapMemory(s);
  // Survivor speeds are world-units per second; multiply by the frame delta exactly once.
  const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
@@ -502,13 +512,13 @@ function updateSurvivorCollecting(s,dt){
  if(!s.collectTarget||elapsed>=(s.collectRepathAt||0)){
   // Pick the nearest collectible that is actually connected to this survivor
   // through the walkable triangle mesh. Items inside carved obstacles are skipped.
-  const candidates=items.filter(it=>!s.unreachableItems.has(it)&&fpeFindTriangle(it.mesh.position.x,it.mesh.position.z))
+  const candidates=items.filter(it=>!s.unreachableItems.has(it))
    .map(it=>({it,d:(it.mesh.position.x-p.x)**2+(it.mesh.position.z-p.z)**2}))
    .sort((a,b)=>a.d-b.d);
   let chosen=null,chosenPath=null;
-  for(const candidate of candidates.slice(0,10)){
-   const path=fpeGetFunnelPath(s,candidate.it.mesh.position);
-   if(path&&path.length){chosen=candidate.it;chosenPath=path;break}
+  for(const candidate of candidates.slice(0,16)){
+   const path=buildVisibilityCurve(p,candidate.it.mesh.position);
+   if(path&&path.length>1){chosen=candidate.it;chosenPath=path;break}
    s.unreachableItems.set(candidate.it,elapsed+4);
   }
   s.collectTarget=chosen;s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null;
@@ -530,20 +540,14 @@ function updateSurvivorCollecting(s,dt){
  return false;
 }
 function chooseSurvivorTrailGoal(s){
- const p=s.root.position;ensureFPENavmesh();
- const from=fpeFindTriangle(p.x,p.z);
- if(!from)return findOpenSchoolPoint(p.x,p.z,4);
- for(let i=0;i<32;i++){
-  const a=Math.random()*Math.PI*2,d=4+Math.random()*12,x=p.x+Math.cos(a)*d,z=p.z+Math.sin(a)*d;
-  const to=fpeFindTriangle(x,z);if(!to)continue;
-  if(fpeTriRoute(from,to))return {x,y:0,z};
+ const p=s.root.position;
+ // Pick an open destination anywhere nearby; visibility routing decides whether
+ // the agent can go straight or must curve around actual object bounds.
+ for(let i=0;i<40;i++){
+  const a=Math.random()*Math.PI*2,d=4+Math.random()*15,x=p.x+Math.cos(a)*d,z=p.z+Math.sin(a)*d;
+  if(teacherGroundScore(x,z)===1&&buildVisibilityCurve(p,{x,z}))return {x,y:0,z};
  }
- // If random samples fail, use a nearby walkable triangle in the current component.
- for(const tri of fpeNav.triangles){
-  if(Math.hypot(tri.c.x-p.x,tri.c.z-p.z)>9)continue;
-  if(fpeTriRoute(from,tri))return {x:tri.c.x,y:0,z:tri.c.z};
- }
- return {x:p.x,y:0,z:p.z};
+ return findOpenSchoolPoint(p.x+(Math.random()-.5)*10,p.z+(Math.random()-.5)*10,8);
 }
 function updateSurvivorWander(s,dt){
  const p=s.root.position;
@@ -589,7 +593,7 @@ for(const s of survivors){
 document.querySelector('#hp').textContent=hp;document.querySelector('#papers').textContent=papers;document.querySelector('#oreos').textContent=oreos;document.querySelector('#phase').textContent=phaseTime<DAY?'DAY':'NIGHT';const remain=phaseTime<DAY?DAY-phaseTime:DAY+NIGHT-phaseTime;document.querySelector('#timer').textContent=Math.floor(remain/60)+':'+String(Math.floor(remain%60)).padStart(2,'0');
 }
 
-function newGame(){started=true;dead=false;playerMovedUntil=0;respawnAt=0;hp=100;papers=0;oreos=0;elapsed=0;phaseTime=0;nightMix=0;lastAttack=-99;scene.background.copy(daySky);player.pos.set(0,0,0);player.yaw=0;player.pitch=0;camera.position.set(0,1.65,0);camera.rotation.set(0,0,0);for(const k in keys)keys[k]=false;items.forEach(it=>scene.remove(it.mesh));items.length=0;itemRespawns.length=0;initialItems.forEach(it=>spawnItem(it.kind,it.x,it.z,false));survivors.forEach((s,i)=>{s.dead=false;s.hp=100;s.root.visible=true;s.root.position.copy(findOpenSchoolPoint((i-1.5)*3,7+i,8));s.lastObservedPos=s.root.position.clone();s.moveDetectedUntil=0;s.wanderTarget=null;s.collectTarget=null;s.fleeTarget=null;s.fleeFrom=null;s.fleeRepathAt=0;s.phase=0;s.moveDir.set(0,0,-1);s.root.userData.curvedVector=s.moveDir.clone();s.root.userData.avoidSides=new Map()});teachers.forEach(t=>{t.root.position.copy(t.home);t.root.userData.chaseActor=null;t.root.userData.chaseTarget=null;t.lastDamageAt=-999;t.trailRoamGoal=null;t.root.userData.wallFollowObstacle=null;t.root.userData.wallFollowSide=0;t.root.userData.groundScoreDirection=null;t.velocity?.set(0,0,0);t.root.userData.stagger=0;t.attackAt=0;t.lastDamageAt=-999;t.previous.copy(t.home);teacherAnim(t,'idle')});document.querySelector('#msg').textContent='';document.querySelector('#start').style.display='none';renderer.domElement.requestPointerLock()}document.querySelector('#play').onclick=newGame;
+function newGame(){started=true;dead=false;playerMovedUntil=0;respawnAt=0;hp=100;papers=0;oreos=0;elapsed=0;phaseTime=0;nightMix=0;lastAttack=-99;scene.background.copy(daySky);player.pos.set(0,0,0);player.yaw=0;player.pitch=0;camera.position.set(0,1.65,0);camera.rotation.set(0,0,0);for(const k in keys)keys[k]=false;items.forEach(it=>scene.remove(it.mesh));items.length=0;itemRespawns.length=0;initialItems.forEach(it=>spawnItem(it.kind,it.x,it.z,false));survivors.forEach((s,i)=>{s.dead=false;s.hp=100;s.root.visible=true;s.root.position.copy(findOpenSchoolPoint((i-1.5)*3,7+i,8));s.lastObservedPos=s.root.position.clone();s.moveDetectedUntil=0;s.wanderTarget=null;s.collectTarget=null;s.root.userData.visibilityPath=null;s.root.userData.visibilityNeedsRefresh=true;s.fleeTarget=null;s.fleeFrom=null;s.fleeRepathAt=0;s.phase=0;s.moveDir.set(0,0,-1);s.root.userData.curvedVector=s.moveDir.clone();s.root.userData.avoidSides=new Map()});teachers.forEach(t=>{t.root.position.copy(t.home);t.root.userData.chaseActor=null;t.root.userData.chaseTarget=null;t.root.userData.visibilityPath=null;t.root.userData.visibilityNeedsRefresh=true;t.lastDamageAt=-999;t.trailRoamGoal=null;t.root.userData.wallFollowObstacle=null;t.root.userData.wallFollowSide=0;t.root.userData.groundScoreDirection=null;t.velocity?.set(0,0,0);t.root.userData.stagger=0;t.attackAt=0;t.lastDamageAt=-999;t.previous.copy(t.home);teacherAnim(t,'idle')});document.querySelector('#msg').textContent='';document.querySelector('#start').style.display='none';renderer.domElement.requestPointerLock()}document.querySelector('#play').onclick=newGame;
 const clock=new THREE.Clock();let loopFaults=0;function loop(){requestAnimationFrame(loop);try{const dt=Math.min(clock.getDelta(),.05);update(dt);renderer.render(scene,camera);loopFaults=0}catch(err){console.error('FPE frame recovered:',err);if(++loopFaults>10){started=false;document.querySelector('#start').style.display='grid';document.querySelector('#msg').textContent='Game paused after repeated errors. Reload to recover.';loopFaults=0}}}loop();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 <!-- FPE day/night soundtrack -->

@@ -315,7 +315,7 @@ function moveTeacherWithRays(t,target,dt,speed){
  const guidanceHit=teacherWallRaycaster.intersectObjects(steeringObstacleMeshes,false)[0]||null;
  updateTeacherRayLine(t.wallLine,origin,guidanceHit?guidanceHit.point:(nearestSurface||origin.clone().addScaledVector(guidance,2.8)));
  let preferred=toward.clone();
- if(guidanceHit&&guidanceHit.face&&nearestDistance<=3.5){
+ if(guidanceHit&&guidanceHit.face){
   const normal=guidanceHit.face.normal.clone().transformDirection(guidanceHit.object.matrixWorld).setY(0).normalize();
   if(normal.lengthSq()>.1){
    const tangentA=new THREE.Vector3(-normal.z,0,normal.x);
@@ -334,7 +334,7 @@ function moveTeacherWithRays(t,target,dt,speed){
    preferred.copy(ud.guidanceSide>0?tangentA:tangentB);
    ud.guidanceObstacle=guidanceHit.object;ud.guidanceNormal=normal.clone();
   }
- }else if(!guidanceHit||nearestDistance>3.5){
+ }else if(!guidanceHit){
   // The ray still points at the nearest obstacle at any distance, but tangent
   // following only engages when close enough to actually navigate around it.
   ud.guidanceObstacle=null;ud.guidanceNormal=null;ud.guidanceSide=0;

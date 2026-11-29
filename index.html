@@ -606,8 +606,15 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  // selected, even when it is only a short distance from the previous goal.
  const pathEnd=hasPath?ud.visibilityPath[ud.visibilityPath.length-1]:null;
  const pathTargetMismatch=!!pathEnd&&Math.hypot(pathEnd.x-tx,pathEnd.z-tz)>.65;
+ // While tracing mesh edges, periodically test whether direct pursuit has
+ // opened up again; leave the edge route as soon as it is safe.
+ let directResume=false;
+ if(ud.visibilityEdgeFollow&&now>=(ud.visibilityDirectCheckAt||0)){
+  ud.visibilityDirectCheckAt=now+.2;
+  directResume=!!fpeFindTriangle(tx,tz)&&fpeNavSegmentWalkable(p.x,p.z,tx,tz)&&fpeMapSegmentClear(p.x,p.z,tx,tz,.015);
+ }
  const retryReady=now>=(ud.visibilityRetryAt||0);
- const stale=(!hasPath&&retryReady)||(hasPath&&(pathTargetMismatch||shift>4.5||modeChanged||ud.visibilityNeedsRefresh)&&retryReady);
+ const stale=(!hasPath&&retryReady)||(hasPath&&(directResume||pathTargetMismatch||shift>4.5||modeChanged||ud.visibilityNeedsRefresh)&&retryReady);
  if(stale){
   const built=routeBuilder(p,target);
   ud.visibilityPath=built||[];ud.visibilityEdgeFollow=!!(built&&built.edgeFollow);

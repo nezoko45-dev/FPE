@@ -480,6 +480,15 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
   }
   return true;
  }
+ function buildTeacherCorridorCurve(start,target){
+  ensureFPENavmesh();
+  const a={x:start.x,z:start.z},b={x:target.x,z:target.z};
+  // Teachers take the straight route only when it is physically clear and
+  // continuously walkable. If blocked, the shared builder finds a connected
+  // triangle corridor and funnels through its opening.
+  if(fpeFindTriangle(b.x,b.z)&&fpeNavSegmentWalkable(a.x,a.z,b.x,b.z)&&fpeMapSegmentClear(a.x,a.z,b.x,b.z,.015))return [a,b];
+  return buildVisibilityCurve(start,target);
+ }
  function buildVisibilityCurve(start,target){
   // Use the connected triangle corridor and funnel for the entire walkable
   // route. Never replace it with a direct visibility line just because that
@@ -516,7 +525,7 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
   }
   return path;
  }
- function moveTeacherWithRays(t,target,dt,speed){
+ function moveTeacherWithRays(t,target,dt,speed,routeBuilder=buildVisibilityCurve){
  const root=t.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const now=elapsed,tx=target.x,tz=target.z;
@@ -531,7 +540,7 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  const retryReady=now>=(ud.visibilityRetryAt||0);
  const stale=(!hasPath&&retryReady)||(hasPath&&(pathTargetMismatch||shift>4.5||modeChanged||ud.visibilityNeedsRefresh)&&retryReady);
  if(stale){
-  const built=buildVisibilityCurve(p,target);
+  const built=routeBuilder(p,target);
   ud.visibilityPath=built||[];
   ud.visibilityTargetX=tx;ud.visibilityTargetZ=tz;ud.visibilityTargetOnNavmesh=targetOnNavmesh;ud.visibilityNeedsRefresh=false;
   ud.visibilityProgress=0;ud.visibilityLengths=null;ud.visibilityLastX=p.x;ud.visibilityLastZ=p.z;ud.visibilityLastProgressAt=now;
@@ -558,7 +567,7 @@ function fpeNavSegmentWalkable(ax,az,bx,bz){
  if(t.targetLine)t.targetLine.visible=false;if(t.wallLine)t.wallLine.visible=false;
  return next<total-.025;
 }
-function moveTeacherSensor(t,target,dt,speed){return moveTeacherWithRays(t,target,dt,speed)}
+function moveTeacherSensor(t,target,dt,speed){return moveTeacherWithRays(t,target,dt,speed,buildTeacherCorridorCurve)}
 function updateTeacherTrailRoam(t,dt){
  const p=t.root.position;let goal=t.trailRoamGoal;
  if(!goal||Math.hypot(goal.x-p.x,goal.z-p.z)<.8||elapsed>(t.trailRoamUntil||0)||elapsed-(t.trailRoamAt||0)>4&&t.trailRoamProgress&&Math.hypot(p.x-t.trailRoamProgress.x,p.z-t.trailRoamProgress.z)<.2){

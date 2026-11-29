@@ -13,14 +13,14 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.m
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/loaders/GLTFLoader.js';
 
 const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x9ba8b9,42,100);const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,110);camera.rotation.order='YXZ';
-const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1));renderer.shadowMap.enabled=false;document.body.appendChild(renderer.domElement);
-const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);scene.add(sun);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;document.body.appendChild(renderer.domElement);
+const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=.5;sun.shadow.camera.far=110;sun.shadow.bias=-.00025;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);
 const DAY=150,NIGHT=480,TRANS=12;let phaseTime=0,nightMix=0,started=false,dead=false,respawnAt=0,hp=100,papers=0,oreos=0,elapsed=0,lastAttack=-99;
 let playerMovedUntil=0,teacherRayGizmosVisible=true;
 const daySky=new THREE.Color(0x9ba8b9),nightSky=new THREE.Color(0x101323),sky=new THREE.Color();scene.background=daySky.clone();
 // No fog, no cycle-driven visibility changes, no scene rebuild during transitions.
 const mat=(color,roughness=.9)=>new THREE.MeshStandardMaterial({color,roughness});
-const floorMat=mat(0xb7b3a9),wallMat=mat(0xd8d3c7),trimMat=mat(0x68646a),deskMat=mat(0x76513a),paperMat=mat(0xf5edcf),oreoMat=mat(0x30251f),creamMat=mat(0xe8dfd2);
+const floorMat=mat(0xb7b3a9),wallMat=mat(0xd8d3c7),trimMat=mat(0x68646a),deskMat=mat(0x76513a),paperMat=mat(0xf5edcf),oreoMat=mat(0x30251f),creamMat=mat(0xe8dfd2),fixtureMat=new THREE.MeshStandardMaterial({color:0xfff1c3,emissive:0xffc85a,emissiveIntensity:.72,roughness:.42});
 const obstacles=[],steeringBounds=[],steeringObstacleMeshes=[],deskScoreBounds=[],items=[],survivors=[],teachers=[],lights=[],initialItems=[],itemRespawns=[];
 const fpeGlobalObstacleMap={cell:8,cells:new Map(),sourceCount:-1};
 function rebuildFPEGlobalObstacleMap(){const map=fpeGlobalObstacleMap;map.cells.clear();for(const box of steeringBounds){const contour={minX:box.min.x,maxX:box.max.x,minZ:box.min.z,maxZ:box.max.z},entry={box,contour};for(let ix=Math.floor(contour.minX/map.cell);ix<=Math.floor(contour.maxX/map.cell);ix++)for(let iz=Math.floor(contour.minZ/map.cell);iz<=Math.floor(contour.maxZ/map.cell);iz++){const key=ix+','+iz;let bucket=map.cells.get(key);if(!bucket)map.cells.set(key,bucket=[]);bucket.push(entry)}}map.sourceCount=steeringBounds.length}
@@ -38,7 +38,7 @@ function fpeMapSegmentClear(ax,az,bx,bz,pad=.48){
  return true;
 }
 function refreshFPEAgentMapMemory(agent){const p=agent.root.position,nearby=queryFPEGlobalObstacleMap(p.x,p.z,30);agent.seenBoxes||(agent.seenBoxes=[]);for(const entry of nearby){const old=agent.seenBoxes.find(e=>e.box===entry.box);if(old){old.lastSeen=elapsed;old.contour=entry.contour}else agent.seenBoxes.push({box:entry.box,lastSeen:elapsed,contour:entry.contour})}agent.seenBoxes=agent.seenBoxes.filter(e=>e.contour&&elapsed-e.lastSeen<12)}
-function box(x,y,z,w,h,d,m,solid=true,carveGroundScore=false){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=false;o.receiveShadow=false;scene.add(o);if(solid){const bounds=new THREE.Box3().setFromObject(o);obstacles.push(bounds);steeringBounds.push(bounds);bounds.mesh=o;steeringObstacleMeshes.push(o);if(carveGroundScore)deskScoreBounds.push(bounds);o.userData.avoidVector=true}return o}
+function box(x,y,z,w,h,d,m,solid=true,carveGroundScore=false){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=solid;o.receiveShadow=true;scene.add(o);if(solid){const bounds=new THREE.Box3().setFromObject(o);obstacles.push(bounds);steeringBounds.push(bounds);bounds.mesh=o;steeringObstacleMeshes.push(o);if(carveGroundScore)deskScoreBounds.push(bounds);o.userData.avoidVector=true}return o}
 function wallBox(x,y,z,w,h,d){const o=box(x,y,z,w,h,d,wallMat,true);o.userData.avoidVector=true;return o}
 const schoolWallEdges=new Set();
 function addSchoolWallEdge(axis,fixed,center){
@@ -54,7 +54,7 @@ function schoolTile(x,z){box(x,-.2,z,SCHOOL_ROOM_SIZE,.4,SCHOOL_ROOM_SIZE,floorM
  addSchoolWallEdge('h',z-SCHOOL_ROOM_SIZE/2+.1,x);addSchoolWallEdge('h',z+SCHOOL_ROOM_SIZE/2-.1,x);
  addSchoolWallEdge('v',x-SCHOOL_ROOM_SIZE/2+.1,z);addSchoolWallEdge('v',x+SCHOOL_ROOM_SIZE/2-.1,z);
  for(let i=0;i<2;i++){box(x+(i?2:-2),.55,z+(i?1:-1),1.6,.9,1,deskMat,true,true);box(x+(i?2:-2),1.03,z+(i?1:-1),1.65,.08,1.05,trimMat,true,true)}
- const fixture=new THREE.Mesh(new THREE.BoxGeometry(1.4,.07,.3),mat(0xfff1c3));fixture.position.set(x,2.85,z);scene.add(fixture);lights.push({fixture});
+ const fixture=new THREE.Mesh(new THREE.BoxGeometry(1.4,.07,.3),fixtureMat);fixture.position.set(x,2.85,z);scene.add(fixture);lights.push({fixture});
 }
 const generatedTiles=new Set();
 function addTile(x,z){const key=x+','+z;if(generatedTiles.has(key))return;generatedTiles.add(key);schoolTile(x,z)}

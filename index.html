@@ -362,21 +362,55 @@ function moveTeacherWithRays(t,target,dt,speed){
   :toward.clone();
  if(unifiedSteering.lengthSq()<.001)unifiedSteering.copy(toward);
  unifiedSteering.normalize();
- const angles=[0,-.28,.28,-.56,.56,-.84,.84,-1.12,1.12,-1.4,1.4,-1.7,1.7,-2.05,2.05,2.45,-2.45,Math.PI];
+ // Search a full circle around the unified heading. A narrow fan can leave
+ // an agent with no legal move when it reaches an inside corner.
  const step=Math.max(.001,speed*frameDt),candidates=[];
  const previous=ud.guidanceDirection&&ud.guidanceDirection.lengthSq()>.01?ud.guidanceDirection:null;
- for(const angle of angles){
-  const dir=unifiedSteering.clone().applyAxisAngle(new THREE.Vector3(0,1,0),angle).normalize();
-  const nx=p.x+dir.x*step,nz=p.z+dir.z*step,fx=p.x+dir.x*step*2,fz=p.z+dir.z*step*2;
-  if(!fpeMapSegmentClear(p.x,p.z,fx,fz,.34)||!teacherBoundsClear(nx,nz,.34))continue;
-  // Score every candidate against the single fused direction, with only a
-  // small continuity term to prevent jitter.
-  const score=dir.dot(unifiedSteering)*.84+(previous?dir.dot(previous)*.16:0);
-  candidates.push({dir,score});
+ const escapeNormal=wallNormal&&wallNormal.lengthSq()>.1?wallNormal.clone():new THREE.Vector3();
+ const bases=[unifiedSteering.clone(),preferred.clone(),toward.clone()];
+ if(escapeNormal.lengthSq()>.1)bases.push(unifiedSteering.clone().addScaledVector(escapeNormal,.9).normalize());
+ const seen=new Set();
+ for(const base of bases){
+  if(base.lengthSq()<.001)continue;
+  for(let n=0;n<24;n++){
+   const angle=n*Math.PI/12;
+   const dir=base.clone().applyAxisAngle(new THREE.Vector3(0,1,0),angle).normalize();
+   const key=Math.round(dir.x*100)+','+Math.round(dir.z*100);if(seen.has(key))continue;seen.add(key);
+   const nx=p.x+dir.x*step,nz=p.z+dir.z*step;
+   const lookX=p.x+dir.x*step*1.65,lookZ=p.z+dir.z*step*1.65;
+   if(!teacherBoundsClear(nx,nz,.34))continue;
+   const shortClear=fpeMapSegmentClear(p.x,p.z,nx,nz,.34);
+   if(!shortClear)continue;
+   const lookClear=fpeMapSegmentClear(p.x,p.z,lookX,lookZ,.34);
+   // Prefer progress around the wall, but let a short legal step win at a
+   // corner even if the longer look-ahead still touches the next wall face.
+   const score=dir.dot(toward)*.34+dir.dot(preferred)*.38+
+    (escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.16:0)+
+    (previous?dir.dot(previous)*.12:0)+(lookClear?.08:-.12);
+   candidates.push({dir,score});
+  }
  }
  candidates.sort((a,b)=>b.score-a.score);
  let moveDirection=candidates[0]?.dir||null;
- if(!moveDirection)return false;
+ // Last-resort corner recovery: try every heading with a one-step clearance
+ // test, biased away from the nearest wall and toward the target.
+ if(!moveDirection){
+  let best=null,bestScore=-Infinity;
+  for(let n=0;n<48;n++){
+   const a=n*Math.PI/24,dir=new THREE.Vector3(Math.sin(a),0,Math.cos(a));
+   const nx=p.x+dir.x*step,nz=p.z+dir.z*step;
+   if(!teacherBoundsClear(nx,nz,.28)||!fpeMapSegmentClear(p.x,p.z,nx,nz,.28))continue;
+   const score=dir.dot(toward)*.55+(escapeNormal.lengthSq()>.1?dir.dot(escapeNormal)*.35:0)+(previous?dir.dot(previous)*.10:0);
+   if(score>bestScore){bestScore=score;best=dir}
+  }
+  moveDirection=best;
+ }
+ if(!moveDirection){
+  // Keep the persistent tangent lock; a blocked frame must not reset it.
+  ud.cornerBlockedFrames=(ud.cornerBlockedFrames||0)+1;
+  return false;
+ }
+ ud.cornerBlockedFrames=0;
  ud.guidanceDirection=moveDirection.clone();
  const desired=Math.atan2(moveDirection.x,moveDirection.z),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.5*frameDt,5.5*frameDt);

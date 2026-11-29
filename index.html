@@ -736,8 +736,8 @@ function stepTeacher(t,dt){
  const moved=moveTeacherWithRays(t,target,dt,t.speed);const state=distance<(t.animState==='run'?20:16)?'run':'walk';if(state!==t.animState){t.animState=state;teacherAnim(t,state)}if(!moved&&distance>1.8&&t.animState!=='idle'&&!t.trailGizmo){t.animState='idle';teacherAnim(t,'idle')}
 }
 function moveTrailAgent(agent,target,dt,speed){
- // Teachers and survivors share visibility-first obstacle routing.
- return moveTeacherWithRays(agent,target,dt,speed);
+ // Survivors use the same persistent navmesh-cutout steering as teachers.
+ return moveTeacherPersistentVector(agent,target,dt,speed);
 }
 function moveSurvivorTrail(s,target,dt,speed){
  // Survivors use the same direct-visibility and curved-detour solver as teachers.

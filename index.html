@@ -448,20 +448,61 @@ function moveSurvivorTrail(s,target,dt,speed){
  return moveTrailAgent(s,target,frameDt,speed);
 }
 function updateSurvivorCollecting(s,dt){
- const p=s.root.position;if(!items.length){s.collectTarget=null;return false}
+ const p=s.root.position;
+ if(!items.length){s.collectTarget=null;return false}
+ if(!s.unreachableItems)s.unreachableItems=new Map();
+ for(const [item,until] of s.unreachableItems)if(elapsed>=until||!items.includes(item))s.unreachableItems.delete(item);
  if(s.collectTarget&&!items.includes(s.collectTarget))s.collectTarget=null;
- if(s.collectTarget&&Math.hypot(p.x-s.collectTarget.mesh.position.x,p.z-s.collectTarget.mesh.position.z)<1.05){const it=s.collectTarget,idx=items.indexOf(it);if(idx>=0){scene.remove(it.mesh);items.splice(idx,1);itemRespawns.push({kind:it.kind,at:elapsed+10})}s.collectTarget=null;s.collectRepathAt=0;return true}
- if(!s.collectTarget||elapsed>=(s.collectRepathAt||0)){let best=null,bestD=Infinity;for(const it of items){const x=it.mesh.position.x,z=it.mesh.position.z;const d=(x-p.x)**2+(z-p.z)**2;if(d<bestD){bestD=d;best=it}}s.collectTarget=best;s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null}
+ if(s.collectTarget&&Math.hypot(p.x-s.collectTarget.mesh.position.x,p.z-s.collectTarget.mesh.position.z)<1.05){
+  const it=s.collectTarget,idx=items.indexOf(it);
+  if(idx>=0){scene.remove(it.mesh);items.splice(idx,1);itemRespawns.push({kind:it.kind,at:elapsed+10})}
+  s.collectTarget=null;s.collectRepathAt=0;return true;
+ }
+ if(!s.collectTarget||elapsed>=(s.collectRepathAt||0)){
+  // Pick the nearest collectible that is actually connected to this survivor
+  // through the walkable triangle mesh. Items inside carved obstacles are skipped.
+  const candidates=items.filter(it=>!s.unreachableItems.has(it)&&fpeFindTriangle(it.mesh.position.x,it.mesh.position.z))
+   .map(it=>({it,d:(it.mesh.position.x-p.x)**2+(it.mesh.position.z-p.z)**2}))
+   .sort((a,b)=>a.d-b.d);
+  let chosen=null,chosenPath=null;
+  for(const candidate of candidates.slice(0,10)){
+   const path=fpeGetFunnelPath(s,candidate.it.mesh.position);
+   if(path&&path.length){chosen=candidate.it;chosenPath=path;break}
+   s.unreachableItems.set(candidate.it,elapsed+4);
+  }
+  s.collectTarget=chosen;s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null;
+  if(chosenPath){
+   const ud=s.root.userData||(s.root.userData={});
+   ud.funnelPath=chosenPath;ud.funnelPathIndex=0;ud.funnelRefreshAt=elapsed+.32;
+   ud.funnelTargetX=chosen.mesh.position.x;ud.funnelTargetZ=chosen.mesh.position.z;
+  }
+ }
  if(!s.collectTarget)return false;
- // Keep collection ownership while a target exists so roaming does not interrupt its trail.
  const moved=moveSurvivorTrail(s,s.collectTarget.mesh.position,dt,2.0);
- if(moved){const gait=Math.sin(elapsed*8+s.phase)*.38;s.legs[0].rotation.x=gait;s.legs[1].rotation.x=-gait;s.arms[0].rotation.x=-gait*.55;s.arms[1].rotation.x=gait*.55}
- return true;
+ if(moved){
+  const gait=Math.sin(elapsed*8+s.phase)*.38;
+  s.legs[0].rotation.x=gait;s.legs[1].rotation.x=-gait;s.arms[0].rotation.x=-gait*.55;s.arms[1].rotation.x=gait*.55;
+  return true;
+ }
+ // A failed route must never freeze the survivor in collection mode.
+ s.unreachableItems.set(s.collectTarget,elapsed+4);s.collectTarget=null;s.collectRepathAt=elapsed+.25;
+ return false;
 }
 function chooseSurvivorTrailGoal(s){
- const p=s.root.position;
- for(let i=0;i<20;i++){const a=Math.random()*Math.PI*2,d=3+Math.random()*11,x=p.x+Math.cos(a)*d,z=p.z+Math.sin(a)*d;if(teacherGroundScore(x,z)===1&&trailSegmentClear(p.x,p.z,x,z))return findOpenSchoolPoint(x,z,3)}
- return findOpenSchoolPoint(p.x+(Math.random()-.5)*8,p.z+(Math.random()-.5)*8,8);
+ const p=s.root.position;ensureFPENavmesh();
+ const from=fpeFindTriangle(p.x,p.z);
+ if(!from)return findOpenSchoolPoint(p.x,p.z,4);
+ for(let i=0;i<32;i++){
+  const a=Math.random()*Math.PI*2,d=4+Math.random()*12,x=p.x+Math.cos(a)*d,z=p.z+Math.sin(a)*d;
+  const to=fpeFindTriangle(x,z);if(!to)continue;
+  if(fpeTriRoute(from,to))return {x,y:0,z};
+ }
+ // If random samples fail, use a nearby walkable triangle in the current component.
+ for(const tri of fpeNav.triangles){
+  if(Math.hypot(tri.c.x-p.x,tri.c.z-p.z)>9)continue;
+  if(fpeTriRoute(from,tri))return {x:tri.c.x,y:0,z:tri.c.z};
+ }
+ return {x:p.x,y:0,z:p.z};
 }
 function updateSurvivorWander(s,dt){
  const p=s.root.position;

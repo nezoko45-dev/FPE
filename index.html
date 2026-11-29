@@ -395,7 +395,7 @@ function fpeSmoothFunnelCorners(start,path){
   if(!fpeMapSegmentClear(ax,az,q.x,q.z,.36)||!teacherBoundsClear(q.x,q.z,.36))return raw;
   ax=q.x;az=q.z;
  }
- return out;
+ return [{x:start.x,z:start.z},...out];
 }
 function fpeGetFunnelPath(agent,target){
  ensureFPENavmesh();const p=agent.root.position,from=fpeFindTriangle(p.x,p.z),to=fpeFindTriangle(target.x,target.z);if(!from||!to)return null;
@@ -409,40 +409,46 @@ function moveTeacherWithRays(t,target,dt,speed){
  if(!target||frameDt<=0||speed<=0)return false;
  ensureFPENavmesh();
  const now=elapsed,tx=target.x,tz=target.z;
- // Keep the current corridor: periodic refreshes were resetting the corner index
- // before agents could finish turning around an obstacle.
  const targetShift=Math.hypot(tx-(ud.funnelTargetX??tx),tz-(ud.funnelTargetZ??tz));
  const stale=!ud.funnelPath||!ud.funnelPath.length||targetShift>1.25||ud.funnelNeedsRefresh;
  if(stale){
   ud.funnelPath=fpeGetFunnelPath(t,target)||[];
-  ud.funnelPathIndex=0;ud.funnelTargetX=tx;ud.funnelTargetZ=tz;
-  ud.funnelNeedsRefresh=false;ud.funnelLastX=p.x;ud.funnelLastZ=p.z;ud.funnelLastProgressAt=now;
+  ud.funnelTargetX=tx;ud.funnelTargetZ=tz;ud.funnelNeedsRefresh=false;
+  ud.funnelLastX=p.x;ud.funnelLastZ=p.z;ud.funnelLastProgressAt=now;
+  ud.funnelPathProgress=0;ud.funnelPathLengths=null;
  }
  const path=ud.funnelPath;
- if(!path.length)return false;
- // If an agent has not made measurable progress, rebuild its corridor once
- // from its actual current position rather than continually resetting it.
+ if(path.length<2)return false;
+ // Build cumulative arc lengths once. Movement advances by distance along the
+ // curve rather than steering toward each sampled point as a separate waypoint.
+ if(!ud.funnelPathLengths||ud.funnelPathLengths.length!==path.length){
+  const lengths=[0];for(let i=1;i<path.length;i++)lengths[i]=lengths[i-1]+Math.hypot(path[i].x-path[i-1].x,path[i].z-path[i-1].z);
+  ud.funnelPathLengths=lengths;ud.funnelPathProgress=0;
+ }
+ const lengths=ud.funnelPathLengths,total=lengths[lengths.length-1];
+ if(total<.06)return false;
  if(Math.hypot(p.x-(ud.funnelLastX??p.x),p.z-(ud.funnelLastZ??p.z))>.035){
   ud.funnelLastX=p.x;ud.funnelLastZ=p.z;ud.funnelLastProgressAt=now;
  }else if(now-(ud.funnelLastProgressAt??now)>.85&&!ud.funnelNeedsRefresh){
   ud.funnelNeedsRefresh=true;return false;
  }
- while(ud.funnelPathIndex<path.length-1&&Math.hypot(path[ud.funnelPathIndex].x-p.x,path[ud.funnelPathIndex].z-p.z)<.48)ud.funnelPathIndex++;
- const corner=path[ud.funnelPathIndex]||{x:tx,z:tz};
- const dx=corner.x-p.x,dz=corner.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.06){if(ud.funnelPathIndex<path.length-1){ud.funnelPathIndex++;return true}return false}
- const desiredX=dx/dist,desiredZ=dz/dist,step=Math.min(speed*frameDt,dist);
- const nx=p.x+desiredX*step,nz=p.z+desiredZ*step;
+ const nextProgress=Math.min(total,(ud.funnelPathProgress||0)+speed*frameDt);
+ let seg=1;while(seg<lengths.length-1&&lengths[seg]<nextProgress)seg++;
+ const span=Math.max(1e-6,lengths[seg]-lengths[seg-1]),tAlong=THREE.MathUtils.clamp((nextProgress-lengths[seg-1])/span,0,1);
+ const a=path[seg-1],b=path[seg],nx=THREE.MathUtils.lerp(a.x,b.x,tAlong),nz=THREE.MathUtils.lerp(a.z,b.z,tAlong);
+ const dx=nx-p.x,dz=nz-p.z,dist=Math.hypot(dx,dz);
+ if(dist<1e-5){ud.funnelPathProgress=nextProgress;return nextProgress<total}
  if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.36)||!teacherBoundsClear(nx,nz,.36)){
   ud.funnelNeedsRefresh=true;return false;
  }
- p.x=nx;p.z=nz;
- const yaw=Math.atan2(desiredX,desiredZ),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(delta,-7.5*frameDt,7.5*frameDt);
+ p.x=nx;p.z=nz;ud.funnelPathProgress=nextProgress;
+ const desiredX=dx/dist,desiredZ=dz/dist,yaw=Math.atan2(desiredX,desiredZ);
+ const delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
+ root.rotation.y+=THREE.MathUtils.clamp(delta,-5.0*frameDt,5.0*frameDt);
  if(t.moveDir?.set)t.moveDir.set(desiredX,0,desiredZ);
  if(t.targetLine)t.targetLine.visible=false;
  if(t.wallLine)t.wallLine.visible=false;
- return true;
+ return nextProgress<total-.025;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherWithRays(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){

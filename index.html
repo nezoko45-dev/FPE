@@ -372,7 +372,6 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
-function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){
  const p=t.root.position;let goal=t.trailRoamGoal;
  if(!goal||Math.hypot(goal.x-p.x,goal.z-p.z)<.8||elapsed>(t.trailRoamUntil||0)||elapsed-(t.trailRoamAt||0)>4&&t.trailRoamProgress&&Math.hypot(p.x-t.trailRoamProgress.x,p.z-t.trailRoamProgress.z)<.2){

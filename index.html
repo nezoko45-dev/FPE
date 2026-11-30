@@ -363,7 +363,7 @@ function fpeFindAgentFOVObject(agent,target){
 }
 // Multi-step visible-point beam navigation. Candidate points are placed around
 // expanded object bounds (walls, desks, and other solid geometry); no grid or timers.
-const FPE_BEAM_CONFIG={depth:7,width:8,candidateLimit:48,agentPadding:.58,cornerPadding:.72,detourMargin:18,replanSeconds:.62,targetShift:1.15};
+const FPE_BEAM_CONFIG={depth:7,width:19,candidateLimit:76,agentPadding:.58,cornerPadding:.72,detourMargin:18,replanSeconds:.62,targetShift:1.15};
 function fpeBeamPointClear(x,z,entries,pad=FPE_BEAM_CONFIG.agentPadding){
  for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
  return true;

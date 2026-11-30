@@ -60,7 +60,6 @@ const SCHOOL_ROOM_SIZE=20;
 function schoolTile(x,z){
  const rx=Math.round(x/SCHOOL_ROOM_SIZE),rz=Math.round(z/SCHOOL_ROOM_SIZE),seed=schoolHash(rx+','+rz),hallway=seed%5===0;
  box(x,-.2,z,SCHOOL_ROOM_SIZE,.4,SCHOOL_ROOM_SIZE,floorMat,false);
- box(x,3.25,z,SCHOOL_ROOM_SIZE,.18,SCHOOL_ROOM_SIZE,wallMat,false);
  addSchoolWallEdge('h',z-SCHOOL_ROOM_SIZE/2+.1,x);addSchoolWallEdge('h',z+SCHOOL_ROOM_SIZE/2-.1,x);
  addSchoolWallEdge('v',x-SCHOOL_ROOM_SIZE/2+.1,z);addSchoolWallEdge('v',x+SCHOOL_ROOM_SIZE/2-.1,z);
  if(hallway){

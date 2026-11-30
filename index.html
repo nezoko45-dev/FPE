@@ -131,7 +131,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){fpeToggleBeamGizmos();const msg=document.querySelector('#msg');if(msg)msg.textContent='MULTI-STEP BEAM GIZMOS · '+(fpeBeamGizmosVisible?'ON':'OFF');}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -370,6 +370,45 @@ function fpeBeamPointClear(x,z,entries,pad=FPE_BEAM_CONFIG.agentPadding){
  for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
  return true;
 }
+// Multi-step beam-search debug view. G toggles all teacher/survivor search branches.
+let fpeBeamGizmosVisible=false;
+const fpeBeamGizmoAgents=new Set();
+function fpeBeamGizmoFor(agent){
+ const root=agent.root;if(root.userData.fpeBeamGizmo)return root.userData.fpeBeamGizmo;
+ const group=new THREE.Group();group.name='FPE beam-search gizmos';group.visible=fpeBeamGizmosVisible;scene.add(group);
+ const branch=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x35aaff,transparent:true,opacity:.42,depthTest:false}));
+ const candidates=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x8be9ff,size:.22,sizeAttenuation:true,transparent:true,opacity:.9,depthTest:false}));
+ const chosen=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffa51f,transparent:true,opacity:1,depthTest:false}));
+ branch.renderOrder=900;candidates.renderOrder=901;chosen.renderOrder=902;group.add(branch,candidates,chosen);
+ const data={group,branch,candidates,chosen};root.userData.fpeBeamGizmo=data;fpeBeamGizmoAgents.add(data);return data;
+}
+function fpeSetBeamGizmoGeometry(object,values){
+ object.geometry.dispose();const geometry=new THREE.BufferGeometry();
+ if(values.length)geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));
+ object.geometry=geometry;
+}
+function fpeUpdateBeamGizmoSearch(agent,edges,points,path){
+ if(!fpeBeamGizmosVisible)return;
+ const g=fpeBeamGizmoFor(agent),branch=[],candidate=[];
+ for(const e of edges)branch.push(e[0],.12,e[1],e[2],.12,e[3]);
+ for(const p of points)candidate.push(p.x,.16,p.z);
+ fpeSetBeamGizmoGeometry(g.branch,branch);fpeSetBeamGizmoGeometry(g.candidates,candidate);
+ fpeUpdateBeamGizmoRoute(agent,path);
+}
+function fpeUpdateBeamGizmoRoute(agent,path){
+ if(!fpeBeamGizmosVisible)return;const g=fpeBeamGizmoFor(agent),p=agent.root.position,values=[p.x,.2,p.z];
+ for(const q of path||[])values.push(q.x,.2,q.z);
+ fpeSetBeamGizmoGeometry(g.chosen,values);
+}
+function fpeToggleBeamGizmos(){
+ fpeBeamGizmosVisible=!fpeBeamGizmosVisible;
+ for(const g of fpeBeamGizmoAgents)g.group.visible=fpeBeamGizmosVisible;
+ if(fpeBeamGizmosVisible){
+  for(const agent of [...teachers,...survivors])if(agent.root?.userData?.fpeBeamRoute){
+   const path=agent.root.userData.fpeBeamRoute;fpeUpdateBeamGizmoSearch(agent,[],[],path);
+  }
+ }
+}
 function fpeBeamRoute(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.2)return [];
@@ -392,19 +431,21 @@ function fpeBeamRoute(agent,target){
  candidates.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(a.x-target.x,a.z-target.z)-(Math.hypot(b.x-p.x,b.z-p.z)+Math.hypot(b.x-target.x,b.z-target.z)));
  candidates.length=Math.min(candidates.length,FPE_BEAM_CONFIG.candidateLimit);
  if(!candidates.length)return null;
- const clear=(a,b)=>fpeMapSegmentClear(a.x,a.z,b.x,b.z,.4);
+ const clear=(a,b)=>fpeMapSegmentClear(a.x,a.z,b.x,b.z,.4),debugEdges=[];
  let beam=[{x:p.x,z:p.z,path:[],cost:0,score:distance}],best=null;
  const goal={x:target.x,z:target.z};
  for(let depth=0;depth<FPE_BEAM_CONFIG.depth;depth++){
   const next=[];
   for(const node of beam){
    if(clear(node,goal)){
+    debugEdges.push([node.x,node.z,goal.x,goal.z]);
     const total=node.cost+Math.hypot(goal.x-node.x,goal.z-node.z);
     if(!best||total<best.cost)best={cost:total,path:[...node.path,new THREE.Vector3(goal.x,0,goal.z)]};
     continue;
    }
    for(const q of candidates){
     if(node.path.some(v=>Math.hypot(v.x-q.x,v.z-q.z)<.7)||!clear(node,q))continue;
+    debugEdges.push([node.x,node.z,q.x,q.z]);
     const step=Math.hypot(q.x-node.x,q.z-node.z);
     if(node.cost+step+Math.hypot(q.x-goal.x,q.z-goal.z)>distance+FPE_BEAM_CONFIG.detourMargin*2)continue;
     const prev=node.path.length?node.path[node.path.length-1]:p;
@@ -420,11 +461,12 @@ function fpeBeamRoute(agent,target){
   beam=[];for(const n of next){if(beam.some(v=>Math.hypot(v.x-n.x,v.z-n.z)<.65))continue;beam.push(n);if(beam.length>=FPE_BEAM_CONFIG.width)break}
   if(!beam.length)break;
  }
- if(best)return best.path;
+ if(best){fpeUpdateBeamGizmoSearch(agent,debugEdges,candidates,best.path);return best.path}
  // If the full target route is not yet connected, take the best visible first
  // segment and re-expand next frame; this prevents an agent from freezing.
  const fallback=beam.sort((a,b)=>a.score-b.score)[0];
- return fallback?.path?.length?fallback.path:null;
+ if(fallback?.path?.length){fpeUpdateBeamGizmoSearch(agent,debugEdges,candidates,fallback.path);return fallback.path}
+ fpeUpdateBeamGizmoSearch(agent,debugEdges,candidates,[]);return null;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
@@ -441,6 +483,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   ud.fpeBeamReplanAt=elapsed+FPE_BEAM_CONFIG.replanSeconds;
  }
  const path=ud.fpeBeamRoute;
+ if(fpeBeamGizmosVisible)fpeUpdateBeamGizmoRoute(agent,path);
  if(!path?.length)return false;
  while(path.length&&Math.hypot(path[0].x-p.x,path[0].z-p.z)<.58)path.shift();
  if(!path.length){ud.fpeBeamRoute=null;return false}

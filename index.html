@@ -44,14 +44,14 @@ const schoolWallEdges=new Set();
 function schoolHash(value){let h=2166136261;for(let i=0;i<value.length;i++){h^=value.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
 function addSchoolWallEdge(axis,fixed,center){
  const key=axis+':'+fixed.toFixed(2)+':'+center.toFixed(2);if(schoolWallEdges.has(key))return;schoolWallEdges.add(key);
- // Shared edges use one deterministic doorway, keeping adjacent rooms connected.
- const offset=(schoolHash(key)%7001)/1000-3.5,doorCenter=center+offset,start=center-10,end=center+10;
+ // Wider openings restore reliable passage between adjacent rooms.
+ const offset=(schoolHash(key)%5001)/1000-2.5,doorCenter=center+offset,start=center-10,end=center+10,halfDoor=3;
  if(axis==='h'){
-  const left=doorCenter-1.65,right=doorCenter+1.65;
+  const left=doorCenter-halfDoor,right=doorCenter+halfDoor;
   if(left>start)wallBox((start+left)/2,1.5,fixed,left-start,3,.2);
   if(end>right)wallBox((right+end)/2,1.5,fixed,end-right,3,.2);
  }else{
-  const near=doorCenter-1.65,far=doorCenter+1.65;
+  const near=doorCenter-halfDoor,far=doorCenter+halfDoor;
   if(near>start)wallBox(fixed,1.5,(start+near)/2,.2,3,near-start);
   if(end>far)wallBox(fixed,1.5,(far+end)/2,.2,3,end-far);
  }

@@ -363,108 +363,101 @@ function fpeFindAgentFOVObject(agent,target){
  }
  return best;
 }
+// Multi-step visible-point beam navigation. Candidate points are placed around
+// expanded object bounds (walls, desks, and other solid geometry); no grid or timers.
+const FPE_BEAM_CONFIG={depth:7,width:8,candidateLimit:48,agentPadding:.58,cornerPadding:.72,detourMargin:18,replanSeconds:.62,targetShift:1.15};
+function fpeBeamPointClear(x,z,entries,pad=FPE_BEAM_CONFIG.agentPadding){
+ for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
+ return true;
+}
+function fpeBeamRoute(agent,target){
+ const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+ if(distance<.2)return [];
+ if(fpeMapSegmentClear(p.x,p.z,target.x,target.z,.42))return [new THREE.Vector3(target.x,0,target.z)];
+ const searchRadius=Math.min(52,distance*.5+FPE_BEAM_CONFIG.detourMargin+8);
+ const midX=(p.x+target.x)*.5,midZ=(p.z+target.z)*.5;
+ const entries=queryFPEGlobalObstacleMap(midX,midZ,searchRadius);
+ const minX=Math.min(p.x,target.x)-FPE_BEAM_CONFIG.detourMargin,maxX=Math.max(p.x,target.x)+FPE_BEAM_CONFIG.detourMargin;
+ const minZ=Math.min(p.z,target.z)-FPE_BEAM_CONFIG.detourMargin,maxZ=Math.max(p.z,target.z)+FPE_BEAM_CONFIG.detourMargin;
+ const relevant=entries.filter(e=>e.contour.maxX>=minX&&e.contour.minX<=maxX&&e.contour.maxZ>=minZ&&e.contour.minZ<=maxZ);
+ const pad=FPE_BEAM_CONFIG.cornerPadding+FPE_BEAM_CONFIG.agentPadding,candidates=[];
+ for(const e of relevant){
+  const b=e.contour,points=[[b.minX-pad,b.minZ-pad],[b.minX-pad,b.maxZ+pad],[b.maxX+pad,b.minZ-pad],[b.maxX+pad,b.maxZ+pad]];
+  for(const [x,z] of points){
+   if(x<minX||x>maxX||z<minZ||z>maxZ||!fpeBeamPointClear(x,z,relevant,.12))continue;
+   if(candidates.some(q=>Math.hypot(q.x-x,q.z-z)<.7))continue;
+   candidates.push({x,z});
+  }
+ }
+ candidates.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(a.x-target.x,a.z-target.z)-(Math.hypot(b.x-p.x,b.z-p.z)+Math.hypot(b.x-target.x,b.z-target.z)));
+ candidates.length=Math.min(candidates.length,FPE_BEAM_CONFIG.candidateLimit);
+ if(!candidates.length)return null;
+ const clear=(a,b)=>fpeMapSegmentClear(a.x,a.z,b.x,b.z,.4);
+ let beam=[{x:p.x,z:p.z,path:[],cost:0,score:distance}],best=null;
+ const goal={x:target.x,z:target.z};
+ for(let depth=0;depth<FPE_BEAM_CONFIG.depth;depth++){
+  const next=[];
+  for(const node of beam){
+   if(clear(node,goal)){
+    const total=node.cost+Math.hypot(goal.x-node.x,goal.z-node.z);
+    if(!best||total<best.cost)best={cost:total,path:[...node.path,new THREE.Vector3(goal.x,0,goal.z)]};
+    continue;
+   }
+   for(const q of candidates){
+    if(node.path.some(v=>Math.hypot(v.x-q.x,v.z-q.z)<.7)||!clear(node,q))continue;
+    const step=Math.hypot(q.x-node.x,q.z-node.z);
+    if(node.cost+step+Math.hypot(q.x-goal.x,q.z-goal.z)>distance+FPE_BEAM_CONFIG.detourMargin*2)continue;
+    const prev=node.path.length?node.path[node.path.length-1]:p;
+    const ax=node.x-prev.x,az=node.z-prev.z,bx=q.x-node.x,bz=q.z-node.z;
+    const al=Math.hypot(ax,az)||1,bl=Math.hypot(bx,bz)||1;
+    const turn=(1-(ax*bx+az*bz)/(al*bl))*1.25;
+    const cost=node.cost+step+turn,heuristic=Math.hypot(q.x-goal.x,q.z-goal.z);
+    next.push({x:q.x,z:q.z,path:[...node.path,new THREE.Vector3(q.x,0,q.z)],cost,score:cost+heuristic*1.08});
+   }
+  }
+  if(best)break;
+  next.sort((a,b)=>a.score-b.score);
+  beam=[];for(const n of next){if(beam.some(v=>Math.hypot(v.x-n.x,v.z-n.z)<.65))continue;beam.push(n);if(beam.length>=FPE_BEAM_CONFIG.width)break}
+  if(!beam.length)break;
+ }
+ if(best)return best.path;
+ // If the full target route is not yet connected, take the best visible first
+ // segment and re-expand next frame; this prevents an agent from freezing.
+ const fallback=beam.sort((a,b)=>a.score-b.score)[0];
+ return fallback?.path?.length?fallback.path:null;
+}
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
- // Keep each agent's FOV snapshot tied to its current goal. When a teacher
- // switches between the player and a survivor, it captures a fresh detour
- // instead of continuing to follow a lock chosen for the previous target.
- if(ud.fovGoalTarget!==target){
-  ud.fovGoalTarget=target;
-  ud.fovSnapshotPosition=null;
-  ud.fovLockedObjectId=null;
-  ud.fovLockTimer=0;
-  ud.fovLockedDirection=null;
+ const distance=Math.hypot(target.x-p.x,target.z-p.z);
+ if(distance<.14){ud.fpeBeamRoute=null;return false}
+ const goalChanged=ud.fpeBeamTarget!==target;
+ const shifted=!ud.fpeBeamGoal||Math.hypot(target.x-ud.fpeBeamGoal.x,target.z-ud.fpeBeamGoal.z)>FPE_BEAM_CONFIG.targetShift;
+ const route=ud.fpeBeamRoute,expired=elapsed>=(ud.fpeBeamReplanAt||0);
+ const nextPoint=route?.[0],nextBlocked=nextPoint&&!fpeMapSegmentClear(p.x,p.z,nextPoint.x,nextPoint.z,.4);
+ if(goalChanged||shifted||expired||!route?.length||nextBlocked){
+  ud.fpeBeamTarget=target;ud.fpeBeamGoal={x:target.x,z:target.z};
+  ud.fpeBeamRoute=fpeBeamRoute(agent,target)||[];
+  ud.fpeBeamReplanAt=elapsed+FPE_BEAM_CONFIG.replanSeconds;
  }
- const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.12)return false;
- const directX=dx/distance,directZ=dz/distance;
- const vx0=ud.objectSteerX??directX,vz0=ud.objectSteerZ??directZ,vlen=Math.hypot(vx0,vz0);
- let vx=vlen>.001?vx0/vlen:directX,vz=vlen>.001?vz0/vlen:directZ;
- const probe=Math.min(2.0,Math.max(1.05,distance*.35));
- const encounters=fpeGetSteerEncounters(p.x,p.z,p.x+directX*probe,p.z+directZ*probe);
- const fovObject=fpeFindAgentFOVObject(agent,target);
- const seen=new Set();
- for(const hit of encounters){
-  const box=hit.entry.box;
-  if(!Number.isFinite(box.fpeSteerId))box.fpeSteerId=++fpeSteerObjectSerial;
-  seen.add(box.fpeSteerId);
- }
- const previous=ud.objectSteerEncountered||new Set();
- let timer=ud.objectSteerTimer||0;
- for(const hit of encounters){
-  const box=hit.entry.box;
-  if(!Number.isFinite(box.fpeSteerId))box.fpeSteerId=++fpeSteerObjectSerial;
-  if(!previous.has(box.fpeSteerId))timer=Math.max(0,timer+fpeObjectSteerAdjustment(box));
- }
- ud.objectSteerEncountered=seen;
- timer=Math.max(0,timer-frameDt);
- let newFOVLock=false;
- if(fovObject&&fovObject.id!==ud.fovLockedObjectId){
-  const adjustment=fpeObjectSteerAdjustment(fovObject.box);
-  ud.fovSnapshotPosition={x:p.x,z:p.z};
-  ud.fovLockedObjectId=fovObject.id;
-  ud.fovLockTimer=Math.max(.18,(ud.fovLockTimer||0)+adjustment);
-  newFOVLock=true;
- }
- if(!fovObject&&!(ud.fovLockTimer>0)){ud.fovLockedObjectId=null}
- ud.fovLockTimer=Math.max(0,(ud.fovLockTimer||0)-frameDt);
- const blocked=encounters.length>0;
- let desiredX=directX,desiredZ=directZ;
- const lockActive=ud.fovLockTimer>0&&ud.fovLockedDirection;
- if(lockActive){
-  // Hold the direction captured at the FOV encounter; do not continuously
-  // recalculate it while this object's steering duration remains active.
-  desiredX=ud.fovLockedDirection.x;desiredZ=ud.fovLockedDirection.z;
- }else if(blocked||timer>0||newFOVLock){
-  const look=newFOVLock&&fovObject?Math.min(5.5,Math.max(1.55,fovObject.distance+.75)):Math.min(1.55,Math.max(.8,distance*.3));
-  let best=-Infinity,bestX=directX,bestZ=directZ;
-  for(let deg=-165;deg<=165;deg+=15){
-   const a=deg*Math.PI/180,c=Math.cos(a),sn=Math.sin(a);
-   const cx=vx*c-vz*sn,cz=vx*sn+vz*c;
-   const ex=p.x+cx*look,ez=p.z+cz*look;
-   if(!fpeMapSegmentClear(p.x,p.z,ex,ez,.2))continue;
-   const toward=cx*directX+cz*directZ,continuity=cx*vx+cz*vz;
-   const sideBias=(blocked||newFOVLock)?Math.abs(deg)*.0007:0;
-   const score=toward*.82+continuity*.58+sideBias;
-   if(score>best){best=score;bestX=cx;bestZ=cz}
-  }
-  if(best>-Infinity){desiredX=bestX;desiredZ=bestZ}
-  else{
-   for(const len of [.62,.38,.2]){
-    let found=false;
-    for(let deg=-175;deg<=175;deg+=10){
-     const a=deg*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),cx=vx*c-vz*sn,cz=vx*sn+vz*c;
-     if(!fpeMapSegmentClear(p.x,p.z,p.x+cx*len,p.z+cz*len,.16))continue;
-     const score=(cx*directX+cz*directZ)*.8+(cx*vx+cz*vz)*.65;
-     if(score>best){best=score;bestX=cx;bestZ=cz;found=true}
-    }
-    if(found)break;
-   }
-   if(best>-Infinity){desiredX=bestX;desiredZ=bestZ}else{ud.objectSteerTimer=timer;return false}
-  }
-  if(newFOVLock){
-   const length=Math.hypot(desiredX,desiredZ)||1;
-   ud.fovLockedDirection={x:desiredX/length,z:desiredZ/length};
-  }
- }
- ud.objectSteerTimer=timer;
- const desiredYaw=Math.atan2(desiredX,desiredZ),currentYaw=Math.atan2(vx,vz);
+ const path=ud.fpeBeamRoute;
+ if(!path?.length)return false;
+ while(path.length&&Math.hypot(path[0].x-p.x,path[0].z-p.z)<.58)path.shift();
+ if(!path.length){ud.fpeBeamRoute=null;return false}
+ const waypoint=path[0],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
+ const desiredX=wx/wl,desiredZ=wz/wl;
+ const currentX=ud.fpeBeamDirX??desiredX,currentZ=ud.fpeBeamDirZ??desiredZ;
+ const currentYaw=Math.atan2(currentX,currentZ),desiredYaw=Math.atan2(desiredX,desiredZ);
  const delta=Math.atan2(Math.sin(desiredYaw-currentYaw),Math.cos(desiredYaw-currentYaw));
- const turnRate=lockActive?3.1:(blocked?2.35:(timer>0?2.8:4.2));
- const yaw=currentYaw+THREE.MathUtils.clamp(delta,-turnRate*frameDt,turnRate*frameDt);
- vx=Math.sin(yaw);vz=Math.cos(yaw);
- const step=Math.min(speed*frameDt,distance),nx=p.x+vx*step,nz=p.z+vz*step;
- if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.16)){
-  ud.objectSteerX=desiredX;ud.objectSteerZ=desiredZ;
-  // A hard collision invalidates the snapshot rather than allowing a locked
-  // direction to push the agent into the obstacle.
-  ud.fovLockTimer=0;ud.fovLockedDirection=null;return false;
+ const yaw=currentYaw+THREE.MathUtils.clamp(delta,-4.2*frameDt,4.2*frameDt);
+ const vx=Math.sin(yaw),vz=Math.cos(yaw),step=Math.min(speed*frameDt,wl);
+ const nx=p.x+vx*step,nz=p.z+vz*step;
+ if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.4)){
+  ud.fpeBeamRoute=null;ud.fpeBeamReplanAt=0;return false;
  }
- p.x=nx;p.z=nz;ud.objectSteerX=vx;ud.objectSteerZ=vz;
- const facingX=blocked||timer>0||lockActive?vx:directX,facingZ=blocked||timer>0||lockActive?vz:directZ;
- const faceYaw=Math.atan2(facingX,facingZ),rotationDelta=Math.atan2(Math.sin(faceYaw-root.rotation.y),Math.cos(faceYaw-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5*frameDt,5*frameDt);
+ p.x=nx;p.z=nz;ud.fpeBeamDirX=vx;ud.fpeBeamDirZ=vz;
+ const faceYaw=Math.atan2(vx,vz),rotationDelta=Math.atan2(Math.sin(faceYaw-root.rotation.y),Math.cos(faceYaw-root.rotation.y));
+ root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(vx,0,vz);
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;

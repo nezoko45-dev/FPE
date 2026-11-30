@@ -487,11 +487,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!path.length){ud.fpeBeamRoute=null;return false}
  const waypoint=path[0],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
  const desiredX=wx/wl,desiredZ=wz/wl;
- const currentX=ud.fpeBeamDirX??desiredX,currentZ=ud.fpeBeamDirZ??desiredZ;
- const currentYaw=Math.atan2(currentX,currentZ),desiredYaw=Math.atan2(desiredX,desiredZ);
- const delta=Math.atan2(Math.sin(desiredYaw-currentYaw),Math.cos(desiredYaw-currentYaw));
- const yaw=currentYaw+THREE.MathUtils.clamp(delta,-4.2*frameDt,4.2*frameDt);
- const vx=Math.sin(yaw),vz=Math.cos(yaw),step=Math.min(speed*frameDt,wl);
+ // Move along the selected beam segment instead of travelling on a lagging turn arc.
+ // The previous heading-based translation could make agents orbit their waypoint.
+ const vx=desiredX,vz=desiredZ,step=Math.min(speed*frameDt,wl);
  const nx=p.x+vx*step,nz=p.z+vz*step;
  if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.4)){
   ud.fpeBeamRoute=null;ud.fpeBeamReplanAt=0;return false;

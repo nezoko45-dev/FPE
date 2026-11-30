@@ -79,7 +79,6 @@ function schoolTile(x,z){
   else{for(const zz of [-4.5,1.5])for(const xx of [-5,0,5])positions.push([xx,zz])}
   const skip=seed%positions.length;
   positions.forEach(([ox,oz],i)=>{if(i===skip&&seed%2===0)return;box(x+ox,.55,z+oz,1.45,.9,.9,deskMat,true,true);box(x+ox,1.03,z+oz,1.5,.08,.95,trimMat,true,true)});
-  const board=new THREE.Mesh(new THREE.BoxGeometry(5.2,1.25,.1),trimMat);board.position.set(x,2.05,z-9.72);scene.add(board);
  }
  const fixture=new THREE.Mesh(new THREE.BoxGeometry(hallway?2.2:1.4,.07,.3),fixtureMat);fixture.position.set(x,2.85,z);scene.add(fixture);lights.push({fixture});
 }

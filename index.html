@@ -537,47 +537,67 @@ function moveSurvivorTrail(s,target,dt,speed){
  const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
  return moveTrailAgent(s,target,frameDt,speed);
 }
+function findSurvivorItemApproach(s,item){
+ const p=s.root.position,ip=item.mesh.position;
+ // Search around the item for a clear standing point. This lets survivors
+ // collect objects tucked beneath desks or close to walls without entering them.
+ let best=null,bestScore=Infinity;
+ for(const radius of [1.35,1.55,1.8,2.05]){
+  for(let i=0;i<24;i++){
+   const a=i/24*Math.PI*2,x=ip.x+Math.cos(a)*radius,z=ip.z+Math.sin(a)*radius;
+   if(teacherGroundScore(x,z,.46)!==1)continue;
+   const direct=fpeMapSegmentClear(p.x,p.z,x,z,.42);
+   const d=Math.hypot(x-p.x,z-p.z),score=d+(direct?0:3)+radius*.12;
+   if(score<bestScore){bestScore=score;best={x,y:0,z}}
+  }
+  if(best&&bestScore<Math.hypot(p.x-ip.x,p.z-ip.z)+1.5)break;
+ }
+ // If every ring point is crowded, use the nearest open school point around it.
+ return best||findOpenSchoolPoint(ip.x,ip.z,4);
+}
+function collectSurvivorItem(s,item){
+ const idx=items.indexOf(item);
+ if(idx<0)return false;
+ scene.remove(item.mesh);items.splice(idx,1);itemRespawns.push({kind:item.kind,at:elapsed+10});
+ s.collectTarget=null;s.collectApproach=null;s.collectFailedAt=0;s.collectRepathAt=0;
+ return true;
+}
 function updateSurvivorCollecting(s,dt){
  const p=s.root.position;
- if(!items.length){s.collectTarget=null;return false}
+ if(!items.length){s.collectTarget=null;s.collectApproach=null;return false}
  if(!s.unreachableItems)s.unreachableItems=new Map();
  for(const [item,until] of s.unreachableItems)if(elapsed>=until||!items.includes(item))s.unreachableItems.delete(item);
- if(s.collectTarget&&!items.includes(s.collectTarget))s.collectTarget=null;
- if(s.collectTarget&&Math.hypot(p.x-s.collectTarget.mesh.position.x,p.z-s.collectTarget.mesh.position.z)<1.05){
-  const it=s.collectTarget,idx=items.indexOf(it);
-  if(idx>=0){scene.remove(it.mesh);items.splice(idx,1);itemRespawns.push({kind:it.kind,at:elapsed+10})}
-  s.collectTarget=null;s.collectRepathAt=0;return true;
- }
+ if(s.collectTarget&&!items.includes(s.collectTarget)){s.collectTarget=null;s.collectApproach=null}
  if(!s.collectTarget){
-  // Pick the nearest available item; visible-point beam search handles obstacles.
+  // Prefer the nearest item, including items whose centers overlap desk/wall bounds.
   const candidates=items.filter(it=>!s.unreachableItems.has(it))
    .map(it=>({it,d:(it.mesh.position.x-p.x)**2+(it.mesh.position.z-p.z)**2}))
    .sort((a,b)=>a.d-b.d);
-  s.collectTarget=candidates[0]?.it||null;s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null;
+  s.collectTarget=candidates[0]?.it||null;
+  if(s.collectTarget){s.collectApproach=findSurvivorItemApproach(s,s.collectTarget);s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null}
  }
  if(!s.collectTarget)return false;
- const collectItem=s.collectTarget;
- const moved=moveSurvivorTrail(s,collectItem.mesh.position,dt,2.0);
- // Reaching the final path point returns false (there is no remaining segment).
- // Check pickup distance after movement before treating that return as a route failure.
- if(Math.hypot(p.x-collectItem.mesh.position.x,p.z-collectItem.mesh.position.z)<1.15){
-  const idx=items.indexOf(collectItem);
-  if(idx>=0){scene.remove(collectItem.mesh);items.splice(idx,1);itemRespawns.push({kind:collectItem.kind,at:elapsed+10})}
-  s.collectTarget=null;s.collectFailedAt=0;s.collectRepathAt=0;return true;
+ const collectItem=s.collectTarget,ip=collectItem.mesh.position;
+ // Pickup is proximity-based around the reachable approach point, not a demand
+ // to occupy the collectable's exact (possibly obstructed) center.
+ if(Math.hypot(p.x-ip.x,p.z-ip.z)<1.85)return collectSurvivorItem(s,collectItem);
+ if(!s.collectApproach||teacherGroundScore(s.collectApproach.x,s.collectApproach.z,.46)!==1||elapsed>=(s.collectRepathAt||0)){
+  s.collectApproach=findSurvivorItemApproach(s,collectItem);s.collectRepathAt=elapsed+1.1;
  }
+ const moved=moveSurvivorTrail(s,s.collectApproach||ip,dt,2.0);
+ if(Math.hypot(p.x-ip.x,p.z-ip.z)<1.85)return collectSurvivorItem(s,collectItem);
  if(moved){
   s.collectFailedAt=0;
   const gait=Math.sin(elapsed*8+s.phase)*.38;
   s.legs[0].rotation.x=gait;s.legs[1].rotation.x=-gait;s.arms[0].rotation.x=-gait*.55;s.arms[1].rotation.x=gait*.55;
   return true;
  }
- // A temporary route refresh or blocked step is not a reason to abandon the item.
- // Keep the target while the shared mover retries; only skip it after a sustained failure.
- const ud=s.root.userData||(s.root.userData={});
- if(!fpeMapSegmentClear(p.x,p.z,collectItem.mesh.position.x,collectItem.mesh.position.z,.4)){s.collectFailedAt=0;return true}
+ // Refresh the approach before marking the item unavailable; temporary route
+ // failures must not permanently exclude a collectable under furniture.
+ s.collectApproach=findSurvivorItemApproach(s,collectItem);s.collectRepathAt=elapsed+.35;
  if(!s.collectFailedAt)s.collectFailedAt=elapsed;
- if(elapsed-s.collectFailedAt<2.6)return true;
- s.unreachableItems.set(collectItem,elapsed+4);s.collectTarget=null;s.collectFailedAt=0;s.collectRepathAt=elapsed+.25;
+ if(elapsed-s.collectFailedAt<3.5)return true;
+ s.unreachableItems.set(collectItem,elapsed+2);s.collectFailedAt=0;s.collectTarget=null;s.collectApproach=null;
  return false;
 }
 function chooseSurvivorTrailGoal(s){

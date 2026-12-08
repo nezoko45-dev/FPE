@@ -406,24 +406,30 @@ function fpeCameraSteerPoint(agent,target){
  const ud=agent.root.userData||(agent.root.userData={});
  const camera=ud.visionCamera||(ud.visionCamera=new THREE.PerspectiveCamera(60,64/48,.05,24));
  camera.position.set(p.x,1.25,p.z);
- camera.rotation.set(0,Math.atan2(target.x-p.x,target.z-p.z)+Math.PI,0);
+ // Three.js cameras look down local -Z; aim the view along the current target direction.
+ camera.rotation.set(0,Math.atan2(dx,dz)+Math.PI,0);
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const entries=queryFPEGlobalObstacleMap(p.x,p.z,22),visible=[];
- // Only obstacles projected inside this NPC camera view can influence steering.
+ // Scan the full obstacle silhouette at several heights. A single center-point
+ // sample missed narrow objects and low/high parts of visible obstacles.
  for(const entry of entries){
   const b=entry.contour,cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;
-  const samples=[[b.minX,cz],[b.maxX,cz],[cx,b.minZ],[cx,b.maxZ],[cx,cz]];
-  if(samples.some(([x,z])=>fpeVisionPointVisible(camera,x,1.25,z)))visible.push(entry);
- }
- if(fpeMapSegmentClear(p.x,p.z,target.x,target.z,.42)){
-  fpeUpdateCameraGizmo(agent,[],{x:target.x,z:target.z});
-  return {x:target.x,z:target.z,direct:true};
+  const samples=[];
+  for(const y of [.25,.8,1.25,2.1,3.2]){
+   samples.push([cx,y,cz],[b.minX,y,b.minZ],[b.minX,y,b.maxZ],[b.maxX,y,b.minZ],[b.maxX,y,b.maxZ]);
+   samples.push([cx,y,b.minZ],[cx,y,b.maxZ],[b.minX,y,cz],[b.maxX,y,cz]);
+  }
+  if(samples.some(([x,y,z])=>fpeVisionPointVisible(camera,x,y,z)))visible.push(entry);
  }
  const pad=FPE_CAMERA_CONFIG.cornerPadding+FPE_CAMERA_CONFIG.agentPadding,candidates=[];
+ // Generate candidate positions from every obstacle the camera can see.
+ // Candidate clearance checks still use the complete nearby geometry so a
+ // visible detour cannot place an agent inside an unseen/occluded object.
  for(const entry of visible){
-  const b=entry.contour,points=[[b.minX-pad,b.minZ-pad],[b.minX-pad,b.maxZ+pad],[b.maxX+pad,b.minZ-pad],[b.maxX+pad,b.maxZ+pad]];
+  const b=entry.contour,points=[[b.minX-pad,b.minZ-pad],[b.minX-pad,b.maxZ+pad],[b.maxX+pad,b.minZ-pad],[b.maxX+pad,b.maxZ+pad],
+   [b.minX-pad,(b.minZ+b.maxZ)*.5],[b.maxX+pad,(b.minZ+b.maxZ)*.5],[(b.minX+b.maxX)*.5,b.minZ-pad],[(b.minX+b.maxX)*.5,b.maxZ+pad]];
   for(const [x,z] of points){
-   if(!fpeCameraCandidateClear(x,z,visible,.12))continue;
+   if(!fpeCameraCandidateClear(x,z,entries,.16))continue;
    if(!fpeMapSegmentClear(p.x,p.z,x,z,.4))continue;
    if(candidates.some(q=>Math.hypot(q.x-x,q.z-z)<.7))continue;
    const travel=Math.hypot(x-p.x,z-p.z),remaining=Math.hypot(x-target.x,z-target.z);
@@ -433,6 +439,11 @@ function fpeCameraSteerPoint(agent,target){
   }
  }
  candidates.sort((a,b)=>a.score-b.score);
+ // Keep the scan visible in debug mode even when the direct target path is clear.
+ if(fpeMapSegmentClear(p.x,p.z,target.x,target.z,.42)){
+  fpeUpdateCameraGizmo(agent,candidates,{x:target.x,z:target.z});
+  return {x:target.x,z:target.z,direct:true};
+ }
  const best=candidates[0]||null;
  fpeUpdateCameraGizmo(agent,candidates,best);
  return best;

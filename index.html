@@ -361,79 +361,69 @@ function fpeFindAgentFOVObject(agent,target){
  }
  return best;
 }
-// Multi-step visible-point beam navigation. Candidate points are placed around
-// expanded object bounds (walls, desks, and other solid geometry); no grid or timers.
-const FPE_BEAM_CONFIG={depth:7,width:19,candidateLimit:76,agentPadding:.58,cornerPadding:.72,detourMargin:18,replanSeconds:.62,targetShift:1.15};
-function fpeBeamPointClear(x,z,entries,pad=FPE_BEAM_CONFIG.agentPadding){
+// Camera-only local steering: inspect visible obstacles, then choose one reachable
+// candidate around them. No beam search, branching, route queue, or waypoint cache.
+const FPE_CAMERA_CONFIG={agentPadding:.58,cornerPadding:.72};
+function fpeCameraCandidateClear(x,z,entries,pad=.12){
  for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
  return true;
 }
-// Multi-step beam-search debug view. G toggles all teacher/survivor search branches.
-let fpeBeamGizmosVisible=false;
-const fpeBeamGizmoAgents=new Set();
-function fpeBeamGizmoFor(agent){
- const root=agent.root;if(root.userData.fpeBeamGizmo)return root.userData.fpeBeamGizmo;
- const group=new THREE.Group();group.name='FPE beam-search gizmos';group.visible=fpeBeamGizmosVisible;scene.add(group);
- const branch=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x35aaff,transparent:true,opacity:.42,depthTest:false}));
+let fpeCameraGizmosVisible=false;
+const fpeCameraGizmoAgents=new Set();
+function fpeCameraGizmoFor(agent){
+ const root=agent.root;if(root.userData.fpeCameraGizmo)return root.userData.fpeCameraGizmo;
+ const group=new THREE.Group();group.name='FPE camera-navigation gizmos';group.visible=fpeCameraGizmosVisible;scene.add(group);
  const candidates=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x8be9ff,size:.22,sizeAttenuation:true,transparent:true,opacity:.9,depthTest:false}));
  const chosen=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffa51f,transparent:true,opacity:1,depthTest:false}));
- branch.renderOrder=900;candidates.renderOrder=901;chosen.renderOrder=902;group.add(branch,candidates,chosen);
- const data={group,branch,candidates,chosen};root.userData.fpeBeamGizmo=data;fpeBeamGizmoAgents.add(data);return data;
+ candidates.renderOrder=901;chosen.renderOrder=902;group.add(candidates,chosen);
+ const data={group,candidates,chosen};root.userData.fpeCameraGizmo=data;fpeCameraGizmoAgents.add(data);return data;
 }
-function fpeSetBeamGizmoGeometry(object,values){
+function fpeSetCameraGizmoGeometry(object,values){
  object.geometry.dispose();const geometry=new THREE.BufferGeometry();
  if(values.length)geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));
  object.geometry=geometry;
 }
-function fpeUpdateBeamGizmoSearch(agent,edges,points,path){
- if(!fpeBeamGizmosVisible)return;
- const g=fpeBeamGizmoFor(agent),branch=[],candidate=[];
- for(const e of edges)branch.push(e[0],.12,e[1],e[2],.12,e[3]);
+function fpeUpdateCameraGizmo(agent,points,choice){
+ if(!fpeCameraGizmosVisible)return;
+ const g=fpeCameraGizmoFor(agent),candidate=[];
  for(const p of points)candidate.push(p.x,.16,p.z);
- fpeSetBeamGizmoGeometry(g.branch,branch);fpeSetBeamGizmoGeometry(g.candidates,candidate);
- fpeUpdateBeamGizmoRoute(agent,path);
+ fpeSetCameraGizmoGeometry(g.candidates,candidate);
+ const p=agent.root.position,values=[p.x,.2,p.z];
+ if(choice)values.push(choice.x,.2,choice.z);
+ fpeSetCameraGizmoGeometry(g.chosen,values);
 }
-function fpeUpdateBeamGizmoRoute(agent,path){
- if(!fpeBeamGizmosVisible)return;const g=fpeBeamGizmoFor(agent),p=agent.root.position,values=[p.x,.2,p.z];
- for(const q of path||[])values.push(q.x,.2,q.z);
- fpeSetBeamGizmoGeometry(g.chosen,values);
-}
-function fpeToggleBeamGizmos(){
- fpeBeamGizmosVisible=!fpeBeamGizmosVisible;
- for(const g of fpeBeamGizmoAgents)g.group.visible=fpeBeamGizmosVisible;
- if(fpeBeamGizmosVisible){
-  for(const agent of [...teachers,...survivors])if(agent.root?.userData?.fpeBeamRoute){
-   const path=agent.root.userData.fpeBeamRoute;fpeUpdateBeamGizmoSearch(agent,[],[],path);
-  }
- }
+function fpeToggleCameraGizmos(){
+ fpeCameraGizmosVisible=!fpeCameraGizmosVisible;
+ for(const g of fpeCameraGizmoAgents)g.group.visible=fpeCameraGizmosVisible;
 }
 function fpeVisionPointVisible(camera,x,y,z){
  const q=new THREE.Vector3(x,y,z).project(camera);
  return q.z>-1&&q.z<1&&Math.abs(q.x)<=1.08&&Math.abs(q.y)<=1.08;
 }
-function fpeBeamRoute(agent,target){
+function fpeCameraSteerPoint(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.2)return [];
+ if(distance<.2)return {x:target.x,z:target.z,direct:true};
  const ud=agent.root.userData||(agent.root.userData={});
  const camera=ud.visionCamera||(ud.visionCamera=new THREE.PerspectiveCamera(60,64/48,.05,24));
  camera.position.set(p.x,1.25,p.z);
  camera.rotation.set(0,Math.atan2(target.x-p.x,target.z-p.z)+Math.PI,0);
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const entries=queryFPEGlobalObstacleMap(p.x,p.z,22),visible=[];
- // An obstacle participates only when its bounds project onto this agent's camera screen.
+ // Only obstacles projected inside this NPC camera view can influence steering.
  for(const entry of entries){
   const b=entry.contour,cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;
-  const points=[[b.minX,cz],[b.maxX,cz],[cx,b.minZ],[cx,b.maxZ],[cx,cz]];
-  if(points.some(([x,z])=>fpeVisionPointVisible(camera,x,1.25,z)))visible.push(entry);
+  const samples=[[b.minX,cz],[b.maxX,cz],[cx,b.minZ],[cx,b.maxZ],[cx,cz]];
+  if(samples.some(([x,z])=>fpeVisionPointVisible(camera,x,1.25,z)))visible.push(entry);
  }
- if(fpeMapSegmentClear(p.x,p.z,target.x,target.z,.42))return [new THREE.Vector3(target.x,0,target.z)];
- const pad=FPE_BEAM_CONFIG.cornerPadding+FPE_BEAM_CONFIG.agentPadding,candidates=[];
+ if(fpeMapSegmentClear(p.x,p.z,target.x,target.z,.42)){
+  fpeUpdateCameraGizmo(agent,[],{x:target.x,z:target.z});
+  return {x:target.x,z:target.z,direct:true};
+ }
+ const pad=FPE_CAMERA_CONFIG.cornerPadding+FPE_CAMERA_CONFIG.agentPadding,candidates=[];
  for(const entry of visible){
   const b=entry.contour,points=[[b.minX-pad,b.minZ-pad],[b.minX-pad,b.maxZ+pad],[b.maxX+pad,b.minZ-pad],[b.maxX+pad,b.maxZ+pad]];
   for(const [x,z] of points){
-   // The camera selects visible obstacles; reachable escape points may be off-screen
-   // or partly occluded. Keep them when the agent has a clear segment to reach them.
-   if(!fpeBeamPointClear(x,z,visible,.12))continue;
+   if(!fpeCameraCandidateClear(x,z,visible,.12))continue;
    if(!fpeMapSegmentClear(p.x,p.z,x,z,.4))continue;
    if(candidates.some(q=>Math.hypot(q.x-x,q.z-z)<.7))continue;
    const travel=Math.hypot(x-p.x,z-p.z),remaining=Math.hypot(x-target.x,z-target.z);
@@ -443,40 +433,23 @@ function fpeBeamRoute(agent,target){
   }
  }
  candidates.sort((a,b)=>a.score-b.score);
- if(!candidates.length)return null;
- const best=candidates[0];
- fpeUpdateBeamGizmoSearch(agent,[],candidates,[new THREE.Vector3(best.x,0,best.z)]);
- return [new THREE.Vector3(best.x,0,best.z)];
+ const best=candidates[0]||null;
+ fpeUpdateCameraGizmo(agent,candidates,best);
+ return best;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
- const distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.14){ud.fpeBeamRoute=null;return false}
- const goalChanged=ud.fpeBeamTarget!==target;
- const shifted=!ud.fpeBeamGoal||Math.hypot(target.x-ud.fpeBeamGoal.x,target.z-ud.fpeBeamGoal.z)>FPE_BEAM_CONFIG.targetShift;
- const route=ud.fpeBeamRoute,expired=elapsed>=(ud.fpeBeamReplanAt||0);
- const nextPoint=route?.[0],nextBlocked=nextPoint&&!fpeMapSegmentClear(p.x,p.z,nextPoint.x,nextPoint.z,.4);
- if(goalChanged||shifted||expired||!route?.length||nextBlocked){
-  ud.fpeBeamTarget=target;ud.fpeBeamGoal={x:target.x,z:target.z};
-  ud.fpeBeamRoute=fpeBeamRoute(agent,target)||[];
-  ud.fpeBeamReplanAt=elapsed+FPE_BEAM_CONFIG.replanSeconds;
- }
- const path=ud.fpeBeamRoute;
- if(fpeBeamGizmosVisible)fpeUpdateBeamGizmoRoute(agent,path);
- if(!path?.length)return false;
- while(path.length&&Math.hypot(path[0].x-p.x,path[0].z-p.z)<.58)path.shift();
- if(!path.length){ud.fpeBeamRoute=null;return false}
- const waypoint=path[0],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz)||1;
- const desiredX=wx/wl,desiredZ=wz/wl;
- // Move along the selected beam segment instead of travelling on a lagging turn arc.
- // The previous heading-based translation could make agents orbit their waypoint.
- const vx=desiredX,vz=desiredZ,step=Math.min(speed*frameDt,wl);
+ if(Math.hypot(target.x-p.x,target.z-p.z)<.14)return false;
+ // Re-evaluate the camera view and reachable candidates continuously; never follow a stored route.
+ const choice=fpeCameraSteerPoint(agent,target);
+ if(!choice)return false;
+ const wx=choice.x-p.x,wz=choice.z-p.z,wl=Math.hypot(wx,wz);
+ if(wl<.02)return false;
+ const vx=wx/wl,vz=wz/wl,step=Math.min(speed*frameDt,wl);
  const nx=p.x+vx*step,nz=p.z+vz*step;
- if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.4)){
-  ud.fpeBeamRoute=null;ud.fpeBeamReplanAt=0;return false;
- }
- p.x=nx;p.z=nz;ud.fpeBeamDirX=vx;ud.fpeBeamDirZ=vz;
+ if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.4))return false;
+ p.x=nx;p.z=nz;ud.fpeCameraDirX=vx;ud.fpeCameraDirZ=vz;
  const faceYaw=Math.atan2(vx,vz),rotationDelta=Math.atan2(Math.sin(faceYaw-root.rotation.y),Math.cos(faceYaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(vx,0,vz);

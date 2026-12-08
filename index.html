@@ -426,8 +426,17 @@ function fpeCameraSteerPoint(agent,target){
  // Candidate clearance checks still use the complete nearby geometry so a
  // visible detour cannot place an agent inside an unseen/occluded object.
  for(const entry of visible){
-  const b=entry.contour,points=[[b.minX-pad,b.minZ-pad],[b.minX-pad,b.maxZ+pad],[b.maxX+pad,b.minZ-pad],[b.maxX+pad,b.maxZ+pad],
-   [b.minX-pad,(b.minZ+b.maxZ)*.5],[b.maxX+pad,(b.minZ+b.maxZ)*.5],[(b.minX+b.maxX)*.5,b.minZ-pad],[(b.minX+b.maxX)*.5,b.maxZ+pad]];
+  const b=entry.contour,minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
+  const w=maxX-minX,d=maxZ-minZ,perimeter=2*(w+d),points=[];
+  // 68 evenly spaced candidate positions around the expanded obstacle perimeter.
+  for(let i=0;i<68;i++){
+   let along=perimeter*i/68,x,z;
+   if(along<w){x=minX+along;z=minZ}
+   else if((along-=w)<d){x=maxX;z=minZ+along}
+   else if((along-=d)<w){x=maxX-along;z=maxZ}
+   else{along-=w;x=minX;z=maxZ-along}
+   points.push([x,z]);
+  }
   for(const [x,z] of points){
    if(!fpeCameraCandidateClear(x,z,entries,.16))continue;
    if(!fpeMapSegmentClear(p.x,p.z,x,z,.4))continue;

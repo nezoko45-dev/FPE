@@ -417,7 +417,7 @@ function fpeBeamRoute(agent,target){
  const ud=agent.root.userData||(agent.root.userData={});
  const camera=ud.visionCamera||(ud.visionCamera=new THREE.PerspectiveCamera(60,64/48,.05,24));
  camera.position.set(p.x,1.25,p.z);
- camera.rotation.set(0,(agent.root.rotation.y||0)+Math.PI,0);
+ camera.rotation.set(0,Math.atan2(target.x-p.x,target.z-p.z)+Math.PI,0);
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const entries=queryFPEGlobalObstacleMap(p.x,p.z,22),visible=[];
  // An obstacle participates only when its bounds project onto this agent's camera screen.

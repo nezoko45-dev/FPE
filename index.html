@@ -407,64 +407,44 @@ function fpeToggleBeamGizmos(){
   }
  }
 }
+function fpeVisionPointVisible(camera,x,y,z){
+ const q=new THREE.Vector3(x,y,z).project(camera);
+ return q.z>-1&&q.z<1&&Math.abs(q.x)<=1.08&&Math.abs(q.y)<=1.08;
+}
 function fpeBeamRoute(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.2)return [];
+ const ud=agent.root.userData||(agent.root.userData={});
+ const camera=ud.visionCamera||(ud.visionCamera=new THREE.PerspectiveCamera(60,64/48,.05,24));
+ camera.position.set(p.x,1.25,p.z);
+ camera.rotation.set(0,(agent.root.rotation.y||0)+Math.PI,0);
+ camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ const entries=queryFPEGlobalObstacleMap(p.x,p.z,22),visible=[];
+ // An obstacle participates only when its bounds project onto this agent's camera screen.
+ for(const entry of entries){
+  const b=entry.contour,cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;
+  const points=[[b.minX,cz],[b.maxX,cz],[cx,b.minZ],[cx,b.maxZ],[cx,cz]];
+  if(points.some(([x,z])=>fpeVisionPointVisible(camera,x,1.25,z)))visible.push(entry);
+ }
  if(fpeMapSegmentClear(p.x,p.z,target.x,target.z,.42))return [new THREE.Vector3(target.x,0,target.z)];
- const searchRadius=Math.min(52,distance*.5+FPE_BEAM_CONFIG.detourMargin+8);
- const midX=(p.x+target.x)*.5,midZ=(p.z+target.z)*.5;
- const entries=queryFPEGlobalObstacleMap(midX,midZ,searchRadius);
- const minX=Math.min(p.x,target.x)-FPE_BEAM_CONFIG.detourMargin,maxX=Math.max(p.x,target.x)+FPE_BEAM_CONFIG.detourMargin;
- const minZ=Math.min(p.z,target.z)-FPE_BEAM_CONFIG.detourMargin,maxZ=Math.max(p.z,target.z)+FPE_BEAM_CONFIG.detourMargin;
- const relevant=entries.filter(e=>e.contour.maxX>=minX&&e.contour.minX<=maxX&&e.contour.maxZ>=minZ&&e.contour.minZ<=maxZ);
  const pad=FPE_BEAM_CONFIG.cornerPadding+FPE_BEAM_CONFIG.agentPadding,candidates=[];
- for(const e of relevant){
-  const b=e.contour,points=[[b.minX-pad,b.minZ-pad],[b.minX-pad,b.maxZ+pad],[b.maxX+pad,b.minZ-pad],[b.maxX+pad,b.maxZ+pad]];
+ for(const entry of visible){
+  const b=entry.contour,points=[[b.minX-pad,b.minZ-pad],[b.minX-pad,b.maxZ+pad],[b.maxX+pad,b.minZ-pad],[b.maxX+pad,b.maxZ+pad]];
   for(const [x,z] of points){
-   if(x<minX||x>maxX||z<minZ||z>maxZ||!fpeBeamPointClear(x,z,relevant,.12))continue;
+   if(!fpeVisionPointVisible(camera,x,1.0,z)||!fpeBeamPointClear(x,z,visible,.12))continue;
+   if(!fpeMapSegmentClear(p.x,p.z,x,z,.4))continue;
    if(candidates.some(q=>Math.hypot(q.x-x,q.z-z)<.7))continue;
-   candidates.push({x,z});
+   const travel=Math.hypot(x-p.x,z-p.z),remaining=Math.hypot(x-target.x,z-target.z);
+   const yaw=Math.atan2(x-p.x,z-p.z),turn=Math.abs(Math.atan2(Math.sin(yaw-agent.root.rotation.y),Math.cos(yaw-agent.root.rotation.y)));
+   const targetClear=fpeMapSegmentClear(x,z,target.x,target.z,.4);
+   candidates.push({x,z,score:travel*.22+remaining+turn*.9+(targetClear?-2.2:0)});
   }
  }
- candidates.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)+Math.hypot(a.x-target.x,a.z-target.z)-(Math.hypot(b.x-p.x,b.z-p.z)+Math.hypot(b.x-target.x,b.z-target.z)));
- candidates.length=Math.min(candidates.length,FPE_BEAM_CONFIG.candidateLimit);
+ candidates.sort((a,b)=>a.score-b.score);
  if(!candidates.length)return null;
- const clear=(a,b)=>fpeMapSegmentClear(a.x,a.z,b.x,b.z,.4),debugEdges=[];
- let beam=[{x:p.x,z:p.z,path:[],cost:0,score:distance}],best=null;
- const goal={x:target.x,z:target.z};
- for(let depth=0;depth<FPE_BEAM_CONFIG.depth;depth++){
-  const next=[];
-  for(const node of beam){
-   if(clear(node,goal)){
-    debugEdges.push([node.x,node.z,goal.x,goal.z]);
-    const total=node.cost+Math.hypot(goal.x-node.x,goal.z-node.z);
-    if(!best||total<best.cost)best={cost:total,path:[...node.path,new THREE.Vector3(goal.x,0,goal.z)]};
-    continue;
-   }
-   for(const q of candidates){
-    if(node.path.some(v=>Math.hypot(v.x-q.x,v.z-q.z)<.7)||!clear(node,q))continue;
-    debugEdges.push([node.x,node.z,q.x,q.z]);
-    const step=Math.hypot(q.x-node.x,q.z-node.z);
-    if(node.cost+step+Math.hypot(q.x-goal.x,q.z-goal.z)>distance+FPE_BEAM_CONFIG.detourMargin*2)continue;
-    const prev=node.path.length?node.path[node.path.length-1]:p;
-    const ax=node.x-prev.x,az=node.z-prev.z,bx=q.x-node.x,bz=q.z-node.z;
-    const al=Math.hypot(ax,az)||1,bl=Math.hypot(bx,bz)||1;
-    const turn=(1-(ax*bx+az*bz)/(al*bl))*1.25;
-    const cost=node.cost+step+turn,heuristic=Math.hypot(q.x-goal.x,q.z-goal.z);
-    next.push({x:q.x,z:q.z,path:[...node.path,new THREE.Vector3(q.x,0,q.z)],cost,score:cost+heuristic*1.08});
-   }
-  }
-  if(best)break;
-  next.sort((a,b)=>a.score-b.score);
-  beam=[];for(const n of next){if(beam.some(v=>Math.hypot(v.x-n.x,v.z-n.z)<.65))continue;beam.push(n);if(beam.length>=FPE_BEAM_CONFIG.width)break}
-  if(!beam.length)break;
- }
- if(best){fpeUpdateBeamGizmoSearch(agent,debugEdges,candidates,best.path);return best.path}
- // If the full target route is not yet connected, take the best visible first
- // segment and re-expand next frame; this prevents an agent from freezing.
- const fallback=beam.sort((a,b)=>a.score-b.score)[0];
- if(fallback?.path?.length){fpeUpdateBeamGizmoSearch(agent,debugEdges,candidates,fallback.path);return fallback.path}
- fpeUpdateBeamGizmoSearch(agent,debugEdges,candidates,[]);return null;
+ const best=candidates[0];
+ fpeUpdateBeamGizmoSearch(agent,[],candidates,[new THREE.Vector3(best.x,0,best.z)]);
+ return [new THREE.Vector3(best.x,0,best.z)];
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));

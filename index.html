@@ -422,8 +422,8 @@ function fpeCameraSteerPoint(agent,target){
   const b=entry.contour,minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
   const w=maxX-minX,d=maxZ-minZ,perimeter=2*(w+d),ring=[];
   // 68 ordered perimeter positions per visible object.
-  for(let i=0;i<68;i++){
-   let along=perimeter*i/68,x,z;
+  for(let i=0;i<18;i++){
+   let along=perimeter*i/18,x,z;
    if(along<w){x=minX+along;z=minZ}
    else if((along-=w)<d){x=maxX;z=minZ+along}
    else if((along-=d)<w){x=maxX-along;z=maxZ}

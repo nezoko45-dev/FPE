@@ -431,7 +431,9 @@ function fpeBeamRoute(agent,target){
  for(const entry of visible){
   const b=entry.contour,points=[[b.minX-pad,b.minZ-pad],[b.minX-pad,b.maxZ+pad],[b.maxX+pad,b.minZ-pad],[b.maxX+pad,b.maxZ+pad]];
   for(const [x,z] of points){
-   if(!fpeVisionPointVisible(camera,x,1.0,z)||!fpeBeamPointClear(x,z,visible,.12))continue;
+   // The camera selects visible obstacles; reachable escape points may be off-screen
+   // or partly occluded. Keep them when the agent has a clear segment to reach them.
+   if(!fpeBeamPointClear(x,z,visible,.12))continue;
    if(!fpeMapSegmentClear(p.x,p.z,x,z,.4))continue;
    if(candidates.some(q=>Math.hypot(q.x-x,q.z-z)<.7))continue;
    const travel=Math.hypot(x-p.x,z-p.z),remaining=Math.hypot(x-target.x,z-target.z);

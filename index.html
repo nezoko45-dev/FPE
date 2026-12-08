@@ -483,7 +483,7 @@ function stepTeacher(t,dt){
  const moved=moveTeacherPersistentVector(t,target,dt,t.speed);const state=distance<(t.animState==='run'?20:16)?'run':'walk';if(state!==t.animState){t.animState=state;teacherAnim(t,state)}if(!moved&&distance>1.8&&t.animState!=='idle'&&!t.trailGizmo){t.animState='idle';teacherAnim(t,'idle')}
 }
 function moveTrailAgent(agent,target,dt,speed){
- // Survivors use the same multi-step visible-point beam planner as teachers.
+ // Survivors use the same per-frame camera-only candidate steering as teachers.
  return moveTeacherPersistentVector(agent,target,dt,speed);
 }
 function moveSurvivorTrail(s,target,dt,speed){

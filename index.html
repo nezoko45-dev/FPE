@@ -402,7 +402,7 @@ function fpeVisionPointVisible(camera,x,y,z){
 }
 function fpeCameraSteerPoint(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.2)return {x:target.x,z:target.z,direct:true};
+ if(distance<.2)return [{x:target.x,z:target.z,direct:true}];
  const ud=agent.root.userData||(agent.root.userData={});
  const camera=ud.visionCamera||(ud.visionCamera=new THREE.PerspectiveCamera(60,64/48,.05,24));
  camera.position.set(p.x,1.25,p.z);
@@ -417,12 +417,11 @@ function fpeCameraSteerPoint(agent,target){
   }
   if(samples.some(([x,y,z])=>fpeVisionPointVisible(camera,x,y,z)))visible.push(entry);
  }
- const pad=FPE_CAMERA_CONFIG.cornerPadding+FPE_CAMERA_CONFIG.agentPadding,debugCandidates=[];
- let bestChain=null,bestScore=Infinity;
+ const pad=FPE_CAMERA_CONFIG.cornerPadding+FPE_CAMERA_CONFIG.agentPadding,debugCandidates=[],choices=[];
  for(const entry of visible){
   const b=entry.contour,minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
   const w=maxX-minX,d=maxZ-minZ,perimeter=2*(w+d),ring=[];
-  // Keep the 68 perimeter candidates in order so agents can follow them as a chain.
+  // 68 ordered perimeter positions per visible object.
   for(let i=0;i<68;i++){
    let along=perimeter*i/68,x,z;
    if(along<w){x=minX+along;z=minZ}
@@ -433,53 +432,56 @@ function fpeCameraSteerPoint(agent,target){
    ring.push({x,z,valid,index:i,entry});
    if(valid)debugCandidates.push({x,z});
   }
-  // Find a reachable entry point, then walk clockwise or counter-clockwise
-  // around adjacent candidates until a candidate has a clear line to the target.
+  // Keep alternatives from both directions and every reachable chain.
   for(let i=0;i<ring.length;i++){
    const from=ring[i];if(!from.valid||!fpeMapSegmentClear(p.x,p.z,from.x,from.z,.4))continue;
    const approach=Math.hypot(from.x-p.x,from.z-p.z);
    for(const direction of [1,-1]){
-    let chainLength=0;
+    let chainLength=0,first=null,foundTarget=false;
     for(let steps=1;steps<ring.length;steps++){
      const prev=ring[(i+direction*(steps-1)+ring.length*2)%ring.length];
      const next=ring[(i+direction*steps+ring.length*2)%ring.length];
      if(!next.valid||!fpeMapSegmentClear(prev.x,prev.z,next.x,next.z,.4))break;
+     if(!first)first=next;
      chainLength+=Math.hypot(next.x-prev.x,next.z-prev.z);
-     const targetClear=fpeMapSegmentClear(next.x,next.z,target.x,target.z,.4);
-     if(targetClear){
-      const remaining=Math.hypot(next.x-target.x,next.z-target.z);
-      const yaw=Math.atan2(from.x-p.x,from.z-p.z);
-      const turn=Math.abs(Math.atan2(Math.sin(yaw-agent.root.rotation.y),Math.cos(yaw-agent.root.rotation.y)));
-      const score=approach*.22+chainLength+remaining+turn*.9-2.2;
-      if(score<bestScore){
-       bestScore=score;
-       bestChain=steps===1?next:{x:ring[(i+direction+ring.length*2)%ring.length].x,z:ring[(i+direction+ring.length*2)%ring.length].z,chain:true};
-      }
-      break;
-     }
+     if(fpeMapSegmentClear(next.x,next.z,target.x,target.z,.4)){foundTarget=true;break}
+    }
+    if(first){
+     const remaining=Math.hypot(first.x-target.x,first.z-target.z);
+     const yaw=Math.atan2(first.x-p.x,first.z-p.z);
+     const turn=Math.abs(Math.atan2(Math.sin(yaw-agent.root.rotation.y),Math.cos(yaw-agent.root.rotation.y)));
+     const score=approach*.22+chainLength+remaining+turn*.9+(foundTarget?-2.2:8);
+     choices.push({x:first.x,z:first.z,chain:true,score,entry});
     }
    }
   }
  }
  if(fpeMapSegmentClear(p.x,p.z,target.x,target.z,.42)){
   fpeUpdateCameraGizmo(agent,debugCandidates,{x:target.x,z:target.z});
-  return {x:target.x,z:target.z,direct:true};
+  return [{x:target.x,z:target.z,direct:true}];
  }
- fpeUpdateCameraGizmo(agent,debugCandidates,bestChain);
- return bestChain;
+ choices.sort((a,b)=>a.score-b.score);
+ const unique=[];for(const c of choices)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.45))unique.push(c);
+ fpeUpdateCameraGizmo(agent,debugCandidates,unique[0]||null);
+ return unique;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  if(Math.hypot(target.x-p.x,target.z-p.z)<.14)return false;
  // Re-evaluate the camera view and reachable candidates continuously; never follow a stored route.
- const choice=fpeCameraSteerPoint(agent,target);
- if(!choice)return false;
- const wx=choice.x-p.x,wz=choice.z-p.z,wl=Math.hypot(wx,wz);
- if(wl<.02)return false;
- const vx=wx/wl,vz=wz/wl,step=Math.min(speed*frameDt,wl);
- const nx=p.x+vx*step,nz=p.z+vz*step;
- if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.4))return false;
+ const choices=fpeCameraSteerPoint(agent,target);
+ if(!choices?.length)return false;
+ let selected=null,nx=p.x,nz=p.z,vx=0,vz=0;
+ for(const choice of choices){
+  const wx=choice.x-p.x,wz=choice.z-p.z,wl=Math.hypot(wx,wz);
+  if(wl<.02)continue;
+  const tx=wx/wl,tz=wz/wl,step=Math.min(speed*frameDt,wl);
+  const cx=p.x+tx*step,cz=p.z+tz*step;
+  if(!fpeMapSegmentClear(p.x,p.z,cx,cz,.4))continue;
+  selected=choice;nx=cx;nz=cz;vx=tx;vz=tz;break;
+ }
+ if(!selected)return false;
  p.x=nx;p.z=nz;ud.fpeCameraDirX=vx;ud.fpeCameraDirZ=vz;
  const faceYaw=Math.atan2(vx,vz),rotationDelta=Math.atan2(Math.sin(faceYaw-root.rotation.y),Math.cos(faceYaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5.2*frameDt,5.2*frameDt);

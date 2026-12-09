@@ -447,8 +447,20 @@ function fpeBuildCurvedCandidateChain(agent,target,blocker){
   const chosen=routes[0]?.chain||[];
   fpeUpdateRayGizmo(agent,ring,chosen[0]||null);
   return chosen;
-}function fpeSetRouteLine(agent,points){
+}
+function fpeSmoothRoute(points,segmentClear){
+ if(!Array.isArray(points)||points.length<3)return points||[];
+ const anchors=points.map(p=>new THREE.Vector3(p.x,0,p.z));
+ const curve=new THREE.CatmullRomCurve3(anchors,false,"centripetal",.22);
+ const sampled=curve.getPoints(Math.max(anchors.length*8,24)).map((p,i)=>({x:p.x,z:p.z,direct:i===Math.max(anchors.length*8,24)}));
+ // Keep the smoothed curve only when every short segment remains collision-free.
+ for(let i=1;i<sampled.length;i++)if(!segmentClear(sampled[i-1].x,sampled[i-1].z,sampled[i].x,sampled[i].z))return points;
+ sampled[0]={...points[0]};sampled[sampled.length-1]={...points[points.length-1]};
+ return sampled;
+}
+function fpeSetRouteLine(agent,points){
  const root=agent.root,ud=root.userData||(root.userData={});
+ points=fpeSmoothRoute(points,(ax,az,bx,bz)=>fpeMapSegmentClear(ax,az,bx,bz,.42));
  if(!ud.fpeRouteLine){
   const geometry=new THREE.BufferGeometry();
   const material=new THREE.LineBasicMaterial({color:0xff4b35,transparent:true,opacity:.9,depthWrite:false});

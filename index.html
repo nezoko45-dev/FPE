@@ -430,9 +430,16 @@ function fpeRaySteerPoint(agent,target){
   const targetRayClear=fpeMapSegmentClear(x,z,target.x,target.z,.42);
   const heading=Math.atan2(x-p.x,z-p.z),facing=agent.root.rotation.y;
   const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
-  choices.push({x,z,score:travel*.18+remaining+turn*.55+(targetRayClear?-3.5:3.5),targetRayClear});
+  choices.push({x,z,travel,remaining,turn,targetRayClear});
  }
- choices.sort((a,b)=>a.score-b.score);
+ // Pick the candidate that actually gets closest to the target. A clear
+ // onward ray always wins; distance-to-target breaks ties before travel/turn.
+ choices.sort((a,b)=>
+  Number(b.targetRayClear)-Number(a.targetRayClear)||
+  a.remaining-b.remaining||
+  a.travel-b.travel||
+  a.turn-b.turn
+ );
  const unique=[];for(const c of choices)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.4))unique.push(c);
  fpeUpdateRayGizmo(agent,debugCandidates,unique[0]||null);
  return unique;

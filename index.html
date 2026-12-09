@@ -407,70 +407,72 @@ function fpeRayPointClear(x,z,entries,pad=.18){
  return true;
 }
 function fpeRaySteerPoint(agent,target){
- const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.2)return [{x:target.x,z:target.z,direct:true}];
- // One target ray: if it reaches the target, no avoidance candidates are needed.
- const blocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
- if(!blocker)return [{x:target.x,z:target.z,direct:true}];
- const b=blocker.entry.contour,pad=FPE_RAY_CONFIG.cornerPadding+FPE_RAY_CONFIG.agentPadding;
- const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
- const w=maxX-minX,d=maxZ-minZ,perimeter=2*(w+d),entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+12);
- const debugCandidates=[],choices=[];
- // Candidate rays fan around the first object that blocks the target ray.
- for(let i=0;i<32;i++){
-  let along=perimeter*i/32,x,z;
-  if(along<w){x=minX+along;z=minZ}
-  else if((along-=w)<d){x=maxX;z=minZ+along}
-  else if((along-=d)<w){x=maxX-along;z=maxZ}
-  else{along-=w;x=minX;z=maxZ-along}
-  if(!fpeRayPointClear(x,z,entries,.18))continue;
-  if(!fpeMapSegmentClear(p.x,p.z,x,z,.42))continue;
-  debugCandidates.push({x,z});
-  const travel=Math.hypot(x-p.x,z-p.z),remaining=Math.hypot(target.x-x,target.z-z);
-  const targetRayClear=fpeMapSegmentClear(x,z,target.x,target.z,.42);
-  const heading=Math.atan2(x-p.x,z-p.z),facing=agent.root.rotation.y;
-  const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
-  choices.push({x,z,travel,remaining,turn,targetRayClear});
- }
- // Preserve the candidates' generation order (around the obstacle).
- // The follower starts at candidate 0, then proceeds in sequence order;
- // do not reorder candidates by distance, visibility, or turning.
- const unique=[];for(const c of choices)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.4))unique.push(c);
- fpeUpdateRayGizmo(agent,debugCandidates,unique[0]||null);
- return unique;
+  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+  if(distance<.2)return [{x:target.x,z:target.z,direct:true}];
+  const blocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
+  if(!blocker)return [{x:target.x,z:target.z,direct:true}];
+  const b=blocker.entry.contour,pad=FPE_RAY_CONFIG.cornerPadding+FPE_RAY_CONFIG.agentPadding;
+  const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
+  const w=maxX-minX,d=maxZ-minZ,perimeter=2*(w+d),entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+12);
+  const ring=[];
+  // Build the complete ordered perimeter. The NPC will walk adjacent points
+  // as a curved chain, rather than jumping directly to one visible candidate.
+  for(let i=0;i<32;i++){
+    const along=perimeter*i/32;let q=along,x,z;
+    if(q<w){x=minX+q;z=minZ}
+    else if((q-=w)<d){x=maxX;z=minZ+q}
+    else if((q-=d)<w){x=maxX-q;z=maxZ}
+    else{q-=w;x=minX;z=maxZ-q}
+    ring.push({x,z,index:i});
+  }
+  const valid=ring.map(c=>fpeRayPointClear(c.x,c.z,entries,.18));
+  const routes=[];
+  for(let start=0;start<32;start++){
+    if(!valid[start]||!fpeMapSegmentClear(p.x,p.z,ring[start].x,ring[start].z,.42))continue;
+    for(const dir of [1,-1]){
+      const chain=[];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
+      for(let step=0;step<32;step++){
+        const index=(start+dir*step+32*2)%32,c=ring[index];
+        if(!valid[index]||!fpeMapSegmentClear(previous.x,previous.z,c.x,c.z,.42)){ok=false;break}
+        chain.push({x:c.x,z:c.z,direct:false});cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
+        if(fpeMapSegmentClear(c.x,c.z,target.x,target.z,.42)){
+          chain.push({x:target.x,z:target.z,direct:true});cost+=Math.hypot(target.x-c.x,target.z-c.z);finished=true;break;
+        }
+      }
+      if(ok&&finished)routes.push({chain,cost});
+    }
+  }
+  routes.sort((a,b)=>a.cost-b.cost);
+  const chosen=routes[0]?.chain||[];
+  fpeUpdateRayGizmo(agent,ring,chosen[0]||null);
+  return chosen;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
- const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
- if(!target||frameDt<=0||speed<=0)return false;
- if(Math.hypot(target.x-p.x,target.z-p.z)<.14)return false;
- // Persist one candidate waypoint at a time. Recast the main target ray
- // after reaching each waypoint, creating a sequence around successive blockers.
- let waypoint=ud.fpeCandidateWaypoint;
- const targetChanged=ud.fpeCandidateTarget&&Math.hypot(ud.fpeCandidateTarget.x-target.x,ud.fpeCandidateTarget.z-target.z)>2.2;
- if(targetChanged){waypoint=null;ud.fpeCandidateWaypoint=null}
- ud.fpeCandidateTarget={x:target.x,z:target.z};
- if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.48){waypoint=null;ud.fpeCandidateWaypoint=null}
- if(waypoint&&!fpeMapSegmentClear(p.x,p.z,waypoint.x,waypoint.z,.42)){waypoint=null;ud.fpeCandidateWaypoint=null}
- if(!waypoint){
-  const choices=fpeRaySteerPoint(agent,target);
-  if(!choices?.length)return false;
-  const next=choices[0];
-  waypoint=next.direct?{x:target.x,z:target.z,direct:true}:{x:next.x,z:next.z,direct:false};
-  ud.fpeCandidateWaypoint=waypoint;
- }
- const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz);
- if(wl<.02){ud.fpeCandidateWaypoint=null;return false}
- if(!fpeMapSegmentClear(p.x,p.z,waypoint.x,waypoint.z,.42)){ud.fpeCandidateWaypoint=null;return false}
- const tx=wx/wl,tz=wz/wl,step=Math.min(speed*frameDt,wl);
- const nx=p.x+tx*step,nz=p.z+tz*step;
- if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.4)){ud.fpeCandidateWaypoint=null;return false}
- const selected=waypoint,vx=tx,vz=tz;
- p.x=nx;p.z=nz;ud.fpeRayDirX=vx;ud.fpeRayDirZ=vz;
- const faceYaw=Math.atan2(vx,vz),rotationDelta=Math.atan2(Math.sin(faceYaw-root.rotation.y),Math.cos(faceYaw-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5.2*frameDt,5.2*frameDt);
- if(agent.moveDir?.set)agent.moveDir.set(vx,0,vz);
- if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
- return true;
+  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
+  if(!target||frameDt<=0||speed<=0)return false;
+  if(Math.hypot(target.x-p.x,target.z-p.z)<.14)return false;
+  const targetChanged=ud.fpeCandidateTarget&&Math.hypot(ud.fpeCandidateTarget.x-target.x,ud.fpeCandidateTarget.z-target.z)>2.2;
+  if(targetChanged){ud.fpeCandidateChain=null;ud.fpeCandidateIndex=0}
+  ud.fpeCandidateTarget={x:target.x,z:target.z};
+  let chain=ud.fpeCandidateChain,index=ud.fpeCandidateIndex||0;
+  if(chain&&index<chain.length&&Math.hypot(chain[index].x-p.x,chain[index].z-p.z)<.48)index++;
+  if(chain&&index<chain.length&&!fpeMapSegmentClear(p.x,p.z,chain[index].x,chain[index].z,.42)){chain=null;index=0}
+  if(!chain||index>=chain.length){
+    chain=fpeRaySteerPoint(agent,target);
+    if(!chain?.length)return false;
+    index=0;ud.fpeCandidateChain=chain;
+  }
+  const waypoint=chain[index],wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz);
+  if(wl<.02){ud.fpeCandidateChain=null;ud.fpeCandidateIndex=0;return false}
+  if(!fpeMapSegmentClear(p.x,p.z,waypoint.x,waypoint.z,.42)){ud.fpeCandidateChain=null;ud.fpeCandidateIndex=0;return false}
+  const vx=wx/wl,vz=wz/wl,step=Math.min(speed*frameDt,wl),nx=p.x+vx*step,nz=p.z+vz*step;
+  if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.4)){ud.fpeCandidateChain=null;ud.fpeCandidateIndex=0;return false}
+  p.x=nx;p.z=nz;ud.fpeRayDirX=vx;ud.fpeRayDirZ=vz;ud.fpeCandidateIndex=index;
+  const faceYaw=Math.atan2(vx,vz),rotationDelta=Math.atan2(Math.sin(faceYaw-root.rotation.y),Math.cos(faceYaw-root.rotation.y));
+  root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5.2*frameDt,5.2*frameDt);
+  if(agent.moveDir?.set)agent.moveDir.set(vx,0,vz);
+  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
+  return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){
@@ -490,7 +492,7 @@ function stepTeacher(t,dt){
  // Scan every living target across the whole school (no distance cutoff). A moving target anywhere takes priority; when nobody is moving, pursue the nearest living target.
  const moving=movingTargets();const candidates=moving.length?moving:availableTargets();candidates.sort((a,b)=>p.distanceToSquared(a.pos)-p.distanceToSquared(b.pos));
  const selected=candidates[0]||null;let actor=selected?selected.actor:null;
- if(actor!==ud.chaseActor){ud.chaseActor=actor;ud.chaseStartedAt=elapsed;ud.fpeCandidateWaypoint=null;ud.fpeCandidateTarget=null}
+ if(actor!==ud.chaseActor){ud.chaseActor=actor;ud.chaseStartedAt=elapsed;ud.fpeCandidateWaypoint=null;ud.fpeCandidateChain=null;ud.fpeCandidateIndex=0;ud.fpeCandidateTarget=null}
  ud.chaseTarget=selected?(actor==='player'?player.pos:actor.root.position):null;
  if(t.targetLine)t.targetLine.visible=teacherRayGizmosVisible&&!!selected;
  if(!actor){if(t.targetLine)t.targetLine.visible=false;if(t.wallLine)t.wallLine.visible=false;const moved=updateTeacherTrailRoam(t,dt);if(t.animState!=='walk'&&moved){t.animState='walk';teacherAnim(t,'walk')}else if(!moved&&t.animState!=='idle'){t.animState='idle';teacherAnim(t,'idle')}return}

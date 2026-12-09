@@ -463,7 +463,7 @@ function fpeBuildCurvedCandidateChain(agent,target,blocker){
 function fpeGetNavigationChain(agent,target){
   const blocker=fpeRayDetectTargetBlocker(agent,target);
   const chain=!blocker?[{x:target.x,z:target.z,direct:true}]:fpeBuildCurvedCandidateChain(agent,target,blocker);
-  return fpeSetRouteLine(agent,[{x:agent.root.position.x,z:agent.root.position.z},...chain]);
+  return fpeSetRouteLine(agent,[{x:agent.root.position.x,z:agent.root.position.z},...chain]).slice(1);
 }
 
 function moveTeacherPersistentVector(agent,target,dt,speed){

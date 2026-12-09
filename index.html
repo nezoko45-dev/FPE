@@ -432,14 +432,9 @@ function fpeRaySteerPoint(agent,target){
   const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
   choices.push({x,z,travel,remaining,turn,targetRayClear});
  }
- // Pick the candidate that actually gets closest to the target. A clear
- // onward ray always wins; distance-to-target breaks ties before travel/turn.
- choices.sort((a,b)=>
-  Number(b.targetRayClear)-Number(a.targetRayClear)||
-  a.remaining-b.remaining||
-  a.travel-b.travel||
-  a.turn-b.turn
- );
+ // Preserve the candidates' generation order (around the obstacle).
+ // The follower starts at candidate 0, then proceeds in sequence order;
+ // do not reorder candidates by distance, visibility, or turning.
  const unique=[];for(const c of choices)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.4))unique.push(c);
  fpeUpdateRayGizmo(agent,debugCandidates,unique[0]||null);
  return unique;

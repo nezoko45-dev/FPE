@@ -447,11 +447,23 @@ function fpeBuildCurvedCandidateChain(agent,target,blocker){
   const chosen=routes[0]?.chain||[];
   fpeUpdateRayGizmo(agent,ring,chosen[0]||null);
   return chosen;
-}function fpeGetNavigationChain(agent,target){
+}function fpeSetRouteLine(agent,points){
+ const root=agent.root,ud=root.userData||(root.userData={});
+ if(!ud.fpeRouteLine){
+  const geometry=new THREE.BufferGeometry();
+  const material=new THREE.LineBasicMaterial({color:0xff4b35,transparent:true,opacity:.9,depthWrite:false});
+  ud.fpeRouteLine=new THREE.Line(geometry,material);ud.fpeRouteLine.frustumCulled=false;scene.add(ud.fpeRouteLine);
+ }
+ const line=ud.fpeRouteLine,route=points.map(p=>new THREE.Vector3(p.x,.22,p.z));
+ line.geometry.setFromPoints(route);line.geometry.computeBoundingSphere();
+ line.userData.routePoints=points.map(p=>({x:p.x,z:p.z,direct:!!p.direct}));
+ line.visible=points.length>1;
+ return line.userData.routePoints;
+}
+function fpeGetNavigationChain(agent,target){
   const blocker=fpeRayDetectTargetBlocker(agent,target);
-  if(!blocker)return [{x:target.x,z:target.z,direct:true}];
-  // Candidate geometry and route validation are handled separately from the target ray.
-  return fpeBuildCurvedCandidateChain(agent,target,blocker);
+  const chain=!blocker?[{x:target.x,z:target.z,direct:true}]:fpeBuildCurvedCandidateChain(agent,target,blocker);
+  return fpeSetRouteLine(agent,[{x:agent.root.position.x,z:agent.root.position.z},...chain]);
 }
 
 function moveTeacherPersistentVector(agent,target,dt,speed){
@@ -462,6 +474,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(targetChanged){ud.fpeCandidateChain=null;ud.fpeCandidateIndex=0}
   ud.fpeCandidateTarget={x:target.x,z:target.z};
   let chain=ud.fpeCandidateChain,index=ud.fpeCandidateIndex||0;
+  if(chain&&ud.fpeRouteLine?.userData?.routePoints)chain=ud.fpeRouteLine.userData.routePoints.slice(1);
   if(chain&&index<chain.length&&Math.hypot(chain[index].x-p.x,chain[index].z-p.z)<.48)index++;
   if(chain&&index<chain.length&&!fpeMapSegmentClear(p.x,p.z,chain[index].x,chain[index].z,.42)){chain=null;index=0}
   if(!chain||index>=chain.length){

@@ -406,11 +406,15 @@ function fpeRayPointClear(x,z,entries,pad=.18){
  for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
  return true;
 }
-function fpeRaySteerPoint(agent,target){
+function fpeRayDetectTargetBlocker(agent,target){
+  const p=agent.root.position;
+  if(Math.hypot(target.x-p.x,target.z-p.z)<.2)return null;
+  // This ray does one job only: report the first obstacle on the direct target line.
+  return fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
+}
+function fpeBuildCurvedCandidateChain(agent,target,blocker){
   const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
   if(distance<.2)return [{x:target.x,z:target.z,direct:true}];
-  const blocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
-  if(!blocker)return [{x:target.x,z:target.z,direct:true}];
   const b=blocker.entry.contour,pad=FPE_RAY_CONFIG.cornerPadding+FPE_RAY_CONFIG.agentPadding;
   const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
   const cx=(minX+maxX)*.5,cz=(minZ+maxZ)*.5,rx=(maxX-minX)*.5,rz=(maxZ-minZ)*.5;
@@ -443,7 +447,13 @@ function fpeRaySteerPoint(agent,target){
   const chosen=routes[0]?.chain||[];
   fpeUpdateRayGizmo(agent,ring,chosen[0]||null);
   return chosen;
+}function fpeGetNavigationChain(agent,target){
+  const blocker=fpeRayDetectTargetBlocker(agent,target);
+  if(!blocker)return [{x:target.x,z:target.z,direct:true}];
+  // Candidate geometry and route validation are handled separately from the target ray.
+  return fpeBuildCurvedCandidateChain(agent,target,blocker);
 }
+
 function moveTeacherPersistentVector(agent,target,dt,speed){
   const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
   if(!target||frameDt<=0||speed<=0)return false;
@@ -455,7 +465,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(chain&&index<chain.length&&Math.hypot(chain[index].x-p.x,chain[index].z-p.z)<.48)index++;
   if(chain&&index<chain.length&&!fpeMapSegmentClear(p.x,p.z,chain[index].x,chain[index].z,.42)){chain=null;index=0}
   if(!chain||index>=chain.length){
-    chain=fpeRaySteerPoint(agent,target);
+    chain=fpeGetNavigationChain(agent,target);
     if(!chain?.length)return false;
     index=0;ud.fpeCandidateChain=chain;
   }

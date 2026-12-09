@@ -448,6 +448,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  for(const choice of choices){
   const wx=choice.x-p.x,wz=choice.z-p.z,wl=Math.hypot(wx,wz);
   if(wl<.02)continue;
+  // Re-trace this candidate's complete visible path. If it became blocked,
+  // skip it immediately and test the next visible candidate in ranked order.
+  if(!fpeMapSegmentClear(p.x,p.z,choice.x,choice.z,.42))continue;
   const tx=wx/wl,tz=wz/wl,step=Math.min(speed*frameDt,wl);
   const cx=p.x+tx*step,cz=p.z+tz*step;
   if(!fpeMapSegmentClear(p.x,p.z,cx,cz,.4))continue;

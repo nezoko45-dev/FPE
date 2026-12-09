@@ -448,22 +448,28 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  if(Math.hypot(target.x-p.x,target.z-p.z)<.14)return false;
- // Cast a target ray, then candidate rays around its first blocker; re-evaluate continuously.
- const choices=fpeRaySteerPoint(agent,target);
- if(!choices?.length)return false;
- let selected=null,nx=p.x,nz=p.z,vx=0,vz=0;
- for(const choice of choices){
-  const wx=choice.x-p.x,wz=choice.z-p.z,wl=Math.hypot(wx,wz);
-  if(wl<.02)continue;
-  // Re-trace this candidate's complete visible path. If it became blocked,
-  // skip it immediately and test the next visible candidate in ranked order.
-  if(!fpeMapSegmentClear(p.x,p.z,choice.x,choice.z,.42))continue;
-  const tx=wx/wl,tz=wz/wl,step=Math.min(speed*frameDt,wl);
-  const cx=p.x+tx*step,cz=p.z+tz*step;
-  if(!fpeMapSegmentClear(p.x,p.z,cx,cz,.4))continue;
-  selected=choice;nx=cx;nz=cz;vx=tx;vz=tz;break;
+ // Persist one candidate waypoint at a time. Recast the main target ray
+ // after reaching each waypoint, creating a sequence around successive blockers.
+ let waypoint=ud.fpeCandidateWaypoint;
+ const targetChanged=ud.fpeCandidateTarget&&Math.hypot(ud.fpeCandidateTarget.x-target.x,ud.fpeCandidateTarget.z-target.z)>2.2;
+ if(targetChanged){waypoint=null;ud.fpeCandidateWaypoint=null}
+ ud.fpeCandidateTarget={x:target.x,z:target.z};
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.48){waypoint=null;ud.fpeCandidateWaypoint=null}
+ if(waypoint&&!fpeMapSegmentClear(p.x,p.z,waypoint.x,waypoint.z,.42)){waypoint=null;ud.fpeCandidateWaypoint=null}
+ if(!waypoint){
+  const choices=fpeRaySteerPoint(agent,target);
+  if(!choices?.length)return false;
+  const next=choices[0];
+  waypoint=next.direct?{x:target.x,z:target.z,direct:true}:{x:next.x,z:next.z,direct:false};
+  ud.fpeCandidateWaypoint=waypoint;
  }
- if(!selected)return false;
+ const wx=waypoint.x-p.x,wz=waypoint.z-p.z,wl=Math.hypot(wx,wz);
+ if(wl<.02){ud.fpeCandidateWaypoint=null;return false}
+ if(!fpeMapSegmentClear(p.x,p.z,waypoint.x,waypoint.z,.42)){ud.fpeCandidateWaypoint=null;return false}
+ const tx=wx/wl,tz=wz/wl,step=Math.min(speed*frameDt,wl);
+ const nx=p.x+tx*step,nz=p.z+tz*step;
+ if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.4)){ud.fpeCandidateWaypoint=null;return false}
+ const selected=waypoint,vx=tx,vz=tz;
  p.x=nx;p.z=nz;ud.fpeRayDirX=vx;ud.fpeRayDirZ=vz;
  const faceYaw=Math.atan2(vx,vz),rotationDelta=Math.atan2(Math.sin(faceYaw-root.rotation.y),Math.cos(faceYaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5.2*frameDt,5.2*frameDt);

@@ -129,7 +129,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){fpeToggleCameraGizmos();const msg=document.querySelector('#msg');if(msg)msg.textContent='CAMERA CANDIDATE GIZMOS · '+(fpeCameraGizmosVisible?'ON':'OFF');}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){fpeToggleRayGizmos();const msg=document.querySelector('#msg');if(msg)msg.textContent='RAY CANDIDATE GIZMOS · '+(fpeRayGizmosVisible?'ON':'OFF');}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -363,114 +363,86 @@ function fpeFindAgentFOVObject(agent,target){
 }
 // Camera-only local steering: inspect visible obstacles, then choose one reachable
 // candidate around them. No beam search, branching, route queue, or waypoint cache.
-const FPE_CAMERA_CONFIG={agentPadding:.58,cornerPadding:.72};
-function fpeCameraCandidateClear(x,z,entries,pad=.12){
+const FPE_RAY_CONFIG={agentPadding:.58,cornerPadding:.72};
+function fpeRayCandidateClear(x,z,entries,pad=.12){
  for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
  return true;
 }
-let fpeCameraGizmosVisible=false;
-const fpeCameraGizmoAgents=new Set();
-function fpeCameraGizmoFor(agent){
- const root=agent.root;if(root.userData.fpeCameraGizmo)return root.userData.fpeCameraGizmo;
- const group=new THREE.Group();group.name='FPE camera-navigation gizmos';group.visible=fpeCameraGizmosVisible;scene.add(group);
+let fpeRayGizmosVisible=false;
+const fpeRayGizmoAgents=new Set();
+function fpeRayGizmoFor(agent){
+ const root=agent.root;if(root.userData.fpeRayGizmo)return root.userData.fpeRayGizmo;
+ const group=new THREE.Group();group.name='FPE ray-navigation gizmos';group.visible=fpeRayGizmosVisible;scene.add(group);
  const candidates=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x8be9ff,size:.22,sizeAttenuation:true,transparent:true,opacity:.9,depthTest:false}));
  const chosen=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffa51f,transparent:true,opacity:1,depthTest:false}));
  candidates.renderOrder=901;chosen.renderOrder=902;group.add(candidates,chosen);
- const data={group,candidates,chosen};root.userData.fpeCameraGizmo=data;fpeCameraGizmoAgents.add(data);return data;
+ const data={group,candidates,chosen};root.userData.fpeRayGizmo=data;fpeRayGizmoAgents.add(data);return data;
 }
 function fpeSetCameraGizmoGeometry(object,values){
  object.geometry.dispose();const geometry=new THREE.BufferGeometry();
  if(values.length)geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));
  object.geometry=geometry;
 }
-function fpeUpdateCameraGizmo(agent,points,choice){
- if(!fpeCameraGizmosVisible)return;
- const g=fpeCameraGizmoFor(agent),candidate=[];
+function fpeUpdateRayGizmo(agent,points,choice){
+ if(!fpeRayGizmosVisible)return;
+ const g=fpeRayGizmoFor(agent),candidate=[];
  for(const p of points)candidate.push(p.x,.16,p.z);
  fpeSetCameraGizmoGeometry(g.candidates,candidate);
  const p=agent.root.position,values=[p.x,.2,p.z];
  if(choice)values.push(choice.x,.2,choice.z);
  fpeSetCameraGizmoGeometry(g.chosen,values);
 }
-function fpeToggleCameraGizmos(){
- fpeCameraGizmosVisible=!fpeCameraGizmosVisible;
- for(const g of fpeCameraGizmoAgents)g.group.visible=fpeCameraGizmosVisible;
+function fpeToggleRayGizmos(){
+ fpeRayGizmosVisible=!fpeRayGizmosVisible;
+ for(const g of fpeRayGizmoAgents)g.group.visible=fpeRayGizmosVisible;
 }
-function fpeVisionPointVisible(camera,x,y,z){
- const q=new THREE.Vector3(x,y,z).project(camera);
- return q.z>-1&&q.z<1&&Math.abs(q.x)<=1.08&&Math.abs(q.y)<=1.08;
+function fpeRayFirstBlocker(ax,az,bx,bz,pad=.2){
+ const mx=(ax+bx)*.5,mz=(az+bz)*.5,r=Math.hypot(bx-ax,bz-az)*.5+1.2;
+ return queryFPEGlobalObstacleMap(mx,mz,r)
+  .map(entry=>({entry,t:fpeSteerSegmentEntry(ax,az,bx,bz,entry.box,pad)}))
+  .filter(hit=>hit.t!==null).sort((a,b)=>a.t-b.t)[0]||null;
 }
-function fpeCameraSteerPoint(agent,target){
+function fpeRayPointClear(x,z,entries,pad=.18){
+ for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
+ return true;
+}
+function fpeRaySteerPoint(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.2)return [{x:target.x,z:target.z,direct:true}];
- const ud=agent.root.userData||(agent.root.userData={});
- const camera=ud.visionCamera||(ud.visionCamera=new THREE.PerspectiveCamera(60,64/48,.05,24));
- camera.position.set(p.x,1.25,p.z);
- camera.rotation.set(0,Math.atan2(dx,dz)+Math.PI,0);
- camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- const entries=queryFPEGlobalObstacleMap(p.x,p.z,22),visible=[];
- for(const entry of entries){
-  const b=entry.contour,cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5,samples=[];
-  for(const y of [.25,.8,1.25,2.1,3.2]){
-   samples.push([cx,y,cz],[b.minX,y,b.minZ],[b.minX,y,b.maxZ],[b.maxX,y,b.minZ],[b.maxX,y,b.maxZ]);
-   samples.push([cx,y,b.minZ],[cx,y,b.maxZ],[b.minX,y,cz],[b.maxX,y,cz]);
-  }
-  if(samples.some(([x,y,z])=>fpeVisionPointVisible(camera,x,y,z)))visible.push(entry);
- }
- const pad=FPE_CAMERA_CONFIG.cornerPadding+FPE_CAMERA_CONFIG.agentPadding,debugCandidates=[],choices=[];
- for(const entry of visible){
-  const b=entry.contour,minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
-  const w=maxX-minX,d=maxZ-minZ,perimeter=2*(w+d),ring=[];
-  // 68 ordered perimeter positions per visible object.
-  for(let i=0;i<18;i++){
-   let along=perimeter*i/18,x,z;
-   if(along<w){x=minX+along;z=minZ}
-   else if((along-=w)<d){x=maxX;z=minZ+along}
-   else if((along-=d)<w){x=maxX-along;z=maxZ}
-   else{along-=w;x=minX;z=maxZ-along}
-   const valid=fpeCameraCandidateClear(x,z,entries,.16);
-   ring.push({x,z,valid,index:i,entry});
-   if(valid)debugCandidates.push({x,z});
-  }
-  // Keep alternatives from both directions and every reachable chain.
-  for(let i=0;i<ring.length;i++){
-   const from=ring[i];if(!from.valid||!fpeMapSegmentClear(p.x,p.z,from.x,from.z,.4))continue;
-   const approach=Math.hypot(from.x-p.x,from.z-p.z);
-   for(const direction of [1,-1]){
-    let chainLength=0,first=null,foundTarget=false;
-    for(let steps=1;steps<ring.length;steps++){
-     const prev=ring[(i+direction*(steps-1)+ring.length*2)%ring.length];
-     const next=ring[(i+direction*steps+ring.length*2)%ring.length];
-     if(!next.valid||!fpeMapSegmentClear(prev.x,prev.z,next.x,next.z,.4))break;
-     if(!first)first=next;
-     chainLength+=Math.hypot(next.x-prev.x,next.z-prev.z);
-     if(fpeMapSegmentClear(next.x,next.z,target.x,target.z,.4)){foundTarget=true;break}
-    }
-    if(first){
-     const remaining=Math.hypot(first.x-target.x,first.z-target.z);
-     const yaw=Math.atan2(first.x-p.x,first.z-p.z);
-     const turn=Math.abs(Math.atan2(Math.sin(yaw-agent.root.rotation.y),Math.cos(yaw-agent.root.rotation.y)));
-     const score=approach*.22+chainLength+remaining+turn*.9+(foundTarget?-2.2:8);
-     choices.push({x:first.x,z:first.z,chain:true,score,entry});
-    }
-   }
-  }
- }
- if(fpeMapSegmentClear(p.x,p.z,target.x,target.z,.42)){
-  fpeUpdateCameraGizmo(agent,debugCandidates,{x:target.x,z:target.z});
-  return [{x:target.x,z:target.z,direct:true}];
+ // One target ray: if it reaches the target, no avoidance candidates are needed.
+ const blocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
+ if(!blocker)return [{x:target.x,z:target.z,direct:true}];
+ const b=blocker.entry.contour,pad=FPE_RAY_CONFIG.cornerPadding+FPE_RAY_CONFIG.agentPadding;
+ const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
+ const w=maxX-minX,d=maxZ-minZ,perimeter=2*(w+d),entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+12);
+ const debugCandidates=[],choices=[];
+ // Candidate rays fan around the first object that blocks the target ray.
+ for(let i=0;i<32;i++){
+  let along=perimeter*i/32,x,z;
+  if(along<w){x=minX+along;z=minZ}
+  else if((along-=w)<d){x=maxX;z=minZ+along}
+  else if((along-=d)<w){x=maxX-along;z=maxZ}
+  else{along-=w;x=minX;z=maxZ-along}
+  if(!fpeRayPointClear(x,z,entries,.18))continue;
+  if(!fpeMapSegmentClear(p.x,p.z,x,z,.42))continue;
+  debugCandidates.push({x,z});
+  const travel=Math.hypot(x-p.x,z-p.z),remaining=Math.hypot(target.x-x,target.z-z);
+  const targetRayClear=fpeMapSegmentClear(x,z,target.x,target.z,.42);
+  const heading=Math.atan2(x-p.x,z-p.z),facing=agent.root.rotation.y;
+  const turn=Math.abs(Math.atan2(Math.sin(heading-facing),Math.cos(heading-facing)));
+  choices.push({x,z,score:travel*.18+remaining+turn*.55+(targetRayClear?-3.5:3.5),targetRayClear});
  }
  choices.sort((a,b)=>a.score-b.score);
- const unique=[];for(const c of choices)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.45))unique.push(c);
- fpeUpdateCameraGizmo(agent,debugCandidates,unique[0]||null);
+ const unique=[];for(const c of choices)if(!unique.some(v=>Math.hypot(v.x-c.x,v.z-c.z)<.4))unique.push(c);
+ fpeUpdateRayGizmo(agent,debugCandidates,unique[0]||null);
  return unique;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  if(Math.hypot(target.x-p.x,target.z-p.z)<.14)return false;
- // Re-evaluate the camera view and reachable candidates continuously; never follow a stored route.
- const choices=fpeCameraSteerPoint(agent,target);
+ // Cast a target ray, then candidate rays around its first blocker; re-evaluate continuously.
+ const choices=fpeRaySteerPoint(agent,target);
  if(!choices?.length)return false;
  let selected=null,nx=p.x,nz=p.z,vx=0,vz=0;
  for(const choice of choices){
@@ -482,7 +454,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   selected=choice;nx=cx;nz=cz;vx=tx;vz=tz;break;
  }
  if(!selected)return false;
- p.x=nx;p.z=nz;ud.fpeCameraDirX=vx;ud.fpeCameraDirZ=vz;
+ p.x=nx;p.z=nz;ud.fpeRayDirX=vx;ud.fpeRayDirZ=vz;
  const faceYaw=Math.atan2(vx,vz),rotationDelta=Math.atan2(Math.sin(faceYaw-root.rotation.y),Math.cos(faceYaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(vx,0,vz);
@@ -637,7 +609,7 @@ for(const s of survivors){
 if(elapsed>=(update.nextHudAt||0)){update.nextHudAt=elapsed+.2;document.querySelector('#hp').textContent=hp;document.querySelector('#papers').textContent=papers;document.querySelector('#oreos').textContent=oreos;document.querySelector('#phase').textContent=phaseTime<DAY?'DAY':'NIGHT';const remain=phaseTime<DAY?DAY-phaseTime:DAY+NIGHT-phaseTime;document.querySelector('#timer').textContent=Math.floor(remain/60)+':'+String(Math.floor(remain%60)).padStart(2,'0')}
 }
 
-function newGame(){lastExpandedChunk='';started=true;dead=false;playerMovedUntil=0;respawnAt=0;hp=100;papers=0;oreos=0;elapsed=0;phaseTime=0;nightMix=0;lastAttack=-99;scene.background.copy(daySky);player.pos.set(0,0,0);player.yaw=0;player.pitch=0;camera.position.set(0,1.65,0);camera.rotation.set(0,0,0);for(const k in keys)keys[k]=false;items.forEach(it=>scene.remove(it.mesh));items.length=0;itemRespawns.length=0;initialItems.forEach(it=>spawnItem(it.kind,it.x,it.z,false));survivors.forEach((s,i)=>{s.dead=false;s.hp=100;s.root.visible=true;s.root.position.copy(findOpenSchoolPoint((i-1.5)*3,7+i,8));s.lastObservedPos=s.root.position.clone();s.moveDetectedUntil=0;s.wanderTarget=null;s.collectTarget=null;s.root.userData.visibilityPath=null;s.root.userData.visibilityNeedsRefresh=true;s.root.userData.fpeCameraChoice=null;s.root.userData.fpeCameraTarget=null;s.root.userData.fpeCameraGoal=null;s.root.userData.fpeCameraDirX=null;s.root.userData.fpeCameraDirZ=null;s.fleeTarget=null;s.fleeFrom=null;s.fleeRepathAt=0;s.phase=0;s.moveDir.set(0,0,-1);s.root.userData.curvedVector=s.moveDir.clone();s.root.userData.avoidSides=new Map()});teachers.forEach(t=>{t.root.position.copy(t.home);t.root.userData.chaseActor=null;t.root.userData.chaseTarget=null;t.root.userData.visibilityPath=null;t.root.userData.visibilityNeedsRefresh=true;t.root.userData.fpeCameraChoice=null;t.root.userData.fpeCameraTarget=null;t.root.userData.fpeCameraGoal=null;t.root.userData.fpeCameraDirX=null;t.root.userData.fpeCameraDirZ=null;t.lastDamageAt=-999;t.trailRoamGoal=null;t.root.userData.wallFollowObstacle=null;t.root.userData.wallFollowSide=0;t.root.userData.groundScoreDirection=null;t.velocity?.set(0,0,0);t.root.userData.stagger=0;t.attackAt=0;t.lastDamageAt=-999;t.previous.copy(t.home);teacherAnim(t,'idle')});document.querySelector('#msg').textContent='';document.querySelector('#start').style.display='none';renderer.domElement.requestPointerLock()}document.querySelector('#play').onclick=newGame;
+function newGame(){lastExpandedChunk='';started=true;dead=false;playerMovedUntil=0;respawnAt=0;hp=100;papers=0;oreos=0;elapsed=0;phaseTime=0;nightMix=0;lastAttack=-99;scene.background.copy(daySky);player.pos.set(0,0,0);player.yaw=0;player.pitch=0;camera.position.set(0,1.65,0);camera.rotation.set(0,0,0);for(const k in keys)keys[k]=false;items.forEach(it=>scene.remove(it.mesh));items.length=0;itemRespawns.length=0;initialItems.forEach(it=>spawnItem(it.kind,it.x,it.z,false));survivors.forEach((s,i)=>{s.dead=false;s.hp=100;s.root.visible=true;s.root.position.copy(findOpenSchoolPoint((i-1.5)*3,7+i,8));s.lastObservedPos=s.root.position.clone();s.moveDetectedUntil=0;s.wanderTarget=null;s.collectTarget=null;s.root.userData.visibilityPath=null;s.root.userData.visibilityNeedsRefresh=true;s.root.userData.fpeRayChoice=null;s.root.userData.fpeRayTarget=null;s.root.userData.fpeRayGoal=null;s.root.userData.fpeRayDirX=null;s.root.userData.fpeRayDirZ=null;s.fleeTarget=null;s.fleeFrom=null;s.fleeRepathAt=0;s.phase=0;s.moveDir.set(0,0,-1);s.root.userData.curvedVector=s.moveDir.clone();s.root.userData.avoidSides=new Map()});teachers.forEach(t=>{t.root.position.copy(t.home);t.root.userData.chaseActor=null;t.root.userData.chaseTarget=null;t.root.userData.visibilityPath=null;t.root.userData.visibilityNeedsRefresh=true;t.root.userData.fpeRayChoice=null;t.root.userData.fpeRayTarget=null;t.root.userData.fpeRayGoal=null;t.root.userData.fpeRayDirX=null;t.root.userData.fpeRayDirZ=null;t.lastDamageAt=-999;t.trailRoamGoal=null;t.root.userData.wallFollowObstacle=null;t.root.userData.wallFollowSide=0;t.root.userData.groundScoreDirection=null;t.velocity?.set(0,0,0);t.root.userData.stagger=0;t.attackAt=0;t.lastDamageAt=-999;t.previous.copy(t.home);teacherAnim(t,'idle')});document.querySelector('#msg').textContent='';document.querySelector('#start').style.display='none';renderer.domElement.requestPointerLock()}document.querySelector('#play').onclick=newGame;
 const clock=new THREE.Clock();let loopFaults=0;function loop(){requestAnimationFrame(loop);try{const dt=Math.min(clock.getDelta(),.05);update(dt);renderer.render(scene,camera);loopFaults=0}catch(err){console.error('FPE frame recovered:',err);if(++loopFaults>10){started=false;document.querySelector('#start').style.display='grid';document.querySelector('#msg').textContent='Game paused after repeated errors. Reload to recover.';loopFaults=0}}}loop();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 <!-- FPE day/night soundtrack -->

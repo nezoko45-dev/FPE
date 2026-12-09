@@ -413,26 +413,23 @@ function fpeRaySteerPoint(agent,target){
   if(!blocker)return [{x:target.x,z:target.z,direct:true}];
   const b=blocker.entry.contour,pad=FPE_RAY_CONFIG.cornerPadding+FPE_RAY_CONFIG.agentPadding;
   const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
-  const w=maxX-minX,d=maxZ-minZ,perimeter=2*(w+d),entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+12);
+  const cx=(minX+maxX)*.5,cz=(minZ+maxZ)*.5,rx=(maxX-minX)*.5,rz=(maxZ-minZ)*.5;
+  const entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+12);
   const ring=[];
-  // Build the complete ordered perimeter. The NPC will walk adjacent points
-  // as a curved chain, rather than jumping directly to one visible candidate.
-  for(let i=0;i<32;i++){
-    const along=perimeter*i/32;let q=along,x,z;
-    if(q<w){x=minX+q;z=minZ}
-    else if((q-=w)<d){x=maxX;z=minZ+q}
-    else if((q-=d)<w){x=maxX-q;z=maxZ}
-    else{q-=w;x=minX;z=maxZ-q}
-    ring.push({x,z,index:i});
+  // Dense elliptical samples make the detour a smooth curved candidate chain.
+  // The NPC follows adjacent samples in order; it never cuts across the chord.
+  for(let i=0;i<64;i++){
+    const angle=i*Math.PI*2/64;
+    ring.push({x:cx+Math.cos(angle)*rx,z:cz+Math.sin(angle)*rz,index:i});
   }
   const valid=ring.map(c=>fpeRayPointClear(c.x,c.z,entries,.18));
   const routes=[];
-  for(let start=0;start<32;start++){
+  for(let start=0;start<64;start++){
     if(!valid[start]||!fpeMapSegmentClear(p.x,p.z,ring[start].x,ring[start].z,.42))continue;
     for(const dir of [1,-1]){
       const chain=[];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
-      for(let step=0;step<32;step++){
-        const index=(start+dir*step+32*2)%32,c=ring[index];
+      for(let step=0;step<64;step++){
+        const index=(start+dir*step+64*2)%64,c=ring[index];
         if(!valid[index]||!fpeMapSegmentClear(previous.x,previous.z,c.x,c.z,.42)){ok=false;break}
         chain.push({x:c.x,z:c.z,direct:false});cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
         if(fpeMapSegmentClear(c.x,c.z,target.x,target.z,.42)){

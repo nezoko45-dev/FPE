@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{margin:0;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:3;top:12px;left:12px;background:#101722dd;border:1px solid #ffffff35;border-radius:10px;padding:12px 16px;min-width:220px;line-height:1.65}#hud b{color:#ffe36a}#msg{color:#ff8c8c}#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#10131beF}#panel{max-width:560px;padding:32px;background:#202635;border:1px solid #ffffff35;border-radius:16px;text-align:center}button{font:inherit;font-weight:700;padding:12px 24px;border:0;border-radius:9px;background:#f0d65a;color:#181818;cursor:pointer}#hint{opacity:.75;font-size:13px}
 </style></head><body>
 <div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
-<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle ray candidates · Esc release mouse</p></div></div>
+<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle legacy gizmos · Esc release mouse</p></div></div>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}
 </script>
@@ -27,12 +27,13 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  const p=actorRoot.position;
  camera.position.set(p.x,p.y+eyeHeight,p.z);
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
- const wasVisible=actorRoot.visible,oldOverride=scene.overrideMaterial,oldTarget=renderer.getRenderTarget(),oldAutoClear=renderer.autoClear;
+ const wasVisible=actorRoot.visible,oldOverride=scene.overrideMaterial,oldTarget=renderer.getRenderTarget(),oldAutoClear=renderer.autoClear,oldBackground=scene.background,oldClearColor=renderer.getClearColor(new THREE.Color()),oldClearAlpha=renderer.getClearAlpha();
  let sections=null;
  try{
   actorRoot.visible=false;
   scene.updateMatrixWorld(true);
   scene.overrideMaterial=aiDepthMaterial;
+  scene.background=null;renderer.setClearColor(0xffffff,1);
   renderer.autoClear=true;
   renderer.setRenderTarget(aiDepthTarget);
   renderer.clear(true,true,true);
@@ -43,6 +44,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
    const values=[];
    for(let py=0;py<ch;py+=1)for(let px=0;px<cw;px+=1){
     const x=col*cw+px,y=31-(row*ch+py),i=(y*48+x)*4;
+    if(aiDepthPixels[i]===255&&aiDepthPixels[i+1]===255&&aiDepthPixels[i+2]===255&&aiDepthPixels[i+3]===255)continue;
     const d=aiDepthPixels[i]/255+aiDepthPixels[i+1]/65025+aiDepthPixels[i+2]/16581375+aiDepthPixels[i+3]/4228250625;
     if(d<.99995){const z=near*far/(far-d*(far-near));if(Number.isFinite(z))values.push(z)}
    }
@@ -55,7 +57,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  }catch(error){console.warn('AI depth scan failed:',error);sections=state?.sections||null}
  finally{
   renderer.setRenderTarget(oldTarget);
-  scene.overrideMaterial=oldOverride;
+  scene.overrideMaterial=oldOverride;scene.background=oldBackground;renderer.setClearColor(oldClearColor,oldClearAlpha);
   renderer.autoClear=oldAutoClear;
   actorRoot.visible=wasVisible;
  }

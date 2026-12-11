@@ -643,13 +643,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.14){ud.wallFollowSide=0;ud.wallFollowHeading=null;ud.cameraObstacle=null;return false}
- let desiredX=dx/distance,desiredZ=dz/distance;
- const heading=ud.wallFollowHeading||agent.moveDir||{x:Math.sin(root.rotation.y),z:Math.cos(root.rotation.y)};
- const hLen=Math.hypot(heading.x||0,heading.z||0)||1,forwardX=(heading.x||0)/hLen,forwardZ=(heading.z||1)/hLen;
- // Each frame, find the closest nearby obstacle within 9 units.
- // The depth camera turns toward that object even if it is not ahead of
- // the NPC yet; this lets camera-only navigation inspect nearby edges.
+ if(distance<.14){ud.wallFollowSide=0;ud.wallFollowHeading=null;ud.cameraObstacle=null;ud.steeringVector=null;return false}
+ const targetX=dx/distance,targetZ=dz/distance;
+ // Aim the depth camera at the closest obstacle in the full 9-unit bubble.
  const nearbyObstacles=queryFPEGlobalObstacleMap(p.x,p.z,9);
  let nearest=null,nearestDistance=9;
  for(const entry of nearbyObstacles){
@@ -659,131 +655,57 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   nearest={x:ox/d,z:oz/d,distance:d,box:entry.box};
   nearestDistance=d;
  }
- if(nearest)ud.cameraObstacle=nearest.box;
- else ud.cameraObstacle=null;
- const hasObstacle=!!nearest;
- // scanNineDepthSections adds PI for the camera's -Z viewing direction,
- // so this yaw points its view directly along the closest object's direction.
+ ud.cameraObstacle=nearest?.box||null;
  const cameraYaw=nearest?Math.atan2(nearest.x,nearest.z):root.rotation.y;
  const cells=scanNineDepthSections(root,1.2,cameraYaw);
- if(!cells||!cells.length){
-  if(!fpeMapSegmentClear(p.x,p.z,target.x,target.z,.5))return false;
-  const direct=fpeCollisionSafeStep(agent,dx,dz,Math.min(speed*frameDt,.16));
-  if(!direct.moved)return false;
-  ud.navigationMode='camera-direct-fallback';return true;
- }
- // Convert nearby depth-camera detections into a continuous repulsion vector.
- // Nearer and more prominent objects push harder; clear/far pixels contribute little.
+ // Build one steering vector: target attraction plus camera-observed obstacle repulsion.
  let repelX=0,repelZ=0,repelStrength=0;
- for(const cell of cells){
-  if(cell.distance>=5||cell.midRatio<.035)continue;
-  const proximity=THREE.MathUtils.clamp((5-cell.distance)/4.4,0,1);
-  const weight=(cell.nearRatio*2.8+cell.midRatio*.55)*proximity;
-  if(weight<=.015)continue;
-  repelX-=cell.worldX*weight;repelZ-=cell.worldZ*weight;repelStrength+=weight;
+ if(nearest){
+  const proximity=THREE.MathUtils.clamp((9-nearest.distance)/8.5,0,1);
+  const weight=.35+proximity*1.35;
+  repelX-=nearest.x*weight;repelZ-=nearest.z*weight;repelStrength+=weight;
  }
- if(repelStrength>.04){
-  const repelLen=Math.hypot(repelX,repelZ)||1;
-  const push=Math.min(2.1,repelStrength*.72);
-  const combinedX=desiredX+repelX/repelLen*push,combinedZ=desiredZ+repelZ/repelLen*push;
-  const combinedLen=Math.hypot(combinedX,combinedZ)||1;
-  desiredX=combinedX/combinedLen;desiredZ=combinedZ/combinedLen;
-  ud.cameraRepulsion={x:repelX/repelLen,z:repelZ/repelLen,strength:push};
+ if(cells&&cells.length){
+  for(const cell of cells){
+   if(cell.distance>=5||cell.midRatio<.035)continue;
+   const proximity=THREE.MathUtils.clamp((5-cell.distance)/4.4,0,1);
+   const weight=(cell.nearRatio*2.8+cell.midRatio*.55)*proximity;
+   if(weight<=.015)continue;
+   repelX-=cell.worldX*weight;repelZ-=cell.worldZ*weight;repelStrength+=weight;
+  }
+ }
+ let steerX=targetX,steerZ=targetZ;
+ if(repelStrength>.025){
+  const awayLength=Math.hypot(repelX,repelZ)||1;
+  const push=Math.min(2.25,repelStrength*.8);
+  steerX+=repelX/awayLength*push;
+  steerZ+=repelZ/awayLength*push;
+  ud.cameraRepulsion={x:repelX/awayLength,z:repelZ/awayLength,strength:push};
  }else ud.cameraRepulsion=null;
- const candidates=[];
- for(const cell of cells){
-  const len=Math.hypot(cell.worldX,cell.worldZ)||1,vx=cell.worldX/len,vz=cell.worldZ/len;
-  // Depth is a direction preference, not a long-range pass/fail gate.
-  // The short collision-safe step below decides whether this frame can move.
-  if(cell.distance<.48||cell.nearRatio>.88)continue;
-  const forward=vx*desiredX+vz*desiredZ,cross=desiredX*vz-desiredZ*vx,headingScore=vx*forwardX+vz*forwardZ;
-  candidates.push({vx,vz,forward,cross,headingScore,open:cell.openRatio,clearance:cell.distance,section:cell.row*3+cell.col});
- }
- if(!candidates.length){
-  // Commit to one wall-follow direction instead of re-ranking every frame.
-  // This prevents tiny camera/nearest-wall changes from flipping movement.
-  const stepSize=Math.min(speed*frameDt,.16),wasWallFollowing=ud.navigationMode==='camera-all-wall-tangent-follow';
-  const tangent=nearest?{x:nearest.z,z:-nearest.x}:null;
-  if(!ud.wallFollowSide&&tangent){
-   const towardTarget=tangent.x*desiredX+tangent.z*desiredZ;
-   ud.wallFollowSide=towardTarget>=0?1:-1;
-  }
-  const side=ud.wallFollowSide||1;
-  const escape=[];
-  const addEscape=(x,z)=>{const n=Math.hypot(x,z)||1,xn=x/n,zn=z/n;if(!escape.some(v=>Math.abs(v.x-xn)<.02&&Math.abs(v.z-zn)<.02))escape.push({x:xn,z:zn})};
-  // Keep the last successful heading at the front of the list for as long
-  // as the camera remains in the all-wall state.
-  if(wasWallFollowing&&ud.wallFollowHeading)addEscape(ud.wallFollowHeading.x,ud.wallFollowHeading.z);
-  if(tangent){
-   addEscape(tangent.x*side,tangent.z*side);
-   addEscape(desiredX*.2+tangent.x*side*.98,desiredZ*.2+tangent.z*side*.98);
-   addEscape(-tangent.x*side,-tangent.z*side);
-  }
-  for(let i=0;i<24;i++){const a=i*Math.PI*2/24;addEscape(Math.sin(a),Math.cos(a))}
-  // Fallback directions are ranked against the committed heading, not the
-  // changing target vector, so they cannot oscillate left/right each scan.
-  if(wasWallFollowing&&ud.wallFollowHeading){
-   const h=ud.wallFollowHeading,hl=Math.hypot(h.x,h.z)||1;
-   escape.sort((a,b)=>(b.x*h.x/hl+b.z*h.z/hl)-(a.x*h.x/hl+a.z*h.z/hl));
-  }
-  let escapeStep=null;
-  for(const dir of escape){const step=fpeCollisionSafeStep(agent,dir.x,dir.z,stepSize);if(step.moved){escapeStep=step;break}}
-  if(!escapeStep){ud.navigationMode='all-wall-no-collision-free-tangent';ud.lastBlockedAt=elapsed;return false}
-  const movedLen=Math.hypot(escapeStep.x,escapeStep.z)||1,mx=escapeStep.x/movedLen,mz=escapeStep.z/movedLen;
-  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
-  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
-  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
-  ud.wallFollowHeading={x:mx,z:mz};ud.cameraObstacle=hasObstacle?nearest.box:null;
-  ud.navigationMode='camera-all-wall-tangent-follow';ud.depthSection=-1;
-  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
-  return true;
- }
- const directClear=fpeMapSegmentClear(p.x,p.z,target.x,target.z,.5);
- let chosen=null;
- if(!hasObstacle&&directClear){
-  ud.wallFollowSide=0;
-  candidates.sort((a,b)=>(b.forward*3+b.headingScore*.8+b.open)-(a.forward*3+a.headingScore*.8+a.open));
-  chosen=candidates[0];
- }else{
-  if(!ud.wallFollowSide){
-   let left=-Infinity,right=-Infinity;
-   for(const c of candidates){const score=c.headingScore*1.2+c.forward*1.3+c.open+c.clearance*.06;if(c.cross>.04)left=Math.max(left,score);if(c.cross<-.04)right=Math.max(right,score)}
-   ud.wallFollowSide=left>=right?1:-1;
-  }
-  let sideCandidates=candidates.filter(c=>c.cross*ud.wallFollowSide>.025);
-  if(!sideCandidates.length){const other=candidates.filter(c=>c.cross*ud.wallFollowSide<-.025);if(other.length){ud.wallFollowSide*=-1;sideCandidates=other}}
-  sideCandidates.sort((a,b)=>{const score=c=>c.headingScore*.85+c.forward*1.45+c.open*1.2+Math.min(8,c.clearance)*.08;return score(b)-score(a)});
-  chosen=sideCandidates[0]||null;
- }
- if(!chosen){ud.navigationMode='camera-no-safe-side'}
+ let steerLength=Math.hypot(steerX,steerZ)||1;
+ steerX/=steerLength;steerZ/=steerLength;
+ // Low-pass the vector so changing depth pixels cannot flip movement left/right.
+ const previous=ud.steeringVector||{x:targetX,z:targetZ};
+ const blend=1-Math.exp(-frameDt*4.5);
+ let smoothX=previous.x+(steerX-previous.x)*blend;
+ let smoothZ=previous.z+(steerZ-previous.z)*blend;
+ const smoothLength=Math.hypot(smoothX,smoothZ)||1;
+ smoothX/=smoothLength;smoothZ/=smoothLength;
+ ud.steeringVector={x:smoothX,z:smoothZ};
  const stepSize=Math.min(speed*frameDt,.16);
- // Try the camera's preferred direction first, then its other visible sectors.
- // If every camera sector is blocked, sweep a cheap 24-direction local compass.
- // This is a short movement probe, not pathfinding or raycasting.
- const attempts=[];
- const addAttempt=c=>{if(!c||attempts.some(a=>Math.abs(a.vx-c.vx)<.001&&Math.abs(a.vz-c.vz)<.001))return;attempts.push(c)};
- if(chosen)addAttempt(chosen);
- const rank=c=>c.headingScore*.9+c.forward*1.55+c.open*.8+Math.min(8,c.clearance)*.035;
- for(const c of candidates.slice().sort((a,b)=>rank(b)-rank(a)))addAttempt(c);
- for(let i=0;i<24;i++){
-  const a=i*Math.PI*2/24,vx=Math.sin(a),vz=Math.cos(a);
-  addAttempt({vx,vz,forward:vx*desiredX+vz*desiredZ,cross:desiredX*vz-desiredZ*vx,headingScore:vx*forwardX+vz*forwardZ,open:0,clearance:0,section:-1});
+ const result=fpeCollisionSafeStep(agent,smoothX,smoothZ,stepSize);
+ if(!result.moved){
+  // Hold the smoothed heading while blocked; do not oscillate between camera sectors.
+  ud.navigationMode='camera-steering-blocked';ud.lastBlockedAt=elapsed;
+  return false;
  }
- attempts.sort((a,b)=>rank(b)-rank(a));
- let chosenMove=null,result=null;
- for(const attempt of attempts){
-  const step=fpeCollisionSafeStep(agent,attempt.vx,attempt.vz,stepSize);
-  if(step.moved){chosenMove=attempt;result=step;break}
- }
- if(!result){ud.navigationMode='collision-blocked-all-directions';ud.lastBlockedAt=elapsed;return false}
- chosen=chosenMove;
- const len=Math.hypot(result.x,result.z)||1,mx=result.x/len,mz=result.z/len;
+ const movedLength=Math.hypot(result.x,result.z)||1,mx=result.x/movedLength,mz=result.z/movedLength;
  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
- ud.wallFollowHeading={x:chosen.vx,z:chosen.vz};ud.cameraObstacle=hasObstacle?nearest.box:null;
- ud.navigationMode=chosen.section<0?'camera-local-compass-recovery':hasObstacle?'camera-facing-obstacle':directClear?'camera-facing-forward':'camera-following-edge';
- ud.depthSection=chosen.section;ud.depthClearance=chosen.clearance;
+ ud.wallFollowHeading={x:smoothX,z:smoothZ};
+ ud.navigationMode=repelStrength>.025?'camera-smoothed-repulsion-steering':'camera-smoothed-target-steering';
+ ud.depthSection=-1;ud.depthClearance=nearest?.distance??9;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
 }

@@ -623,24 +623,36 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const turnToward=(x,z)=>{const desired=Math.atan2(x,z),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt)};
  if(choice?.turnOnly){turnToward(targetDx,targetDz);ud.navigationMode='depth-reorienting';return false}
  const step=Math.min(speed*frameDt,targetDistance);
+ let goal=choice?{x:choice.x,z:choice.z}:{x:target.x,z:target.z};
  let moved=null;
- if(choice){
-  // Follow the persistent image-trail waypoint. Do not re-rank all nine
-  // camera directions every frame: that caused left/right oscillation.
-  const waypointDx=choice.x-p.x,waypointDz=choice.z-p.z,waypointDistance=Math.hypot(waypointDx,waypointDz);
-  if(waypointDistance>.08){
-   const travel=Math.min(step,waypointDistance);
-   const result=fpeCollisionSafeStep(agent,waypointDx,waypointDz,travel);
-   if(result.moved)moved=result;
+ // The depth image can miss thin walls or choose a waypoint on the far side
+ // of an occluder. Validate the whole corridor against the actual obstacle
+ // bounds (no raycasts); if blocked, follow a persistent corner-to-corner
+ // detour instead of repeatedly pushing into the wall.
+ const corridorClear=(a,b)=>fpeMapSegmentClear(a.x,a.z,b.x,b.z,.46);
+ if(!corridorClear(p,goal)){
+  let detour=ud.wallDetour;
+  const sameTarget=detour&&Math.hypot(detour.targetX-target.x,detour.targetZ-target.z)<1.1;
+  if(!sameTarget||!detour.points?.length){
+   const points=buildSimpleTrail(p,target);
+   detour=ud.wallDetour={targetX:target.x,targetZ:target.z,points,index:0};
   }
-  if(moved)ud.navigationMode='camera-trail-waypoint';
+  while(detour.points?.[detour.index]&&Math.hypot(detour.points[detour.index].x-p.x,detour.points[detour.index].z-p.z)<.58)detour.index++;
+  const waypoint=detour.points?.[detour.index];
+  if(waypoint&&corridorClear(p,waypoint)){goal=waypoint;ud.navigationMode='obstacle-corner-detour'}
+  else{ud.navigationMode='wall-blocked-no-safe-corner';return false}
+ }else if(ud.wallDetour){
+  const detour=ud.wallDetour;
+  while(detour.points?.[detour.index]&&Math.hypot(detour.points[detour.index].x-p.x,detour.points[detour.index].z-p.z)<.58)detour.index++;
+  if(detour.index>=(detour.points?.length||0))ud.wallDetour=null;
  }
- if(!moved&&!choice){
-  // Direct fallback is used only when the depth camera cannot produce a route.
-  const fallback=fpeCollisionSafeStep(agent,targetDx,targetDz,step);
-  if(fallback.moved){moved=fallback;ud.navigationMode='collision-safe-direct-fallback'}
+ const waypointDx=goal.x-p.x,waypointDz=goal.z-p.z,waypointDistance=Math.hypot(waypointDx,waypointDz);
+ if(waypointDistance>.08){
+  const travel=Math.min(step,waypointDistance);
+  const result=fpeCollisionSafeStep(agent,waypointDx,waypointDz,travel);
+  if(result.moved)moved=result;
  }
- if(!moved){ud.navigationMode='collision-blocked';return false}
+ if(!moved){ud.navigationMode=ud.navigationMode||'collision-blocked';return false}
  const dirLength=Math.hypot(moved.x,moved.z)||1,moveX=moved.x/dirLength,moveZ=moved.z/dirLength;
  turnToward(moveX,moveZ);
  if(agent.moveDir?.set)agent.moveDir.set(moveX,0,moveZ);

@@ -640,24 +640,51 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  return {moved:false,x:0,z:0,escaped:false};
 }
 function fpeBuildCameraCandidateChain(agent,target,obstacleCell){
- const p=agent.root.position,dist=obstacleCell.distance;
- const center={x:p.x+obstacleCell.worldX*dist,z:p.z+obstacleCell.worldZ*dist};
- // Estimate the visible object's footprint from its camera distance.
- const radius=THREE.MathUtils.clamp(dist*.24,.85,3.4),ring=[];
- for(let i=0;i<48;i++){const a=i*Math.PI*2/48;ring.push({x:center.x+Math.cos(a)*radius,z:center.z+Math.sin(a)*radius,index:i})}
- const entries=queryFPEGlobalObstacleMap(center.x,center.z,radius+4);
- const valid=ring.map(c=>fpeRayPointClear(c.x,c.z,entries,.22));
+ const p=agent.root.position;
+ // The camera tells us which object is blocking the chase. Use that image
+ // direction and depth to select the matching obstacle contour, then build
+ // candidates OUTSIDE its rectangle (an ellipse would cut through corners).
+ const dirX=obstacleCell.worldX,dirZ=obstacleCell.worldZ,depth=obstacleCell.distance;
+ const center={x:p.x+dirX*depth,z:p.z+dirZ*depth};
+ const searchRadius=THREE.MathUtils.clamp(depth*.65+3,4,14);
+ const entries=queryFPEGlobalObstacleMap(center.x,center.z,searchRadius);
+ const nearest=entries.map(entry=>{
+  const b=entry.contour;
+  const qx=THREE.MathUtils.clamp(center.x,b.minX,b.maxX);
+  const qz=THREE.MathUtils.clamp(center.z,b.minZ,b.maxZ);
+  return {entry,distance:Math.hypot(qx-center.x,qz-center.z)};
+ }).sort((a,b)=>a.distance-b.distance)[0];
+ if(!nearest)return [];
+ const b=nearest.entry.contour;
+ // Keep the entire candidate chain outside the wall, with extra room for
+ // the NPC's collision radius. Samples follow the four sides of the AABB.
+ const pad=FPE_RAY_CONFIG.cornerPadding+FPE_RAY_CONFIG.agentPadding+.35;
+ const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
+ const w=maxX-minX,h=maxZ-minZ,perimeter=2*(w+h),ring=[];
+ for(let i=0;i<64;i++){
+  let d=perimeter*i/64,x,z;
+  if(d<w){x=minX+d;z=minZ}
+  else if((d-=w)<h){x=maxX;z=minZ+d}
+  else if((d-=h)<w){x=maxX-d;z=maxZ}
+  else{d-=w;x=minX;z=maxZ-d}
+  ring.push({x,z,index:i});
+ }
+ const nearby=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,Math.hypot(target.x-p.x,target.z-p.z)*.5+searchRadius+8);
+ const valid=ring.map(c=>fpeRayPointClear(c.x,c.z,nearby,.08));
  const routes=[];
- for(let start=0;start<48;start++){
+ for(let start=0;start<64;start++){
   if(!valid[start]||!fpeMapSegmentClear(p.x,p.z,ring[start].x,ring[start].z,.42))continue;
   for(const dir of [1,-1]){
-   const chain=[];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
-   for(let step=0;step<48;step++){
-    const c=ring[(start+dir*step+96)%48];
+   const chain=[],first=ring[start];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
+   if(!fpeMapSegmentClear(previous.x,previous.z,first.x,first.z,.42))continue;
+   for(let step=0;step<64;step++){
+    const c=ring[(start+dir*step+128)%64];
     if(!valid[c.index]||!fpeMapSegmentClear(previous.x,previous.z,c.x,c.z,.42)){ok=false;break}
-    chain.push({x:c.x,z:c.z,direct:false});cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
+    chain.push({x:c.x,z:c.z,direct:false});
+    cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
     if(fpeMapSegmentClear(c.x,c.z,target.x,target.z,.42)){
-     chain.push({x:target.x,z:target.z,direct:true});cost+=Math.hypot(target.x-c.x,target.z-c.z);finished=true;break;
+     chain.push({x:target.x,z:target.z,direct:true});
+     cost+=Math.hypot(target.x-c.x,target.z-c.z);finished=true;break;
     }
    }
    if(ok&&finished)routes.push({chain,cost});

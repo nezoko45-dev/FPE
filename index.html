@@ -601,7 +601,9 @@ function fpeGetNineSectionScreenSteering(agent,target){
   const nearest=Math.min(upper.nearest,middle.nearest,lower.nearest);
   const alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
   const blocked=middle.blocked||(upper.blocked&&lower.blocked);
-  return {x:Math.sin(root.rotation.y+offset),z:Math.cos(root.rotation.y+offset),heading:root.rotation.y+offset,sector:col,blocked,score:(blocked?7:0)+obstruction*1.15+alignment*.8-nearest*.035+Math.abs(offset)*.02};
+  const recoveryActive=elapsed<(ud.navigationRecoveryUntil||0);
+  const recoveryBias=recoveryActive?(col===ud.navigationRecoverySide?-2.4:(col===1?.15:1.1)):0;
+  return {x:Math.sin(root.rotation.y+offset),z:Math.cos(root.rotation.y+offset),heading:root.rotation.y+offset,sector:col,blocked,score:(blocked?7:0)+obstruction*1.15+alignment*.8-nearest*.035+Math.abs(offset)*.02+recoveryBias};
  });
  // A selected avoidance direction becomes a world-space steering lock while
  // the same obstacle remains anywhere inside the NPC's projected camera view.
@@ -627,7 +629,24 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;return false}
+ if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;ud.navigationRecoverySide=-1;ud.navigationRecoveryUntil=0;ud.navigationProgressSample=null;return false}
+ // Detect being pinned against geometry or oscillating in place. A short
+ // displacement window avoids reacting to normal slow turns around obstacles.
+ if(!ud.navigationProgressSample)ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};
+ else if(elapsed-ud.navigationProgressSample.at>=.9){
+  const progress=Math.hypot(p.x-ud.navigationProgressSample.x,p.z-ud.navigationProgressSample.z);
+  if(progress<.14&&distance>.75){
+   const lastSector=ud.screenSteeringSector;
+   if(lastSector===0)ud.navigationRecoverySide=2;
+   else if(lastSector===2)ud.navigationRecoverySide=0;
+   else ud.navigationRecoverySide=ud.navigationRecoverySide===0?2:0;
+   ud.navigationRecoveryUntil=elapsed+1.15;
+   ud.screenSteeringLock=null;
+   ud.screenSteeringSector=-1;
+   ud.screenSteeringHeading=null;
+  }
+  ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};
+ }
  let options=fpeGetNineSectionScreenSteering(agent,target);
  let steering=null,step=null;
  const tryOptions=list=>{
@@ -659,7 +678,8 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // The lock follows the nearest obstacle currently projected on screen.
  if(!steering.locked&&steering.sector!==1&&ud.screenVisibleObstacleBoxes?.length){
   const nearestEntry=ud.screenVisibleObstacleBoxes.slice().sort((a,b)=>a[1].nearest-b[1].nearest)[0];
-  ud.screenSteeringLock={box:nearestEntry[0],x:steering.x,z:steering.z,heading:steering.heading,sector:steering.sector};
+  const actualLength=Math.hypot(step.x,step.z)||1;
+   ud.screenSteeringLock={box:nearestEntry[0],x:step.x/actualLength,z:step.z/actualLength,heading:Math.atan2(step.x,step.z),sector:steering.sector};
  }
  ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;ud.fpeSelectedCandidate=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;

@@ -620,14 +620,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
   if(old&&!old.blocked&&old.score<=lanes[0].score+.3){lanes.splice(lanes.indexOf(old),1);lanes.unshift(old)}
  }
  ud.navigationViewCells=cells.map(cell=>cell.blocked?1:0);
- // Snapshot the best escape direction against the nearest visible obstacle.
- // It is deliberately held in world space, not recalculated every frame.
- if(visibleBoxes.size&&lanes.length){
-  const nearestEntry=[...visibleBoxes.entries()].sort((a,b)=>a[1].nearest-b[1].nearest)[0];
-  const chosen=lanes[0];
-  ud.screenSteeringLock={box:nearestEntry[0],x:chosen.x,z:chosen.z,heading:chosen.heading,sector:chosen.sector};
-  return [{...chosen,locked:true}];
- }
+ ud.screenVisibleObstacleBoxes=[...visibleBoxes.entries()];
  return lanes;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
@@ -635,13 +628,22 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!target||frameDt<=0||speed<=0)return false;
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;return false}
- const options=fpeGetNineSectionScreenSteering(agent,target);
+ let options=fpeGetNineSectionScreenSteering(agent,target);
  let steering=null,step=null;
- // Try the best-ranked screen sector, then the alternatives. This lets an NPC
- // slide toward an open edge instead of freezing when its preferred sector hits a wall.
- for(const option of options){
-  const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,Math.min(speed*frameDt,.16));
-  if(candidateStep.moved){steering=option;step=candidateStep;break}
+ const tryOptions=list=>{
+  for(const option of list){
+   const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,Math.min(speed*frameDt,.16));
+   if(candidateStep.moved){steering=option;step=candidateStep;return true}
+  }
+  return false;
+ };
+ // First honor the latched world-space heading. If it is blocked, immediately
+ // drop the lock and test the freshly ranked alternatives instead of pushing
+ // the NPC into the same wall every frame.
+ if(!tryOptions(options)&&ud.screenSteeringLock){
+  ud.screenSteeringLock=null;
+  options=fpeGetNineSectionScreenSteering(agent,target);
+  tryOptions(options);
  }
  if(!step){ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
@@ -653,6 +655,12 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  root.rotation.y+=THREE.MathUtils.clamp(delta,-3.8*frameDt,3.8*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
  ud.steeringVector={x:mx,z:mz};ud.navigationMode='nine-sector-screen-steering';ud.screenSteeringSector=steering.sector;
+ // Only latch an actual successful sidestep (not a blocked suggestion).
+ // The lock follows the nearest obstacle currently projected on screen.
+ if(!steering.locked&&steering.sector!==1&&ud.screenVisibleObstacleBoxes?.length){
+  const nearestEntry=ud.screenVisibleObstacleBoxes.slice().sort((a,b)=>a[1].nearest-b[1].nearest)[0];
+  ud.screenSteeringLock={box:nearestEntry[0],x:steering.x,z:steering.z,heading:steering.heading,sector:steering.sector};
+ }
  ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;ud.fpeSelectedCandidate=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;

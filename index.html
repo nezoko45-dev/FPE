@@ -79,44 +79,68 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  ud.depthNavigation={...(state||{}),camera,sections,nextScan:now+145};
  return sections;
 }
-function buildCameraGpsTrail(cells,targetAngle){
+function buildCameraGpsTrail(cells,targetCell,p){
  const byKey=new Map(cells.map(c=>[c.row*3+c.col,c]));
- const tanHalf=Math.tan(THREE.MathUtils.degToRad(100)*.5),targetNdc=Math.tan(targetAngle)/(tanHalf*1.5);
- const targetCol=THREE.MathUtils.clamp(Math.round((targetNdc+1)*1.5-.5),0,2);
- let best=null,bestCost=Infinity;
- for(let midCol=0;midCol<3;midCol++)for(let farCol=0;farCol<3;farCol++){
-  const path=[byKey.get(7),byKey.get(3+midCol),byKey.get(farCol)];
-  if(path.some(c=>!c)||path.slice(1).some(c=>c.distance<1.15||c.nearRatio>.68))continue;
-  let cost=Math.abs(farCol-targetCol)*1.7;
-  for(let i=1;i<path.length;i++){const c=path[i],prev=path[i-1];cost+=c.nearRatio*9+c.midRatio*2.5-Math.min(c.distance,14)*.24-c.openRatio*1.6;cost+=Math.abs(c.col-prev.col)*.42}
-  if(cost<bestCost){bestCost=cost;best=path}
+ const startCell=7,targetKey=THREE.MathUtils.clamp(targetCell.row,0,2)*3+THREE.MathUtils.clamp(targetCell.col,0,2);
+ const goal=byKey.get(targetKey),origin=byKey.get(startCell);
+ if(!goal||!origin)return null;
+ const cheb=(a,b)=>Math.max(Math.abs(a.row-b.row),Math.abs(a.col-b.col));
+ let bestPath=null,bestCost=Infinity;
+ function visit(current,path,cost,used){
+  if(current.row===goal.row&&current.col===goal.col){if(cost<bestCost){bestCost=cost;bestPath=path.slice()}return}
+  const remaining=cheb(current,goal),neighbors=cells.filter(c=>{
+   const key=c.row*3+c.col;
+   return !used.has(key)&&Math.max(Math.abs(c.row-current.row),Math.abs(c.col-current.col))===1&&cheb(c,goal)<remaining&&c.distance>=1.12&&c.nearRatio<=.72;
+  }).sort((a,b)=>{
+   const score=c=>c.nearRatio*9+c.midRatio*2.4-Math.min(c.distance,14)*.22-c.openRatio*1.5+cheb(c,goal)*.35;
+   return score(a)-score(b);
+  });
+  for(const next of neighbors){
+   const key=next.row*3+next.col,stepCost=next.nearRatio*9+next.midRatio*2.4-Math.min(next.distance,14)*.22-next.openRatio*1.5;
+   used.add(key);path.push(next);visit(next,path,cost+stepCost,used);path.pop();used.delete(key);
+  }
  }
- if(!best)return null;
- return best.map(c=>({u:(c.col+.5)/3,v:(c.row+.5)/3,section:c.row*3+c.col,worldX:c.worldX,worldZ:c.worldZ,clearance:c.distance}));
+ visit(origin,[origin],0,new Set([startCell]));
+ if(!bestPath)return null;
+ return bestPath.slice(1).map(c=>{
+  const travel=Math.min(3.1,Math.max(1.15,c.distance-.9));
+  return {u:(c.col+.5)/3,v:(c.row+.5)/3,section:c.row*3+c.col,
+   worldX:p.x+c.worldX*travel,worldZ:p.z+c.worldZ*travel,
+   dirX:c.worldX,dirZ:c.worldZ,clearance:c.distance};
+ });
 }
 function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOverride=null){
  const p=actorRoot.position,yaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
  const dx=targetX-p.x,dz=targetZ-p.z,distance=Math.hypot(dx,dz);
  if(distance<.001)return null;
- const targetAngle=Math.atan2(dx,dz)-yaw;
- const wrapped=Math.atan2(Math.sin(targetAngle),Math.cos(targetAngle));
+ const targetAngle=Math.atan2(dx,dz)-yaw,wrapped=Math.atan2(Math.sin(targetAngle),Math.cos(targetAngle));
  if(Math.cos(wrapped)<.12)return {turnOnly:true,dx,dz};
  const cells=scanNineDepthSections(actorRoot,eyeHeight,yaw);
  if(!cells)return null;
- const freshTrail=buildCameraGpsTrail(cells,wrapped);
- if(!freshTrail||freshTrail.length<2)return null;
- const ud=actorRoot.userData||(actorRoot.userData={}),state=ud.depthNavigation||(ud.depthNavigation={});
- let route=state.cameraTrail;
- const current=route?.[state.cameraTrailIndex||1];
- if(!current||Math.hypot(current.worldX-actorRoot.position.x,current.worldZ-actorRoot.position.z)<.62){
-  route=freshTrail;state.cameraTrail=route;state.cameraTrailIndex=1;
- }else{
-  const held=cells.find(c=>c.row*3+c.col===current.section);
-  if(!held||held.distance<1.05||held.nearRatio>.78){route=freshTrail;state.cameraTrail=route;state.cameraTrailIndex=1}
+ const state=(actorRoot.userData||(actorRoot.userData={})).depthNavigation||(actorRoot.userData.depthNavigation={});
+ const depthCamera=state.camera;
+ if(!depthCamera)return null;
+ depthCamera.updateMatrixWorld(true);
+ const targetImage=new THREE.Vector3(targetX,p.y+Math.min(1.05,eyeHeight*.82),targetZ).project(depthCamera);
+ const targetCell={
+  col:THREE.MathUtils.clamp(Math.floor((targetImage.x+1)*1.5),0,2),
+  row:THREE.MathUtils.clamp(Math.floor((1-targetImage.y)*1.5),0,2)
+ };
+ const freshTrail=buildCameraGpsTrail(cells,targetCell,p);
+ if(!freshTrail||!freshTrail.length)return null;
+ let route=state.cameraTrail,index=state.cameraTrailIndex||0;
+ let current=route?.[index];
+ const reached=current&&Math.hypot(current.worldX-p.x,current.worldZ-p.z)<.58;
+ const heldCell=current&&cells.find(c=>c.row*3+c.col===current.section);
+ const blocked=!heldCell||heldCell.distance<1.05||heldCell.nearRatio>.8;
+ if(!current||reached||blocked||index>=route.length){
+  route=freshTrail;index=0;state.cameraTrail=route;state.cameraTrailIndex=index;
+ }else if(index>0&&route[index-1]&&Math.hypot(route[index-1].worldX-p.x,route[index-1].worldZ-p.z)<.58){
+  index=Math.min(index+1,route.length-1);state.cameraTrailIndex=index;current=route[index];
  }
- const next=state.cameraTrail?.[state.cameraTrailIndex||1];
- if(!next)return null;
- return {x:next.worldX,z:next.worldZ,clearance:next.clearance,section:next.section,angle:Math.atan2(next.worldX,next.worldZ),trail:state.cameraTrail};
+ const next=state.cameraTrail?.[state.cameraTrailIndex||0];
+ if(!next)return {x:dx,z:dz,clearance:distance,section:-1,angle:Math.atan2(dx,dz)};
+ return {x:next.worldX,z:next.worldZ,clearance:next.clearance,section:next.section,angle:Math.atan2(next.dirX,next.dirZ),trail:state.cameraTrail,targetCell};
 }
 
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=.5;sun.shadow.camera.far=110;sun.shadow.bias=-.00025;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);

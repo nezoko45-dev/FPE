@@ -662,14 +662,14 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  let repelX=0,repelZ=0,repelStrength=0;
  if(nearest){
   const proximity=THREE.MathUtils.clamp((9-nearest.distance)/8.5,0,1);
-  const weight=.35+proximity*1.35;
+  const weight=.10+proximity*.42;
   repelX-=nearest.x*weight;repelZ-=nearest.z*weight;repelStrength+=weight;
  }
  if(cells&&cells.length){
   for(const cell of cells){
    if(cell.distance>=5||cell.midRatio<.035)continue;
    const proximity=THREE.MathUtils.clamp((5-cell.distance)/4.4,0,1);
-   const weight=(cell.nearRatio*2.8+cell.midRatio*.55)*proximity;
+   const weight=(cell.nearRatio*1.15+cell.midRatio*.22)*proximity;
    if(weight<=.015)continue;
    repelX-=cell.worldX*weight;repelZ-=cell.worldZ*weight;repelStrength+=weight;
   }
@@ -677,7 +677,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  let steerX=targetX,steerZ=targetZ;
  if(repelStrength>.025){
   const awayLength=Math.hypot(repelX,repelZ)||1;
-  const push=Math.min(2.25,repelStrength*.8);
+  const push=Math.min(.85,repelStrength*.38);
   steerX+=repelX/awayLength*push;
   steerZ+=repelZ/awayLength*push;
   ud.cameraRepulsion={x:repelX/awayLength,z:repelZ/awayLength,strength:push};

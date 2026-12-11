@@ -554,15 +554,15 @@ function fpeFindVisibleScreenObstacleCandidate(agent,target){
   if(distance<visibleDistance){visible=entry;visibleDistance=distance}
  }
  if(!visible)return null;
- // Choose a reachable edge candidate that turns around the visible object while
- // still making progress toward the current target. Re-evaluate until it leaves FOV.
+ // Screen-space steering uses only the obstacle's position in the forward view
+ // and safe edge candidates. No ray tests or line-of-sight queries are used.
  const b=visible.contour,dx=target.x-p.x,dz=target.z-p.z;
  let best=null,bestScore=Infinity;
  for(const pad of [1.05,1.55,2.2]){
   const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad,mx=(minX+maxX)*.5,mz=(minZ+maxZ)*.5;
   const candidates=[{x:mx,z:minZ},{x:maxX,z:mz},{x:mx,z:maxZ},{x:minX,z:mz},{x:minX,z:minZ},{x:maxX,z:minZ},{x:maxX,z:maxZ},{x:minX,z:maxZ}];
   for(const c of candidates){
-   if(!fpeRayPointClear(c.x,c.z,entries,.08)||!fpeMapSegmentClear(p.x,p.z,c.x,c.z,.12)||!fpeCandidateSegmentWalkable(p.x,p.z,c.x,c.z)||!fpeCandidateCanStartMoving(agent,c))continue;
+   if(!fpeCandidateCanStartMoving(agent,c))continue;
    const remaining=Math.hypot(target.x-c.x,target.z-c.z),travel=Math.hypot(c.x-p.x,c.z-p.z);
    const progress=(dx*(c.x-p.x)+dz*(c.z-p.z))/(Math.hypot(dx,dz)||1);
    const score=remaining+travel*.035-progress*.08;
@@ -575,49 +575,20 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;return false}
- let route=ud.fpeCandidateSequence,index=ud.fpeSequenceIndex||0;
- const routeExpired=!route||!route.length||elapsed-(ud.fpeCandidateScanAt||-Infinity)>.42||
-  Math.hypot((ud.fpeSequenceTargetX??target.x)-target.x,(ud.fpeSequenceTargetZ??target.z)-target.z)>1.1;
- if(routeExpired){
-  route=fpeBuildCandidateSequence(agent,target);index=0;
-  ud.fpeCandidateSequence=route;ud.fpeSequenceIndex=0;ud.fpeCandidateScanAt=elapsed;
-  ud.fpeSequenceTargetX=target.x;ud.fpeSequenceTargetZ=target.z;
- }
- // Switch immediately to direct pursuit as soon as the target line of sight opens.
- const targetBlocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
- if(!targetBlocker&&fpeCandidateSegmentWalkable(p.x,p.z,target.x,target.z)){
-  route=[{x:target.x,z:target.z,direct:true}];index=0;
-  ud.fpeCandidateSequence=route;ud.fpeSequenceIndex=0;ud.fpeCandidateScanAt=elapsed;
- }
- // Advance through the ordered object-edge candidates; only switch to the target once LOS is clear.
- while(route&&index<route.length&&Math.hypot(route[index].x-p.x,route[index].z-p.z)<.62)index++;
- if(index>=((route||[]).length)){
-  const blocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
-  if(!blocker&&fpeCandidateSegmentWalkable(p.x,p.z,target.x,target.z)){
-   route=[{x:target.x,z:target.z,direct:true}];index=0;
-  }else{
-   route=fpeBuildCandidateSequence(agent,target);index=0;
-  }
-  ud.fpeCandidateSequence=route;ud.fpeSequenceIndex=index;ud.fpeCandidateScanAt=elapsed;
- }
- let selected=route?.[index];
- // Screen-space obstacle avoidance: if an object is inside the NPC's forward
- // view cone, steer around its edge until that object leaves the view.
- const screenCandidate=fpeFindVisibleScreenObstacleCandidate(agent,target);
- if(screenCandidate)selected=screenCandidate;
- if(!selected){ud.navigationMode='ray-candidates-no-clear-sequence';return false}
- ud.fpeSequenceIndex=index;
+ if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;return false}
+ // Follow the target directly unless an obstacle is currently in the NPC's
+ // forward screen-space view. When one is visible, steer around its edge until
+ // it leaves the view; then normal target pursuit resumes.
+ const selected=fpeFindVisibleScreenObstacleCandidate(agent,target)||target;
  const vx=selected.x-p.x,vz=selected.z-p.z,len=Math.hypot(vx,vz)||1;
  const step=fpeCollisionSafeStep(agent,vx/len,vz/len,Math.min(speed*frameDt,.16));
- if(!step.moved){ud.navigationMode='ray-candidate-step-blocked';ud.lastBlockedAt=elapsed;ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;return false}
+ if(!step.moved){ud.navigationMode='screen-steering-collision-blocked';ud.lastBlockedAt=elapsed;return false}
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
- ud.steeringVector={x:mx,z:mz};ud.navigationMode='npc-candidate-sequence';
- ud.fpeRayChain=null;ud.fpeRayChainIndex=0;ud.fpeCandidateChain=null;
- ud.cameraSection=null;ud.depthSection=null;ud.depthClearance=null;ud.cameraRepulsion=null;ud.cameraObstacle=null;
+ ud.steeringVector={x:mx,z:mz};ud.navigationMode='screen-space-obstacle-steering';
+ ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;ud.fpeSelectedCandidate=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
 }

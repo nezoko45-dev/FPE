@@ -42,15 +42,21 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
   renderer.readRenderTargetPixels(aiDepthTarget,0,0,48,32,aiDepthPixels);
   const cells=[],cw=16,ch=10,near=.12,far=32;
   for(let row=0;row<3;row++)for(let col=0;col<3;col++){
-   const values=[];
-   for(let py=0;py<ch;py+=1)for(let px=0;px<cw;px+=1){
+   const values=[];let sampled=0,nearHits=0,midHits=0;
+   // Ignore the lowest two image rows in each cell: they are commonly floor pixels,
+   // not obstacles in the actor's walking corridor.
+   for(let py=1;py<8;py++)for(let px=0;px<cw;px++){
+    sampled++;
     const x=col*cw+px,y=31-(row*ch+py),i=(y*48+x)*4;
     if(aiDepthPixels[i]===255&&aiDepthPixels[i+1]===255&&aiDepthPixels[i+2]===255&&aiDepthPixels[i+3]===255)continue;
     const d=(aiDepthPixels[i]/255)/16777216+(aiDepthPixels[i+1]/255)/65536+(aiDepthPixels[i+2]/255)/256+aiDepthPixels[i+3]/255;
-    if(d<.99995){const z=near*far/(far-d*(far-near));if(Number.isFinite(z))values.push(z)}
+    if(d<.99995){const z=near*far/(far-d*(far-near));if(Number.isFinite(z)){values.push(z);if(z<2.2)nearHits++;if(z<4.5)midHits++}}
    }
    values.sort((a,b)=>a-b);
-   const distance=values.length?values[Math.floor((values.length-1)*.38)]:far;
+   const distance=values.length?values[Math.floor((values.length-1)*.25)]:far;
+   const coverage=values.length/Math.max(1,sampled);
+   const nearRatio=nearHits/Math.max(1,sampled),midRatio=midHits/Math.max(1,sampled);
+   const openRatio=1-coverage;
    // Cast a direction through this cell's exact image-space center using the
    // camera's real vertical FOV and aspect ratio (not hand-tuned angles).
    const ndcX=((col+.5)/3)*2-1,ndcY=1-((row+.5)/3)*2;
@@ -60,7 +66,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
    const worldX=viewRay.x/horizontal,worldZ=viewRay.z/horizontal;
    const localX=Math.cos(yaw)*worldX-Math.sin(yaw)*worldZ;
    const localZ=Math.sin(yaw)*worldX+Math.cos(yaw)*worldZ;
-   cells.push({row,col,localX,localZ,worldX,worldZ,distance,angle:Math.atan2(localX,localZ)});
+   cells.push({row,col,localX,localZ,worldX,worldZ,distance,coverage,openRatio,nearRatio,midRatio,angle:Math.atan2(localX,localZ)});
   }
   sections=cells;
  }catch(error){console.warn('AI depth scan failed:',error);sections=state?.sections||null}
@@ -84,10 +90,11 @@ function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOv
  if(!cells)return null;
  let best=null,bestScore=-Infinity;
  for(const cell of cells){
-  if(cell.distance<1.35)continue;
+  if(cell.distance<1.15||cell.nearRatio>.62)continue;
   const alignment=Math.cos(wrapped-cell.angle);
-  const centerBonus=cell.row===1&&cell.col===1?.22:0;
-  const score=Math.min(cell.distance,14)*.24+alignment*2.5-Math.abs(cell.angle)*.22+centerBonus;
+  const centerBonus=cell.row===1&&cell.col===1?.18:0;
+  // Prefer a broad, open corridor; penalize dense nearby depth returns.
+  const score=Math.min(cell.distance,14)*.28+alignment*3.1+cell.openRatio*1.9-cell.nearRatio*5.2-cell.midRatio*.8-Math.abs(cell.angle)*.16+centerBonus;
   if(score>bestScore){bestScore=score;best=cell}
  }
  if(!best)return null;
@@ -578,9 +585,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  let moved=null,chosen=null;
  if(choice){
   const cells=scanNineDepthSections(root,1.2,root.rotation.y)||[];
-  const ranked=cells.filter(c=>c.distance>1.0).map(c=>{
+  const ranked=cells.filter(c=>c.distance>1.0&&c.nearRatio<.68).map(c=>{
    const alignment=(c.worldX*dx+c.worldZ*dz)/Math.max(distance,.001);
-   return {cell:c,score:Math.min(c.distance,14)*.24+alignment*2.5-Math.abs(c.angle)*.22};
+   return {cell:c,score:Math.min(c.distance,14)*.28+alignment*3.1+c.openRatio*1.9-c.nearRatio*5.2-c.midRatio*.8-Math.abs(c.angle)*.16};
   }).sort((a,b)=>b.score-a.score);
   // Try the preferred camera section first, then other visible sections if collision geometry rejects it.
   const preferred=choice.section;

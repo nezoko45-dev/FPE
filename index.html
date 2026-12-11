@@ -405,20 +405,41 @@ function fpeRayDetectTargetBlocker(agent,target){
 }
 function fpeBuildNearestClearCandidate(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- const entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+8);
+ const entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+10);
  const rayPositions=[],rayColors=[];
  const addRay=(c,clear)=>{rayPositions.push(p.x,.24,p.z,c.x,.24,c.z);const color=clear?[.18,.95,.48]:[1,.24,.2];rayColors.push(...color,...color)};
  const direct={x:target.x,z:target.z,direct:true};
- const directClear=fpeRayPointClear(direct.x,direct.z,entries,.22)&&fpeMapSegmentClear(p.x,p.z,direct.x,direct.z,.42);
+ const blocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
+ const directClear=!blocker&&fpeRayPointClear(direct.x,direct.z,entries,.22)&&fpeMapSegmentClear(p.x,p.z,direct.x,direct.z,.42);
  addRay(direct,directClear);
  if(directClear){fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,direct);return direct}
- const radius=3.2,count=32;let best=null,bestScore=Infinity;
- for(let i=0;i<count;i++){
-  const angle=i*Math.PI*2/count,c={x:p.x+Math.sin(angle)*radius,z:p.z+Math.cos(angle)*radius,index:i};
-  const clear=fpeRayPointClear(c.x,c.z,entries,.28)&&fpeMapSegmentClear(p.x,p.z,c.x,c.z,.42);
+ // Generate candidates around the first object blocking the target corridor.
+ // Points sit just outside each face/corner of that object's expanded bounds.
+ const obstacle=blocker?.entry?.contour;
+ if(!obstacle){fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,null);return null}
+ const pad=FPE_RAY_CONFIG.agentPadding+FPE_RAY_CONFIG.cornerPadding;
+ const minX=obstacle.minX-pad,maxX=obstacle.maxX+pad,minZ=obstacle.minZ-pad,maxZ=obstacle.maxZ+pad;
+ const candidates=[];
+ for(let i=0;i<8;i++){
+  const t=i/2;
+  let x,z;
+  if(i<2){x=minX+(maxX-minX)*t;z=minZ}
+  else if(i<4){x=maxX;z=minZ+(maxZ-minZ)*(t-2)}
+  else if(i<6){x=maxX-(maxX-minX)*(t-4);z=maxZ}
+  else{x=minX;z=maxZ-(maxZ-minZ)*(t-6)}
+  candidates.push({x,z,index:i,obstacle:obstacle});
+ }
+ // Add the four diagonal corner approaches; these help with desks and irregular footprints.
+ for(const [sx,sz] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+  candidates.push({x:sx<0?minX:maxX,z:sz<0?minZ:maxZ,index:candidates.length,obstacle});
+ }
+ let best=null,bestScore=Infinity;
+ for(const c of candidates){
+  const clear=fpeRayPointClear(c.x,c.z,entries,.08)&&fpeMapSegmentClear(p.x,p.z,c.x,c.z,.42);
   addRay(c,clear);if(!clear)continue;
   const remaining=Math.hypot(target.x-c.x,target.z-c.z),travel=Math.hypot(c.x-p.x,c.z-p.z);
-  const score=remaining+travel*.025;if(score<bestScore){bestScore=score;best=c}
+  const score=remaining+travel*.025;
+  if(score<bestScore){bestScore=score;best=c}
  }
  fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,best);return best;
 }

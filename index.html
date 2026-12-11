@@ -544,62 +544,61 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
 }
 function fpeGetNineSectionScreenSteering(agent,target){
  const root=agent.root,p=root.position,yaw=root.rotation.y,ud=root.userData||(root.userData={});
- const entries=queryFPEGlobalObstacleMap(p.x,p.z,14);
- const halfFov=1.31,sectorStep=(halfFov*2)/8;
+ const entries=queryFPEGlobalObstacleMap(p.x,p.z,16),halfFov=1.31,step=(halfFov*2)/8;
  const targetAngle=Math.atan2(target.x-p.x,target.z-p.z);
  const relativeTarget=Math.atan2(Math.sin(targetAngle-yaw),Math.cos(targetAngle-yaw));
- const sectors=[];
- for(let i=0;i<9;i++){
-  const offset=-halfFov+i*sectorStep;
-  sectors.push({offset,heading:yaw+offset,blocked:false,clearance:14,score:Infinity});
- }
+ const sectors=Array.from({length:9},(_,i)=>({index:i,offset:-halfFov+i*step,blocked:false,clearance:16,score:Infinity}));
  for(const entry of entries){
-  const box=entry.contour,cx=(box.minX+box.maxX)*.5,cz=(box.minZ+box.maxZ)*.5;
+  const b=entry.contour,cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;
   const dx=cx-p.x,dz=cz-p.z,distance=Math.hypot(dx,dz);
-  if(distance<.05||distance>14)continue;
+  if(distance<.05||distance>16)continue;
   const angle=Math.atan2(Math.sin(Math.atan2(dx,dz)-yaw),Math.cos(Math.atan2(dx,dz)-yaw));
-  if(Math.abs(angle)>halfFov+.45)continue;
-  const radius=Math.hypot((box.maxX-box.minX)*.5,(box.maxZ-box.minZ)*.5);
-  const angularRadius=Math.atan2(radius,Math.max(.08,distance));
+  const radius=Math.hypot((b.maxX-b.minX)*.5,(b.maxZ-b.minZ)*.5);
+  const angularRadius=Math.atan2(radius+.55,Math.max(.08,distance));
   for(const sector of sectors){
    const separation=Math.abs(Math.atan2(Math.sin(angle-sector.offset),Math.cos(angle-sector.offset)));
-   if(separation<=angularRadius+sectorStep*.5){
+   const edgeGap=separation-angularRadius;
+   if(edgeGap<=step*.5){
     sector.blocked=true;
     sector.clearance=Math.min(sector.clearance,Math.max(0,distance-radius));
    }
   }
  }
- let best=null,bestScore=Infinity;
+ // Prefer a clear sector toward the target. If a wall fills the whole view,
+ // rank every sector by actual angular clearance so the NPC can peel toward an edge.
  for(const sector of sectors){
   const alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-sector.offset),Math.cos(relativeTarget-sector.offset)));
-  sector.score=sector.blocked?100+alignment-sector.clearance*.02:alignment;
-  if(sector.score<bestScore){bestScore=sector.score;best=sector}
+  sector.score=(sector.blocked?8:0)+alignment*.72-sector.clearance*.22+Math.abs(sector.offset)*.025;
  }
- // Hysteresis: retain the previous sector while it remains clear unless a
- // substantially better direction is available. This prevents boundary flips.
- const previousIndex=Number.isInteger(ud.screenSteeringSector)?ud.screenSteeringSector:-1;
- const previous=previousIndex>=0?sectors[previousIndex]:null;
- if(previous&&!previous.blocked&&previous.score<=bestScore+.24)best=previous;
- if(!best)return {heading:targetAngle,sector:4};
- return {heading:best.heading,sector:sectors.indexOf(best)};
+ sectors.sort((a,b)=>a.score-b.score);
+ const previous=Number.isInteger(ud.screenSteeringSector)?ud.screenSteeringSector:-1;
+ if(previous>=0){
+  const old=sectors.find(x=>x.index===previous);
+  if(old&&!old.blocked&&old.score<=sectors[0].score+.28){sectors.splice(sectors.indexOf(old),1);sectors.unshift(old)}
+ }
+ return sectors.map(sector=>({x:Math.sin(yaw+sector.offset),z:Math.cos(yaw+sector.offset),heading:yaw+sector.offset,sector:sector.index,blocked:sector.blocked}));
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;return false}
- const steering=fpeGetNineSectionScreenSteering(agent,target);
- // Smooth the chosen world-space heading so small sector changes cannot make
- // the NPC snap left/right from frame to frame.
- if(!Number.isFinite(ud.screenSteeringHeading))ud.screenSteeringHeading=root.rotation.y;
- const headingDelta=Math.atan2(Math.sin(steering.heading-ud.screenSteeringHeading),Math.cos(steering.heading-ud.screenSteeringHeading));
- ud.screenSteeringHeading+=headingDelta*(1-Math.exp(-frameDt*4.5));
- const sx=Math.sin(ud.screenSteeringHeading),sz=Math.cos(ud.screenSteeringHeading);
- const step=fpeCollisionSafeStep(agent,sx,sz,Math.min(speed*frameDt,.16));
- if(!step.moved){ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}
+ const options=fpeGetNineSectionScreenSteering(agent,target);
+ let steering=null,step=null;
+ // Try the best-ranked screen sector, then the alternatives. This lets an NPC
+ // slide toward an open edge instead of freezing when its preferred sector hits a wall.
+ for(const option of options){
+  const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,Math.min(speed*frameDt,.16));
+  if(candidateStep.moved){steering=option;step=candidateStep;break}
+ }
+ if(!step){ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
+ const desiredHeading=Math.atan2(mx,mz);
+ if(!Number.isFinite(ud.screenSteeringHeading))ud.screenSteeringHeading=root.rotation.y;
+ const headingDelta=Math.atan2(Math.sin(desiredHeading-ud.screenSteeringHeading),Math.cos(desiredHeading-ud.screenSteeringHeading));
+ ud.screenSteeringHeading+=headingDelta*(1-Math.exp(-frameDt*5.5));
  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(delta,-3.2*frameDt,3.2*frameDt);
+ root.rotation.y+=THREE.MathUtils.clamp(delta,-3.8*frameDt,3.8*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
  ud.steeringVector={x:mx,z:mz};ud.navigationMode='nine-sector-screen-steering';ud.screenSteeringSector=steering.sector;
  ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;ud.fpeSelectedCandidate=null;

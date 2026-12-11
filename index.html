@@ -69,7 +69,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
    for(let py=0;py<ch;py+=1)for(let px=0;px<cw;px+=1){
     const x=col*cw+px,y=31-(row*ch+py),i=(y*48+x)*4;
     if(aiDepthPixels[i]===255&&aiDepthPixels[i+1]===255&&aiDepthPixels[i+2]===255&&aiDepthPixels[i+3]===255)continue;
-    const d=aiDepthPixels[i]/255+aiDepthPixels[i+1]/65025+aiDepthPixels[i+2]/16581375+aiDepthPixels[i+3]/4228250625;
+    const d=(aiDepthPixels[i]/255)/16777216+(aiDepthPixels[i+1]/255)/65536+(aiDepthPixels[i+2]/255)/256+aiDepthPixels[i+3]/255;
     if(d<.99995){const z=near*far/(far-d*(far-near));if(Number.isFinite(z))values.push(z)}
    }
    values.sort((a,b)=>a-b);

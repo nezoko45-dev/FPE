@@ -681,15 +681,13 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const obstacles=cells.filter(c=>c.worldX*targetX+c.worldZ*targetZ>.38&&c.distance<Math.min(distance-.55,9)&&c.nearRatio>.10)
   .sort((a,b)=>a.distance-b.distance);
  const visibleObstacle=obstacles[0]||null;
- const oldTarget=ud.fpeCameraChainTarget;
- const targetChanged=!oldTarget||Math.hypot(oldTarget.x-target.x,oldTarget.z-target.z)>.9;
- const chainExpired=elapsed>(ud.fpeCameraChainUntil||0);
- if(visibleObstacle&&(targetChanged||chainExpired||!ud.fpeCameraChain?.length)){
+ if(visibleObstacle&&!ud.fpeCameraChain?.length){
   const chain=fpeBuildCameraCandidateChain(agent,target,visibleObstacle);
-  if(chain.length){ud.fpeCameraChain=chain;ud.fpeCameraChainIndex=0;ud.fpeCameraChainTarget={x:target.x,z:target.z};ud.fpeCameraChainUntil=elapsed+.45}
+  if(chain.length){ud.fpeCameraChain=chain;ud.fpeCameraChainIndex=0;ud.fpeCameraChainTarget={x:target.x,z:target.z}}
  }
  let waypoint=null;
  if(ud.fpeCameraChain?.length){
+  const finalPoint=ud.fpeCameraChain[ud.fpeCameraChain.length-1];if(finalPoint?.direct){finalPoint.x=target.x;finalPoint.z=target.z}
   let index=ud.fpeCameraChainIndex||0;
   while(index<ud.fpeCameraChain.length-1&&Math.hypot(ud.fpeCameraChain[index].x-p.x,ud.fpeCameraChain[index].z-p.z)<.48)index++;
   ud.fpeCameraChainIndex=index;

@@ -647,36 +647,24 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  let desiredX=dx/distance,desiredZ=dz/distance;
  const heading=ud.wallFollowHeading||agent.moveDir||{x:Math.sin(root.rotation.y),z:Math.cos(root.rotation.y)};
  const hLen=Math.hypot(heading.x||0,heading.z||0)||1,forwardX=(heading.x||0)/hLen,forwardZ=(heading.z||1)/hLen;
- // The obstacle lock is memory only: it may influence navigation only
- // while that same object is inside the NPC's actual forward camera cone.
- const cameraForwardX=Math.sin(root.rotation.y),cameraForwardZ=Math.cos(root.rotation.y);
- const nearbyObstacles=queryFPEGlobalObstacleMap(p.x,p.z,5.5);
- const lockedEntry=ud.cameraObstacle?nearbyObstacles.find(entry=>entry.box===ud.cameraObstacle):null;
- let nearest=null,nearestDistance=5.5;
- const considerVisibleObstacle=entry=>{
+ // Each frame, find the closest nearby obstacle within 9 units.
+ // The depth camera turns toward that object even if it is not ahead of
+ // the NPC yet; this lets camera-only navigation inspect nearby edges.
+ const nearbyObstacles=queryFPEGlobalObstacleMap(p.x,p.z,9);
+ let nearest=null,nearestDistance=9;
+ for(const entry of nearbyObstacles){
   const b=entry.contour,cx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),cz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ);
   const ox=cx-p.x,oz=cz-p.z,d=Math.hypot(ox,oz);
-  if(d<.08||d>5.5)return null;
-  const along=(ox*cameraForwardX+oz*cameraForwardZ)/d;
-  const side=Math.abs(ox*cameraForwardZ-oz*cameraForwardX)/d;
-  // Match the 100-degree depth camera FOV: reject anything behind or
-  // outside its horizontal view, even if it is still remembered nearby.
-  if(along<Math.cos(THREE.MathUtils.degToRad(50))||side>Math.tan(THREE.MathUtils.degToRad(50))*along)return null;
-  return {x:ox/d,z:oz/d,distance:d,box:entry.box};
- };
- if(lockedEntry)nearest=considerVisibleObstacle(lockedEntry);
- if(!nearest){
-  ud.cameraObstacle=null;
-  for(const entry of nearbyObstacles){
-   const visible=considerVisibleObstacle(entry);
-   if(visible&&visible.distance<nearestDistance){nearest=visible;nearestDistance=visible.distance}
-  }
+  if(d<.08||d>=nearestDistance)continue;
+  nearest={x:ox/d,z:oz/d,distance:d,box:entry.box};
+  nearestDistance=d;
  }
  if(nearest)ud.cameraObstacle=nearest.box;
+ else ud.cameraObstacle=null;
  const hasObstacle=!!nearest;
- // Keep the depth camera aligned with the NPC's real facing direction;
- // never swivel it toward a remembered obstacle that is outside the view.
- const cameraYaw=root.rotation.y;
+ // scanNineDepthSections adds PI for the camera's -Z viewing direction,
+ // so this yaw points its view directly along the closest object's direction.
+ const cameraYaw=nearest?Math.atan2(nearest.x,nearest.z):root.rotation.y;
  const cells=scanNineDepthSections(root,1.2,cameraYaw);
  if(!cells||!cells.length){
   if(!fpeMapSegmentClear(p.x,p.z,target.x,target.z,.5))return false;

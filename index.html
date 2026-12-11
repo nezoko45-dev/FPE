@@ -644,7 +644,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!target||frameDt<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14){ud.wallFollowSide=0;ud.wallFollowHeading=null;ud.cameraObstacle=null;return false}
- const desiredX=dx/distance,desiredZ=dz/distance;
+ let desiredX=dx/distance,desiredZ=dz/distance;
  const heading=ud.wallFollowHeading||agent.moveDir||{x:Math.sin(root.rotation.y),z:Math.cos(root.rotation.y)};
  const hLen=Math.hypot(heading.x||0,heading.z||0)||1,forwardX=(heading.x||0)/hLen,forwardZ=(heading.z||1)/hLen;
  // Aim the camera at the nearest wall/desk in the forward corridor.
@@ -666,6 +666,24 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(!direct.moved)return false;
   ud.navigationMode='camera-direct-fallback';return true;
  }
+ // Convert nearby depth-camera detections into a continuous repulsion vector.
+ // Nearer and more prominent objects push harder; clear/far pixels contribute little.
+ let repelX=0,repelZ=0,repelStrength=0;
+ for(const cell of cells){
+  if(cell.distance>=5||cell.midRatio<.035)continue;
+  const proximity=THREE.MathUtils.clamp((5-cell.distance)/4.4,0,1);
+  const weight=(cell.nearRatio*2.8+cell.midRatio*.55)*proximity;
+  if(weight<=.015)continue;
+  repelX-=cell.worldX*weight;repelZ-=cell.worldZ*weight;repelStrength+=weight;
+ }
+ if(repelStrength>.04){
+  const repelLen=Math.hypot(repelX,repelZ)||1;
+  const push=Math.min(2.1,repelStrength*.72);
+  const combinedX=desiredX+repelX/repelLen*push,combinedZ=desiredZ+repelZ/repelLen*push;
+  const combinedLen=Math.hypot(combinedX,combinedZ)||1;
+  desiredX=combinedX/combinedLen;desiredZ=combinedZ/combinedLen;
+  ud.cameraRepulsion={x:repelX/repelLen,z:repelZ/repelLen,strength:push};
+ }else ud.cameraRepulsion=null;
  const candidates=[];
  for(const cell of cells){
   const len=Math.hypot(cell.worldX,cell.worldZ)||1,vx=cell.worldX/len,vz=cell.worldZ/len;

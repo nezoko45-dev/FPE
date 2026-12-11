@@ -735,8 +735,17 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  let steering=null,step=null;
  const tryOptions=list=>{
   for(const option of list){
+   // Never attempt a lane that the projected camera has marked obstructed.
+   if(option.blocked)continue;
    const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,speed*frameDt);
-   if(candidateStep.moved){steering=option;step=candidateStep;return true}
+   if(!candidateStep.moved)continue;
+   const requestedLen=Math.hypot(option.x,option.z)||1;
+   const movedLen=Math.hypot(candidateStep.x,candidateStep.z)||1;
+   const alignment=(candidateStep.x/movedLen)*(option.x/requestedLen)+(candidateStep.z/movedLen)*(option.z/requestedLen);
+   // Axis sliding can move along a wall while the locked heading still points
+   // into it. Do not treat that scrape as a successful locked direction.
+   if(option.locked&&alignment<.82)continue;
+   steering=option;step=candidateStep;return true;
   }
   return false;
  };

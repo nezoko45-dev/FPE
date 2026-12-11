@@ -26,7 +26,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  const yaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
  const p=actorRoot.position;
  camera.position.set(p.x,p.y+eyeHeight,p.z);
- camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
+ camera.rotation.set(-.18,yaw,0,'YXZ');
  const wasVisible=actorRoot.visible,oldOverride=scene.overrideMaterial,oldTarget=renderer.getRenderTarget(),oldAutoClear=renderer.autoClear,oldBackground=scene.background,oldClearColor=renderer.getClearColor(new THREE.Color()),oldClearAlpha=renderer.getClearAlpha();
  let sections=null;
  try{

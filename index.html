@@ -415,38 +415,40 @@ function fpeCandidateSegmentWalkable(ax,az,bx,bz){
 }
 function fpeBuildNearestClearCandidate(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- const entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+12);
+ // Scan every nearby obstacle, not only the first object intersecting the target ray.
+ const entries=queryFPEGlobalObstacleMap(p.x,p.z,22);
  const rayPositions=[],rayColors=[];
  const addRay=(c,clear)=>{rayPositions.push(p.x,.24,p.z,c.x,.24,c.z);const color=clear?[.18,.95,.48]:[1,.24,.2];rayColors.push(...color,...color)};
  const direct={x:target.x,z:target.z,direct:true};
- const blocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
- const directClear=!blocker&&fpeRayPointClear(direct.x,direct.z,entries,.22)&&fpeCandidateSegmentWalkable(p.x,p.z,direct.x,direct.z);
+ const directBlocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
+ const directClear=!directBlocker&&fpeRayPointClear(direct.x,direct.z,entries,.22)&&fpeCandidateSegmentWalkable(p.x,p.z,direct.x,direct.z);
  addRay(direct,directClear);
  if(directClear){fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,direct);return direct}
- const obstacle=blocker?.entry?.contour;
- if(!obstacle){fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,null);return null}
  let best=null,bestScore=Infinity;
- // Sample all four face midpoints and all four corners at progressively wider
- // clearances. The actual movement collider test decides whether each ray is usable.
  const rings=[.62,1.05,1.55,2.2];
- for(const pad of rings){
-  const minX=obstacle.minX-pad,maxX=obstacle.maxX+pad,minZ=obstacle.minZ-pad,maxZ=obstacle.maxZ+pad;
-  const mx=(minX+maxX)*.5,mz=(minZ+maxZ)*.5;
-  const candidates=[
-   {x:mx,z:minZ},{x:maxX,z:mz},{x:mx,z:maxZ},{x:minX,z:mz},
-   {x:minX,z:minZ},{x:maxX,z:minZ},{x:maxX,z:maxZ},{x:minX,z:maxZ}
-  ];
-  for(const c of candidates){
-   const mapClear=fpeRayPointClear(c.x,c.z,entries,.04)&&fpeMapSegmentClear(p.x,p.z,c.x,c.z,.12);
-   const clear=mapClear&&fpeCandidateSegmentWalkable(p.x,p.z,c.x,c.z);
-   addRay(c,clear);if(!clear)continue;
-   const remaining=Math.hypot(target.x-c.x,target.z-c.z),travel=Math.hypot(c.x-p.x,c.z-p.z);
-   // Prefer actual progress toward the target while keeping the detour compact.
-   const progress=(dx*(c.x-p.x)+dz*(c.z-p.z))/(distance||1);
-   const score=remaining+travel*.035-progress*.08;
-   if(score<bestScore){bestScore=score;best=c}
+ for(const entry of entries){
+  const obstacle=entry.contour;
+  const objectX=(obstacle.minX+obstacle.maxX)*.5,objectZ=(obstacle.minZ+obstacle.maxZ)*.5;
+  // Ignore objects outside the local navigation neighborhood.
+  if(Math.hypot(objectX-p.x,objectZ-p.z)>22)continue;
+  for(const pad of rings){
+   const minX=obstacle.minX-pad,maxX=obstacle.maxX+pad,minZ=obstacle.minZ-pad,maxZ=obstacle.maxZ+pad;
+   const mx=(minX+maxX)*.5,mz=(minZ+maxZ)*.5;
+   const candidates=[
+    {x:mx,z:minZ},{x:maxX,z:mz},{x:mx,z:maxZ},{x:minX,z:mz},
+    {x:minX,z:minZ},{x:maxX,z:minZ},{x:maxX,z:maxZ},{x:minX,z:maxZ}
+   ];
+   for(const c of candidates){
+    c.obstacle=entry.box;c.objectId=entry.box.fpeSteerId||0;
+    const mapClear=fpeRayPointClear(c.x,c.z,entries,.04)&&fpeMapSegmentClear(p.x,p.z,c.x,c.z,.12);
+    const clear=mapClear&&fpeCandidateSegmentWalkable(p.x,p.z,c.x,c.z);
+    addRay(c,clear);if(!clear)continue;
+    const remaining=Math.hypot(target.x-c.x,target.z-c.z),travel=Math.hypot(c.x-p.x,c.z-p.z);
+    const progress=(dx*(c.x-p.x)+dz*(c.z-p.z))/(distance||1);
+    const score=remaining+travel*.035-progress*.08;
+    if(score<bestScore){bestScore=score;best=c}
+   }
   }
-  if(best)break;
  }
  fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,best);return best;
 }

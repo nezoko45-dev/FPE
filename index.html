@@ -548,10 +548,16 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;
  const choice=chooseNineDepthDirection(root,target.x,target.z,1.2,root.rotation.y);
- if(!choice||choice.turnOnly){
-  const desired=Math.atan2(dx,dz),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));
-  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
-  ud.navigationMode='depth-reorienting';return false;
+ const turnToward=(x,z)=>{const desired=Math.atan2(x,z),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt)};
+ if(choice?.turnOnly){turnToward(dx,dz);ud.navigationMode='depth-reorienting';return false}
+ // If the depth pass returns no usable section (for example, a blank or fully
+ // occluded depth buffer), keep agents moving toward their goal instead of
+ // freezing forever. This fallback uses no raycasts or collision queries.
+ if(!choice){
+  const inv=1/Math.max(distance,.001),step=Math.min(speed*frameDt,distance);
+  const x=dx*inv,z=dz*inv;p.x+=x*step;p.z+=z*step;turnToward(x,z);
+  if(agent.moveDir?.set)agent.moveDir.set(x,0,z);
+  ud.navigationMode='depth-fallback-direct';return step>.0001;
  }
  const step=Math.min(speed*frameDt,Math.max(0,choice.clearance-.82));
  if(step<.001){ud.navigationMode='depth-section-blocked';return false}

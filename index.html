@@ -679,7 +679,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  let steering=null,step=null;
  const tryOptions=list=>{
   for(const option of list){
-   const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,Math.min(speed*frameDt,.16));
+   const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,speed*frameDt);
    if(candidateStep.moved){steering=option;step=candidateStep;return true}
   }
   return false;

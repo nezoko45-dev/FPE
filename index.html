@@ -639,55 +639,77 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  if(Math.hypot(movedX,movedZ)>.0001){p.x+=movedX;p.z+=movedZ;return {moved:true,x:movedX,z:movedZ,escaped:startingOverlapped&&!collides(new THREE.Vector3(p.x,0,p.z))}}
  return {moved:false,x:0,z:0,escaped:false};
 }
+function fpeBuildCameraCandidateChain(agent,target,obstacleCell){
+ const p=agent.root.position,dist=obstacleCell.distance;
+ const center={x:p.x+obstacleCell.worldX*dist,z:p.z+obstacleCell.worldZ*dist};
+ // Estimate the visible object's footprint from its camera distance.
+ const radius=THREE.MathUtils.clamp(dist*.24,.85,3.4),ring=[];
+ for(let i=0;i<48;i++){const a=i*Math.PI*2/48;ring.push({x:center.x+Math.cos(a)*radius,z:center.z+Math.sin(a)*radius,index:i})}
+ const entries=queryFPEGlobalObstacleMap(center.x,center.z,radius+4);
+ const valid=ring.map(c=>fpeRayPointClear(c.x,c.z,entries,.22));
+ const routes=[];
+ for(let start=0;start<48;start++){
+  if(!valid[start]||!fpeMapSegmentClear(p.x,p.z,ring[start].x,ring[start].z,.42))continue;
+  for(const dir of [1,-1]){
+   const chain=[];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
+   for(let step=0;step<48;step++){
+    const c=ring[(start+dir*step+96)%48];
+    if(!valid[c.index]||!fpeMapSegmentClear(previous.x,previous.z,c.x,c.z,.42)){ok=false;break}
+    chain.push({x:c.x,z:c.z,direct:false});cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
+    if(fpeMapSegmentClear(c.x,c.z,target.x,target.z,.42)){
+     chain.push({x:target.x,z:target.z,direct:true});cost+=Math.hypot(target.x-c.x,target.z-c.z);finished=true;break;
+    }
+   }
+   if(ok&&finished)routes.push({chain,cost});
+  }
+ }
+ routes.sort((a,b)=>a.cost-b.cost);
+ const chosen=routes[0]?.chain||[];
+ fpeUpdateRayGizmo(agent,ring,chosen[0]||null);
+ return chosen;
+}
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.14){ud.steeringVector=null;ud.cameraSection=null;return false}
- const targetX=dx/distance,targetZ=dz/distance;
- // Keep the camera looking toward the chase target; the nine image sectors
- // report which corridors are open around that target direction.
- const targetYaw=Math.atan2(targetX,targetZ);
+ if(distance<.14){ud.steeringVector=null;ud.cameraSection=null;ud.fpeCameraChain=null;ud.fpeCameraChainIndex=0;return false}
+ const targetX=dx/distance,targetZ=dz/distance,targetYaw=Math.atan2(targetX,targetZ);
  const cells=scanNineDepthSections(root,1.2,targetYaw);
  if(!cells||!cells.length){ud.navigationMode='camera-scan-unavailable';return false}
- const scoreCell=cell=>{
-  const alignment=cell.worldX*targetX+cell.worldZ*targetZ;
-  const clearance=THREE.MathUtils.clamp((cell.distance-.55)/4.5,0,1);
-  const blocked=cell.distance<.62||cell.nearRatio>.82;
-  return {cell,alignment,score:alignment*2.4+cell.openRatio*1.35+clearance*.45-cell.nearRatio*1.2,blocked};
- };
- const ranked=cells.map(scoreCell).filter(v=>!v.blocked).sort((a,b)=>b.score-a.score);
- if(!ranked.length){ud.navigationMode='camera-no-open-corridor';ud.lastBlockedAt=elapsed;return false}
- // Hysteresis: retain the previous camera corridor unless another is
- // clearly better. This prevents neighboring sectors from trading places
- // every scan when their depth values are nearly identical.
- const previousIndex=ud.cameraSection;
- let selected=ranked[0];
- const previous=ranked.find(v=>v.cell.row*3+v.cell.col===previousIndex);
- if(previous&&previous.score>=selected.score-.28)selected=previous;
- // Try the committed corridor first. Only change corridors when it is blocked.
- const ordered=[selected,...ranked.filter(v=>v!==selected)];
- const stepSize=Math.min(speed*frameDt,.16);
- let result=null,chosen=null;
- for(const option of ordered){
-  const cell=option.cell;
-  const old=ud.steeringVector||{x:cell.worldX,z:cell.worldZ};
-  // Smooth direction changes, but let a newly blocked corridor yield quickly.
-  const blend=option===selected?1-Math.exp(-frameDt*5.2):1;
-  let vx=old.x+(cell.worldX-old.x)*blend,vz=old.z+(cell.worldZ-old.z)*blend;
-  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
-  const step=fpeCollisionSafeStep(agent,vx,vz,stepSize);
-  if(step.moved){result=step;chosen={...option,vx,vz};break}
+ // A camera sector is an obstacle when it sees substantial nearby depth
+ // before the chase target. Ignore sectors that are not generally ahead.
+ const obstacles=cells.filter(c=>c.worldX*targetX+c.worldZ*targetZ>.38&&c.distance<Math.min(distance-.55,9)&&c.nearRatio>.10)
+  .sort((a,b)=>a.distance-b.distance);
+ const visibleObstacle=obstacles[0]||null;
+ const oldTarget=ud.fpeCameraChainTarget;
+ const targetChanged=!oldTarget||Math.hypot(oldTarget.x-target.x,oldTarget.z-target.z)>.9;
+ const chainExpired=elapsed>(ud.fpeCameraChainUntil||0);
+ if(visibleObstacle&&(targetChanged||chainExpired||!ud.fpeCameraChain?.length)){
+  const chain=fpeBuildCameraCandidateChain(agent,target,visibleObstacle);
+  if(chain.length){ud.fpeCameraChain=chain;ud.fpeCameraChainIndex=0;ud.fpeCameraChainTarget={x:target.x,z:target.z};ud.fpeCameraChainUntil=elapsed+.45}
  }
- if(!result||!chosen){ud.navigationMode='camera-corridors-blocked';ud.lastBlockedAt=elapsed;return false}
- ud.steeringVector={x:chosen.vx,z:chosen.vz};
- ud.cameraSection=chosen.cell.row*3+chosen.cell.col;
- const movedLength=Math.hypot(result.x,result.z)||1,mx=result.x/movedLength,mz=result.z/movedLength;
+ let waypoint=null;
+ if(ud.fpeCameraChain?.length){
+  let index=ud.fpeCameraChainIndex||0;
+  while(index<ud.fpeCameraChain.length-1&&Math.hypot(ud.fpeCameraChain[index].x-p.x,ud.fpeCameraChain[index].z-p.z)<.48)index++;
+  ud.fpeCameraChainIndex=index;
+  waypoint=ud.fpeCameraChain[index];
+  if(index===ud.fpeCameraChain.length-1&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.55){ud.fpeCameraChain=null;ud.fpeCameraChainIndex=0;waypoint=null}
+ }
+ // If the camera no longer sees an obstacle, finish the active chain before
+ // returning to direct chase; never discard a detour halfway around an object.
+ if(!waypoint){ud.fpeCameraChain=null;ud.fpeCameraChainIndex=0;waypoint={x:target.x,z:target.z}}
+ const vx=waypoint.x-p.x,vz=waypoint.z-p.z,len=Math.hypot(vx,vz)||1;
+ const step=fpeCollisionSafeStep(agent,vx/len,vz/len,Math.min(speed*frameDt,.16));
+ if(!step.moved){ud.navigationMode='camera-chain-waypoint-blocked';ud.lastBlockedAt=elapsed;return false}
+ const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
- ud.navigationMode='camera-corridor-chase';
- ud.depthSection=ud.cameraSection;ud.depthClearance=chosen.cell.distance;
+ ud.steeringVector={x:mx,z:mz};
+ ud.navigationMode=ud.fpeCameraChain?'camera-obstacle-candidate-chain':'camera-direct-chase';
+ ud.cameraSection=visibleObstacle?visibleObstacle.row*3+visibleObstacle.col:null;
+ ud.depthSection=ud.cameraSection;ud.depthClearance=visibleObstacle?.distance??32;
  ud.cameraRepulsion=null;ud.cameraObstacle=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;

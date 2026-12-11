@@ -76,7 +76,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
   renderer.autoClear=oldAutoClear;
   actorRoot.visible=wasVisible;
  }
- ud.depthNavigation={camera,sections,nextScan:now+145};
+ ud.depthNavigation={...(state||{}),camera,sections,nextScan:now+145};
  return sections;
 }
 function buildCameraGpsTrail(cells,targetAngle){

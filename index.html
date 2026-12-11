@@ -535,9 +535,19 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  let movedX=0,movedZ=0;
  if(clearSegment(p.x,p.z,p.x+dx,p.z+dz)){movedX=dx;movedZ=dz}
  else{
-  // Collision-safe axis sliding lets an agent follow a wall instead of freezing.
-  if(Math.abs(dx)>.0001&&clearSegment(p.x,p.z,p.x+dx,p.z)){movedX=dx}
-  if(Math.abs(dz)>.0001&&clearSegment(p.x+movedX,p.z,p.x+movedX,p.z+dz)){movedZ=dz}
+  // Preserve requested travel distance while sliding around a blocked
+  // diagonal. Using only the surviving diagonal component shortened turns.
+  const xFirst=Math.abs(dx)>=Math.abs(dz);
+  const tryFullAxis=axis=>{
+   const ax=axis==='x'?Math.sign(dx)*stepLimit:0;
+   const az=axis==='z'?Math.sign(dz)*stepLimit:0;
+   if(Math.abs(ax)+Math.abs(az)<.0001)return false;
+   if(!clearSegment(p.x,p.z,p.x+ax,p.z+az))return false;
+   movedX=ax;movedZ=az;return true;
+  };
+  if(!(xFirst?(tryFullAxis('x')||tryFullAxis('z')):(tryFullAxis('z')||tryFullAxis('x')))){
+   movedX=0;movedZ=0;
+  }
  }
  if(Math.hypot(movedX,movedZ)>.0001){p.x+=movedX;p.z+=movedZ;return {moved:true,x:movedX,z:movedZ,escaped:startingOverlapped&&!collides(new THREE.Vector3(p.x,0,p.z))}}
  return {moved:false,x:0,z:0,escaped:false};

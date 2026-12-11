@@ -612,11 +612,22 @@ function fpeGetNavigationChain(agent,target){
 }
 
 function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
- const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1,dx=dirX/len*maxStep,dz=dirZ/len*maxStep;
+ const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1;
+ // If an agent was spawned/pushed partly inside a collider, a normal tiny step
+ // can never leave because every sample still overlaps. Allow a short escape
+ // probe that ignores only the contiguous overlapping prefix of the segment.
+ const startingOverlapped=collides(new THREE.Vector3(p.x,0,p.z));
+ const stepLimit=startingOverlapped?Math.max(maxStep,.72):maxStep;
+ const dx=dirX/len*stepLimit,dz=dirZ/len*stepLimit;
  const clearSegment=(sx,sz,ex,ez)=>{
-  const span=Math.hypot(ex-sx,ez-sz),samples=Math.max(1,Math.ceil(span/.1));
-  for(let i=1;i<=samples;i++){const q=i/samples;if(collides(new THREE.Vector3(sx+(ex-sx)*q,0,sz+(ez-sz)*q)))return false}
-  return true;
+  const span=Math.hypot(ex-sx,ez-sz),samples=Math.max(1,Math.ceil(span/.06));
+  let exitedInitialOverlap=!collides(new THREE.Vector3(sx,0,sz));
+  for(let i=1;i<=samples;i++){
+   const q=i/samples,blocked=collides(new THREE.Vector3(sx+(ex-sx)*q,0,sz+(ez-sz)*q));
+   if(blocked&&exitedInitialOverlap)return false;
+   if(!blocked)exitedInitialOverlap=true;
+  }
+  return exitedInitialOverlap;
  };
  let movedX=0,movedZ=0;
  if(clearSegment(p.x,p.z,p.x+dx,p.z+dz)){movedX=dx;movedZ=dz}
@@ -625,8 +636,8 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
   if(Math.abs(dx)>.0001&&clearSegment(p.x,p.z,p.x+dx,p.z)){movedX=dx}
   if(Math.abs(dz)>.0001&&clearSegment(p.x+movedX,p.z,p.x+movedX,p.z+dz)){movedZ=dz}
  }
- if(Math.hypot(movedX,movedZ)>.0001){p.x+=movedX;p.z+=movedZ;return {moved:true,x:movedX,z:movedZ}}
- return {moved:false,x:0,z:0};
+ if(Math.hypot(movedX,movedZ)>.0001){p.x+=movedX;p.z+=movedZ;return {moved:true,x:movedX,z:movedZ,escaped:startingOverlapped&&!collides(new THREE.Vector3(p.x,0,p.z))}}
+ return {moved:false,x:0,z:0,escaped:false};
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));

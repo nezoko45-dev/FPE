@@ -639,26 +639,26 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  if(Math.hypot(movedX,movedZ)>.0001){p.x+=movedX;p.z+=movedZ;return {moved:true,x:movedX,z:movedZ,escaped:startingOverlapped&&!collides(new THREE.Vector3(p.x,0,p.z))}}
  return {moved:false,x:0,z:0,escaped:false};
 }
+function fpeRaycastCandidateClear(agent,from,to,raycaster){
+ const dx=to.x-from.x,dz=to.z-from.z,distance=Math.hypot(dx,dz);
+ if(distance<.06)return true;
+ const origin=new THREE.Vector3(from.x,(agent.root.position.y||0)+.85,from.z);
+ const direction=new THREE.Vector3(dx/distance,0,dz/distance);
+ raycaster.set(origin,direction);raycaster.near=.04;raycaster.far=Math.max(.04,distance-.22);
+ const hits=raycaster.intersectObjects(steeringObstacleMeshes,false);
+ return !hits.some(hit=>hit.distance<distance-.2);
+}
 function fpeBuildCameraCandidateChain(agent,target,obstacleCell){
- const p=agent.root.position;
- // The camera tells us which object is blocking the chase. Use that image
- // direction and depth to select the matching obstacle contour, then build
- // candidates OUTSIDE its rectangle (an ellipse would cut through corners).
- const dirX=obstacleCell.worldX,dirZ=obstacleCell.worldZ,depth=obstacleCell.distance;
+ const p=agent.root.position,dirX=obstacleCell.worldX,dirZ=obstacleCell.worldZ,depth=obstacleCell.distance;
  const center={x:p.x+dirX*depth,z:p.z+dirZ*depth};
  const searchRadius=THREE.MathUtils.clamp(depth*.65+3,4,14);
  const entries=queryFPEGlobalObstacleMap(center.x,center.z,searchRadius);
  const nearest=entries.map(entry=>{
-  const b=entry.contour;
-  const qx=THREE.MathUtils.clamp(center.x,b.minX,b.maxX);
-  const qz=THREE.MathUtils.clamp(center.z,b.minZ,b.maxZ);
+  const b=entry.contour,qx=THREE.MathUtils.clamp(center.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(center.z,b.minZ,b.maxZ);
   return {entry,distance:Math.hypot(qx-center.x,qz-center.z)};
  }).sort((a,b)=>a.distance-b.distance)[0];
  if(!nearest)return [];
- const b=nearest.entry.contour;
- // Keep the entire candidate chain outside the wall, with extra room for
- // the NPC's collision radius. Samples follow the four sides of the AABB.
- const pad=FPE_RAY_CONFIG.cornerPadding+FPE_RAY_CONFIG.agentPadding+.35;
+ const b=nearest.entry.contour,pad=FPE_RAY_CONFIG.cornerPadding+FPE_RAY_CONFIG.agentPadding+.35;
  const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
  const w=maxX-minX,h=maxZ-minZ,perimeter=2*(w+h),ring=[];
  for(let i=0;i<64;i++){
@@ -669,30 +669,42 @@ function fpeBuildCameraCandidateChain(agent,target,obstacleCell){
   else{d-=w;x=minX;z=maxZ-d}
   ring.push({x,z,index:i});
  }
- const nearby=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,Math.hypot(target.x-p.x,target.z-p.z)*.5+searchRadius+8);
- const valid=ring.map(c=>fpeRayPointClear(c.x,c.z,nearby,.08));
- const routes=[];
- for(let start=0;start<64;start++){
-  if(!valid[start]||!fpeMapSegmentClear(p.x,p.z,ring[start].x,ring[start].z,.42))continue;
-  for(const dir of [1,-1]){
-   const chain=[],first=ring[start];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
-   if(!fpeMapSegmentClear(previous.x,previous.z,first.x,first.z,.42))continue;
-   for(let step=0;step<64;step++){
-    const c=ring[(start+dir*step+128)%64];
-    if(!valid[c.index]||!fpeMapSegmentClear(previous.x,previous.z,c.x,c.z,.42)){ok=false;break}
-    chain.push({x:c.x,z:c.z,direct:false});
-    cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
-    if(fpeMapSegmentClear(c.x,c.z,target.x,target.z,.42)){
-     chain.push({x:target.x,z:target.z,direct:true});
-     cost+=Math.hypot(target.x-c.x,target.z-c.z);finished=true;break;
-    }
+ // Cast an individual candidate ray toward every point around the detected
+ // object. The best reachable point is the one with the lowest total
+ // approach-plus-target distance, not merely the first visible point.
+ const raycaster=new THREE.Raycaster();
+ const candidateRays=[];
+ for(const c of ring){
+  const reachable=fpeRaycastCandidateClear(agent,p,c,raycaster);
+  const targetVisible=reachable&&fpeRaycastCandidateClear(agent,c,target,raycaster);
+  const score=reachable?(Math.hypot(c.x-p.x,c.z-p.z)+Math.hypot(target.x-c.x,target.z-c.z)+(targetVisible?0:2.5)):Infinity;
+  candidateRays.push({candidate:c,reachable,targetVisible,score});
+ }
+ const viable=candidateRays.filter(v=>v.reachable).sort((a,b)=>a.score-b.score);
+ if(!viable.length){fpeUpdateRayGizmo(agent,ring,null);return []}
+ const best=viable[0],start=best.candidate.index,nearby=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,Math.hypot(target.x-p.x,target.z-p.z)*.5+searchRadius+8);
+ const valid=ring.map(c=>fpeRayPointClear(c.x,c.z,nearby,.08)),routes=[];
+ // From the best candidate, cast rays along both neighboring directions.
+ // Continue candidate-to-candidate until a ray can reach the target.
+ for(const dir of [1,-1]){
+  const chain=[];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
+  const first=ring[start];
+  if(!valid[start]||!fpeRaycastCandidateClear(agent,previous,first,raycaster))continue;
+  for(let step=0;step<64;step++){
+   const c=ring[(start+dir*step+128)%64];
+   if(!valid[c.index]||!fpeRaycastCandidateClear(agent,previous,c,raycaster)){ok=false;break}
+   chain.push({x:c.x,z:c.z,direct:false});
+   cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
+   if(fpeRaycastCandidateClear(agent,c,target,raycaster)){
+    chain.push({x:target.x,z:target.z,direct:true});
+    cost+=Math.hypot(target.x-c.x,target.z-c.z);finished=true;break;
    }
-   if(ok&&finished)routes.push({chain,cost});
   }
+  if(ok&&finished)routes.push({chain,cost});
  }
  routes.sort((a,b)=>a.cost-b.cost);
  const chosen=routes[0]?.chain||[];
- fpeUpdateRayGizmo(agent,ring,chosen[0]||null);
+ fpeUpdateRayGizmo(agent,ring,best.candidate);
  return chosen;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){

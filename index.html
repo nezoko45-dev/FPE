@@ -647,16 +647,33 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  let desiredX=dx/distance,desiredZ=dz/distance;
  const heading=ud.wallFollowHeading||agent.moveDir||{x:Math.sin(root.rotation.y),z:Math.cos(root.rotation.y)};
  const hLen=Math.hypot(heading.x||0,heading.z||0)||1,forwardX=(heading.x||0)/hLen,forwardZ=(heading.z||1)/hLen;
- // Aim the camera at the nearest wall/desk in the forward corridor.
- let nearest=null,nearestDistance=4.2;
- for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,5)){
-  const b=entry.contour,cx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),cz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ);
+ // Lock onto one detected wall/desk so tiny scan changes cannot make
+ // the camera jump between neighboring objects every frame.
+ const nearbyObstacles=queryFPEGlobalObstacleMap(p.x,p.z,5.5);
+ const lockedEntry=ud.cameraObstacle?nearbyObstacles.find(entry=>entry.box===ud.cameraObstacle):null;
+ let nearest=null,nearestDistance=5.5;
+ if(lockedEntry){
+  const b=lockedEntry.contour,cx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),cz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ);
   const ox=cx-p.x,oz=cz-p.z,d=Math.hypot(ox,oz);
-  if(d<.08||d>nearestDistance)continue;
-  const along=(ox*forwardX+oz*forwardZ)/d,side=Math.abs(ox*forwardZ-oz*forwardX)/d;
-  if(along<-.12||side>1.05)continue;
-  nearest={x:ox/d,z:oz/d,distance:d,box:entry.box};nearestDistance=d;
+  const along=d>.001?(ox*forwardX+oz*forwardZ)/d:1,side=d>.001?Math.abs(ox*forwardZ-oz*forwardX)/d:0;
+  // Keep following the same object while it remains nearby and generally
+  // beside/ahead of the NPC; release it only after passing or leaving it.
+  if(d>.08&&d<5.5&&along>-.55&&side<1.65){
+   nearest={x:ox/d,z:oz/d,distance:d,box:lockedEntry.box};nearestDistance=5.5;
+  }
  }
+ if(!nearest){
+  ud.cameraObstacle=null;
+  for(const entry of nearbyObstacles){
+   const b=entry.contour,cx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),cz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ);
+   const ox=cx-p.x,oz=cz-p.z,d=Math.hypot(ox,oz);
+   if(d<.08||d>4.2)continue;
+   const along=(ox*forwardX+oz*forwardZ)/d,side=Math.abs(ox*forwardZ-oz*forwardX)/d;
+   if(along<-.12||side>1.05)continue;
+   nearest={x:ox/d,z:oz/d,distance:d,box:entry.box};nearestDistance=d;
+  }
+ }
+ if(nearest)ud.cameraObstacle=nearest.box;
  const hasObstacle=!!nearest;
  const cameraYaw=hasObstacle?Math.atan2(nearest.x,nearest.z):Math.atan2(forwardX,forwardZ);
  const cells=scanNineDepthSections(root,1.2,cameraYaw);

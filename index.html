@@ -676,21 +676,34 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   candidates.push({vx,vz,forward,cross,headingScore,open:cell.openRatio,clearance:cell.distance,section:cell.row*3+cell.col});
  }
  if(!candidates.length){
-  // An all-wall camera frame is not a stop signal. Slide parallel to the
-  // nearest visible obstacle, keeping the chosen side until an opening appears.
-  const stepSize=Math.min(speed*frameDt,.16),side=ud.wallFollowSide||1;
+  // Commit to one wall-follow direction instead of re-ranking every frame.
+  // This prevents tiny camera/nearest-wall changes from flipping movement.
+  const stepSize=Math.min(speed*frameDt,.16),wasWallFollowing=ud.navigationMode==='camera-all-wall-tangent-follow';
   const tangent=nearest?{x:nearest.z,z:-nearest.x}:null;
-  const escape=[];
-  if(tangent){
-   escape.push({x:tangent.x*side,z:tangent.z*side});
-   escape.push({x:-tangent.x*side,z:-tangent.z*side});
-   escape.push({x:desiredX*.35+tangent.x*side*.94,z:desiredZ*.35+tangent.z*side*.94});
-   escape.push({x:desiredX*.35-tangent.x*side*.94,z:desiredZ*.35-tangent.z*side*.94});
+  if(!ud.wallFollowSide&&tangent){
+   const towardTarget=tangent.x*desiredX+tangent.z*desiredZ;
+   ud.wallFollowSide=towardTarget>=0?1:-1;
   }
-  for(let i=0;i<24;i++){const a=i*Math.PI*2/24;escape.push({x:Math.sin(a),z:Math.cos(a)})}
-  escape.sort((a,b)=>(b.x*desiredX+b.z*desiredZ)-(a.x*desiredX+a.z*desiredZ));
-  let escapeStep=null,escapeDir=null;
-  for(const dir of escape){const step=fpeCollisionSafeStep(agent,dir.x,dir.z,stepSize);if(step.moved){escapeStep=step;escapeDir=dir;break}}
+  const side=ud.wallFollowSide||1;
+  const escape=[];
+  const addEscape=(x,z)=>{const n=Math.hypot(x,z)||1,xn=x/n,zn=z/n;if(!escape.some(v=>Math.abs(v.x-xn)<.02&&Math.abs(v.z-zn)<.02))escape.push({x:xn,z:zn})};
+  // Keep the last successful heading at the front of the list for as long
+  // as the camera remains in the all-wall state.
+  if(wasWallFollowing&&ud.wallFollowHeading)addEscape(ud.wallFollowHeading.x,ud.wallFollowHeading.z);
+  if(tangent){
+   addEscape(tangent.x*side,tangent.z*side);
+   addEscape(desiredX*.2+tangent.x*side*.98,desiredZ*.2+tangent.z*side*.98);
+   addEscape(-tangent.x*side,-tangent.z*side);
+  }
+  for(let i=0;i<24;i++){const a=i*Math.PI*2/24;addEscape(Math.sin(a),Math.cos(a))}
+  // Fallback directions are ranked against the committed heading, not the
+  // changing target vector, so they cannot oscillate left/right each scan.
+  if(wasWallFollowing&&ud.wallFollowHeading){
+   const h=ud.wallFollowHeading,hl=Math.hypot(h.x,h.z)||1;
+   escape.sort((a,b)=>(b.x*h.x/hl+b.z*h.z/hl)-(a.x*h.x/hl+a.z*h.z/hl));
+  }
+  let escapeStep=null;
+  for(const dir of escape){const step=fpeCollisionSafeStep(agent,dir.x,dir.z,stepSize);if(step.moved){escapeStep=step;break}}
   if(!escapeStep){ud.navigationMode='all-wall-no-collision-free-tangent';ud.lastBlockedAt=elapsed;return false}
   const movedLen=Math.hypot(escapeStep.x,escapeStep.z)||1,mx=escapeStep.x/movedLen,mz=escapeStep.z/movedLen;
   const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));

@@ -542,6 +542,35 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  if(Math.hypot(movedX,movedZ)>.0001){p.x+=movedX;p.z+=movedZ;return {moved:true,x:movedX,z:movedZ,escaped:startingOverlapped&&!collides(new THREE.Vector3(p.x,0,p.z))}}
  return {moved:false,x:0,z:0,escaped:false};
 }
+function fpeFindVisibleScreenObstacleCandidate(agent,target){
+ const root=agent.root,p=root.position,yaw=root.rotation.y,entries=queryFPEGlobalObstacleMap(p.x,p.z,14);
+ const halfFov=.66;let visible=null,visibleDistance=Infinity;
+ for(const entry of entries){
+  const b=entry.contour,cx=Math.max(b.minX,Math.min(p.x,b.maxX)),cz=Math.max(b.minZ,Math.min(p.z,b.maxZ));
+  const dx=cx-p.x,dz=cz-p.z,distance=Math.hypot(dx,dz);
+  if(distance<.05||distance>13)continue;
+  const angle=Math.atan2(Math.sin(Math.atan2(dx,dz)-yaw),Math.cos(Math.atan2(dx,dz)-yaw));
+  if(Math.abs(angle)>halfFov)continue;
+  if(distance<visibleDistance){visible=entry;visibleDistance=distance}
+ }
+ if(!visible)return null;
+ // Choose a reachable edge candidate that turns around the visible object while
+ // still making progress toward the current target. Re-evaluate until it leaves FOV.
+ const b=visible.contour,dx=target.x-p.x,dz=target.z-p.z;
+ let best=null,bestScore=Infinity;
+ for(const pad of [1.05,1.55,2.2]){
+  const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad,mx=(minX+maxX)*.5,mz=(minZ+maxZ)*.5;
+  const candidates=[{x:mx,z:minZ},{x:maxX,z:mz},{x:mx,z:maxZ},{x:minX,z:mz},{x:minX,z:minZ},{x:maxX,z:minZ},{x:maxX,z:maxZ},{x:minX,z:maxZ}];
+  for(const c of candidates){
+   if(!fpeRayPointClear(c.x,c.z,entries,.08)||!fpeMapSegmentClear(p.x,p.z,c.x,c.z,.12)||!fpeCandidateSegmentWalkable(p.x,p.z,c.x,c.z)||!fpeCandidateCanStartMoving(agent,c))continue;
+   const remaining=Math.hypot(target.x-c.x,target.z-c.z),travel=Math.hypot(c.x-p.x,c.z-p.z);
+   const progress=(dx*(c.x-p.x)+dz*(c.z-p.z))/(Math.hypot(dx,dz)||1);
+   const score=remaining+travel*.035-progress*.08;
+   if(score<bestScore){bestScore=score;best=c}
+  }
+ }
+ return best;
+}
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
@@ -572,7 +601,11 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   }
   ud.fpeCandidateSequence=route;ud.fpeSequenceIndex=index;ud.fpeCandidateScanAt=elapsed;
  }
- const selected=route?.[index];
+ let selected=route?.[index];
+ // Screen-space obstacle avoidance: if an object is inside the NPC's forward
+ // view cone, steer around its edge until that object leaves the view.
+ const screenCandidate=fpeFindVisibleScreenObstacleCandidate(agent,target);
+ if(screenCandidate)selected=screenCandidate;
  if(!selected){ud.navigationMode='ray-candidates-no-clear-sequence';return false}
  ud.fpeSequenceIndex=index;
  const vx=selected.x-p.x,vz=selected.z-p.z,len=Math.hypot(vx,vz)||1;

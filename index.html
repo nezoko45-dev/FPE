@@ -17,6 +17,26 @@ const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-per
 const aiDepthTarget=new THREE.WebGLRenderTarget(48,32,{format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true,stencilBuffer:false});
 const aiDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
 const aiDepthPixels=new Uint8Array(48*32*4);
+let depthMonitorPanel=null;
+function updateDepthMonitor(cells,selected=-1){
+ if(!depthMonitorPanel){
+  depthMonitorPanel=document.createElement('div');
+  depthMonitorPanel.id='survivor-depth-monitor';
+  Object.assign(depthMonitorPanel.style,{position:'fixed',right:'12px',top:'12px',zIndex:'30',width:'220px',padding:'9px',border:'1px solid rgba(190,220,255,.65)',borderRadius:'8px',background:'rgba(5,12,22,.88)',color:'#eaf4ff',font:'12px/1.25 monospace',pointerEvents:'none',boxShadow:'0 3px 18px #0008'});
+  document.body.appendChild(depthMonitorPanel);
+ }
+ depthMonitorPanel.replaceChildren();
+ const heading=document.createElement('div');heading.textContent='SURVIVOR CAMERA · DEPTH';heading.style.cssText='font-weight:bold;letter-spacing:.5px;margin-bottom:7px';depthMonitorPanel.appendChild(heading);
+ const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(3,1fr);gap:4px';depthMonitorPanel.appendChild(grid);
+ for(let i=0;i<9;i++){
+  const cell=cells?.[i],d=cell?.distance??0,blocked=d<1.35;
+  const tile=document.createElement('div');
+  tile.textContent=cell?(d>=31.5?'CLEAR\n32m+':(blocked?'BLOCKED\n':'CLEAR\n')+d.toFixed(1)+'m'):'NO DATA';
+  tile.style.cssText='white-space:pre-line;text-align:center;padding:9px 2px;min-height:30px;border-radius:4px;font-weight:bold;background:'+(blocked?'rgba(220,55,55,.72)':'rgba(35,155,95,.65)')+';border:2px solid '+(i===selected?'#ffe45c':'#ffffff22')+';color:white;box-sizing:border-box';
+  grid.appendChild(tile);
+ }
+ const footer=document.createElement('div');footer.textContent=selected>=0?'SELECTED: '+(Math.floor(selected/3)+1)+' / '+(selected%3+1)+'  ·  yellow outline':'SELECTED: NONE';footer.style.cssText='margin-top:7px;color:#ffe45c';depthMonitorPanel.appendChild(footer);
+}
 function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  const ud=actorRoot.userData||(actorRoot.userData={}),now=performance.now();
  let state=ud.depthNavigation;
@@ -74,6 +94,7 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
   actorRoot.visible=wasVisible;
   helper.update();helper.visible=depthFovGizmosVisible;
  }
+ updateDepthMonitor(sections,-1);
  ud.depthNavigation={camera,helper,sections,nextScan:now+145};
  return sections;
 }
@@ -94,8 +115,9 @@ function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOv
   const score=Math.min(cell.distance,14)*.24+alignment*2.5-Math.abs(cell.angle)*.22+centerBonus;
   if(score>bestScore){bestScore=score;best=cell}
  }
- if(!best)return null;
- return {x:best.worldX,z:best.worldZ,clearance:best.distance,section:best.row*3+best.col,angle:best.angle};
+ if(!best){updateDepthMonitor(cells,-1);return null;}
+ const selected=best.row*3+best.col;updateDepthMonitor(cells,selected);
+ return {x:best.worldX,z:best.worldZ,clearance:best.distance,section:selected,angle:best.angle};
 }
 
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=.5;sun.shadow.camera.far=110;sun.shadow.bias=-.00025;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);

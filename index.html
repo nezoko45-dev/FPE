@@ -91,12 +91,11 @@ function buildCameraGpsTrail(cells,targetAngle){
  for(let midCol=0;midCol<3;midCol++)for(let farCol=0;farCol<3;farCol++){
   if(Math.abs(midCol-1)>1||Math.abs(farCol-midCol)>1)continue;
   const path=[byKey.get(7),byKey.get(3+midCol),byKey.get(farCol)];
-  if(path.some(c=>!c||c.distance<1.15||c.nearRatio>.68))continue;
+  if(path.some(c=>!c)||path.slice(1).some(c=>c.distance<1.15||c.nearRatio>.68))continue;
   let cost=0;
   for(let i=0;i<path.length;i++){
    const c=path[i];
-   cost+=c.nearRatio*8+c.midRatio*2.2-Math.min(c.distance,14)*.22-c.openRatio*1.4;
-   if(i)cost+=Math.abs(c.col-path[i-1].col)*.28;
+   if(i){cost+=c.nearRatio*8+c.midRatio*2.2-Math.min(c.distance,14)*.22-c.openRatio*1.4;cost+=Math.abs(c.col-path[i-1].col)*.28;}
   }
   cost+=Math.abs(farCol-targetCol)*1.35;
   if(cost<bestCost){bestCost=cost;best=path}

@@ -658,7 +658,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const candidates=[];
  for(const cell of cells){
   const len=Math.hypot(cell.worldX,cell.worldZ)||1,vx=cell.worldX/len,vz=cell.worldZ/len;
-  if(cell.distance<.82||cell.nearRatio>.72||!fpeMapSegmentClear(p.x,p.z,p.x+vx*.85,p.z+vz*.85,.46))continue;
+  // Depth is a direction preference, not a long-range pass/fail gate.
+  // The short collision-safe step below decides whether this frame can move.
+  if(cell.distance<.48||cell.nearRatio>.88)continue;
   const forward=vx*desiredX+vz*desiredZ,cross=desiredX*vz-desiredZ*vx,headingScore=vx*forwardX+vz*forwardZ;
   candidates.push({vx,vz,forward,cross,headingScore,open:cell.openRatio,clearance:cell.distance,section:cell.row*3+cell.col});
  }
@@ -680,15 +682,34 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   sideCandidates.sort((a,b)=>{const score=c=>c.headingScore*.85+c.forward*1.45+c.open*1.2+Math.min(8,c.clearance)*.08;return score(b)-score(a)});
   chosen=sideCandidates[0]||null;
  }
- if(!chosen){ud.navigationMode='camera-no-safe-side';return false}
- const result=fpeCollisionSafeStep(agent,chosen.vx,chosen.vz,Math.min(speed*frameDt,.16));
- if(!result.moved){ud.navigationMode='collision-blocked';return false}
+ if(!chosen){ud.navigationMode='camera-no-safe-side'}
+ const stepSize=Math.min(speed*frameDt,.16);
+ // Try the camera's preferred direction first, then its other visible sectors.
+ // If every camera sector is blocked, sweep a cheap 24-direction local compass.
+ // This is a short movement probe, not pathfinding or raycasting.
+ const attempts=[];
+ const addAttempt=c=>{if(!c||attempts.some(a=>Math.abs(a.vx-c.vx)<.001&&Math.abs(a.vz-c.vz)<.001))return;attempts.push(c)};
+ if(chosen)addAttempt(chosen);
+ const rank=c=>c.headingScore*.9+c.forward*1.55+c.open*.8+Math.min(8,c.clearance)*.035;
+ for(const c of candidates.slice().sort((a,b)=>rank(b)-rank(a)))addAttempt(c);
+ for(let i=0;i<24;i++){
+  const a=i*Math.PI*2/24,vx=Math.sin(a),vz=Math.cos(a);
+  addAttempt({vx,vz,forward:vx*desiredX+vz*desiredZ,cross:desiredX*vz-desiredZ*vx,headingScore:vx*forwardX+vz*forwardZ,open:0,clearance:0,section:-1});
+ }
+ attempts.sort((a,b)=>rank(b)-rank(a));
+ let chosenMove=null,result=null;
+ for(const attempt of attempts){
+  const step=fpeCollisionSafeStep(agent,attempt.vx,attempt.vz,stepSize);
+  if(step.moved){chosenMove=attempt;result=step;break}
+ }
+ if(!result){ud.navigationMode='collision-blocked-all-directions';ud.lastBlockedAt=elapsed;return false}
+ chosen=chosenMove;
  const len=Math.hypot(result.x,result.z)||1,mx=result.x/len,mz=result.z/len;
  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
  ud.wallFollowHeading={x:chosen.vx,z:chosen.vz};ud.cameraObstacle=hasObstacle?nearest.box:null;
- ud.navigationMode=hasObstacle?'camera-facing-obstacle':directClear?'camera-facing-forward':'camera-following-edge';
+ ud.navigationMode=chosen.section<0?'camera-local-compass-recovery':hasObstacle?'camera-facing-obstacle':directClear?'camera-facing-forward':'camera-following-edge';
  ud.depthSection=chosen.section;ud.depthClearance=chosen.clearance;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;

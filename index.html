@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{margin:0;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:3;top:12px;left:12px;background:#101722dd;border:1px solid #ffffff35;border-radius:10px;padding:12px 16px;min-width:220px;line-height:1.65}#hud b{color:#ffe36a}#msg{color:#ff8c8c}#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#10131beF}#panel{max-width:560px;padding:32px;background:#202635;border:1px solid #ffffff35;border-radius:16px;text-align:center}button{font:inherit;font-weight:700;padding:12px 24px;border:0;border-radius:9px;background:#f0d65a;color:#181818;cursor:pointer}#hint{opacity:.75;font-size:13px}
 </style></head><body>
 <div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
-<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle legacy gizmos · Esc release mouse</p></div></div>
+<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle candidate gizmos · V toggle survivor camera FOV · Esc release mouse</p></div></div>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}
 </script>
@@ -27,6 +27,10 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  const p=actorRoot.position;
  camera.position.set(p.x,p.y+eyeHeight,p.z);
  camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
+ camera.updateMatrixWorld(true);
+ let helper=state?.helper;
+ if(!helper){helper=new THREE.CameraHelper(camera);helper.userData.isDepthFovHelper=true;scene.add(helper)}
+ helper.visible=false;helper.update();
  const wasVisible=actorRoot.visible,oldOverride=scene.overrideMaterial,oldTarget=renderer.getRenderTarget(),oldAutoClear=renderer.autoClear,oldBackground=scene.background,oldClearColor=renderer.getClearColor(new THREE.Color()),oldClearAlpha=renderer.getClearAlpha();
  let sections=null;
  try{
@@ -50,8 +54,16 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
    }
    values.sort((a,b)=>a-b);
    const distance=values.length?values[Math.floor((values.length-1)*.38)]:far;
-   const localX=(col-1)*.78,localZ=[1.35,.95,.58][row];
-   cells.push({row,col,localX,localZ,distance,angle:Math.atan2(localX,localZ)});
+   // Cast a direction through this cell's exact image-space center using the
+   // camera's real vertical FOV and aspect ratio (not hand-tuned angles).
+   const ndcX=((col+.5)/3)*2-1,ndcY=1-((row+.5)/3)*2;
+   const tanHalf=Math.tan(THREE.MathUtils.degToRad(camera.fov)*.5);
+   const viewRay=new THREE.Vector3(ndcX*tanHalf*camera.aspect,ndcY*tanHalf,-1).applyQuaternion(camera.quaternion);
+   const horizontal=Math.hypot(viewRay.x,viewRay.z)||1;
+   const worldX=viewRay.x/horizontal,worldZ=viewRay.z/horizontal;
+   const localX=Math.cos(yaw)*worldX-Math.sin(yaw)*worldZ;
+   const localZ=Math.sin(yaw)*worldX+Math.cos(yaw)*worldZ;
+   cells.push({row,col,localX,localZ,worldX,worldZ,distance,angle:Math.atan2(localX,localZ)});
   }
   sections=cells;
  }catch(error){console.warn('AI depth scan failed:',error);sections=state?.sections||null}
@@ -60,8 +72,9 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
   scene.overrideMaterial=oldOverride;scene.background=oldBackground;renderer.setClearColor(oldClearColor,oldClearAlpha);
   renderer.autoClear=oldAutoClear;
   actorRoot.visible=wasVisible;
+  helper.update();helper.visible=depthFovGizmosVisible;
  }
- ud.depthNavigation={camera,sections,nextScan:now+145};
+ ud.depthNavigation={camera,helper,sections,nextScan:now+145};
  return sections;
 }
 function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOverride=null){
@@ -82,15 +95,12 @@ function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOv
   if(score>bestScore){bestScore=score;best=cell}
  }
  if(!best)return null;
- const wx=Math.sin(yaw)*best.localZ-Math.cos(yaw)*best.localX;
- const wz=Math.cos(yaw)*best.localZ+Math.sin(yaw)*best.localX;
- const len=Math.hypot(wx,wz)||1;
- return {x:wx/len,z:wz/len,clearance:best.distance,section:best.row*3+best.col,angle:best.angle};
+ return {x:best.worldX,z:best.worldZ,clearance:best.distance,section:best.row*3+best.col,angle:best.angle};
 }
 
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=.5;sun.shadow.camera.far=110;sun.shadow.bias=-.00025;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);
 const DAY=150,NIGHT=480,TRANS=12;let phaseTime=0,nightMix=0,started=false,dead=false,respawnAt=0,hp=100,papers=0,oreos=0,elapsed=0,lastAttack=-99;
-let playerMovedUntil=0,teacherRayGizmosVisible=true;
+let playerMovedUntil=0,teacherRayGizmosVisible=true,depthFovGizmosVisible=true;
 const daySky=new THREE.Color(0x9ba8b9),nightSky=new THREE.Color(0x101323),sky=new THREE.Color();scene.background=daySky.clone();
 // No fog, no cycle-driven visibility changes, no scene rebuild during transitions.
 const mat=(color,roughness=.9)=>new THREE.MeshStandardMaterial({color,roughness});
@@ -203,7 +213,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){fpeToggleRayGizmos();const msg=document.querySelector('#msg');if(msg)msg.textContent='RAY CANDIDATE GIZMOS · '+(fpeRayGizmosVisible?'ON':'OFF');}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){fpeToggleRayGizmos();const msg=document.querySelector('#msg');if(msg)msg.textContent='RAY CANDIDATE GIZMOS · '+(fpeRayGizmosVisible?'ON':'OFF');}if(e.code==='KeyV'&&!e.repeat){depthFovGizmosVisible=!depthFovGizmosVisible;for(const child of scene.children)if(child.userData?.isDepthFovHelper)child.visible=depthFovGizmosVisible;const msg=document.querySelector('#msg');if(msg)msg.textContent='SURVIVOR CAMERA FOV · '+(depthFovGizmosVisible?'ON':'OFF');}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){

@@ -556,7 +556,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
  camera.updateMatrixWorld(true);
  const entries=queryFPEGlobalObstacleMap(p.x,p.z,16);
  const cells=Array.from({length:9},()=>({blocked:false,coverage:0,nearest:16}));
- const corner=new THREE.Vector3();
+ const corner=new THREE.Vector3(),visibleBoxes=new Map();
  for(const entry of entries){
   // The spatial index stores compact x/z contour fields; use the original
   // THREE.Box3 for its full min/max vectors when projecting 3D corners.
@@ -575,6 +575,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
    }
   }
   if(!visibleCorners)continue;
+  visibleBoxes.set(entry.box,{nearest});
   left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);
   bottom=THREE.MathUtils.clamp(bottom,-1,1);top=THREE.MathUtils.clamp(top,-1,1);
   if(right<left||top<bottom)continue;
@@ -602,6 +603,16 @@ function fpeGetNineSectionScreenSteering(agent,target){
   const blocked=middle.blocked||(upper.blocked&&lower.blocked);
   return {x:Math.sin(root.rotation.y+offset),z:Math.cos(root.rotation.y+offset),heading:root.rotation.y+offset,sector:col,blocked,score:(blocked?7:0)+obstruction*1.15+alignment*.8-nearest*.035+Math.abs(offset)*.02};
  });
+ // A selected avoidance direction becomes a world-space steering lock while
+ // the same obstacle remains anywhere inside the NPC's projected camera view.
+ const lock=ud.screenSteeringLock;
+ if(lock){
+  if(visibleBoxes.has(lock.box)){
+   ud.navigationViewCells=cells.map(cell=>cell.blocked?1:0);
+   return [{x:lock.x,z:lock.z,heading:lock.heading,sector:lock.sector,blocked:false,locked:true}];
+  }
+  ud.screenSteeringLock=null;
+ }
  lanes.sort((a,b)=>a.score-b.score);
  const previous=Number.isInteger(ud.screenSteeringSector)?ud.screenSteeringSector:-1;
  if(previous>=0){
@@ -609,6 +620,14 @@ function fpeGetNineSectionScreenSteering(agent,target){
   if(old&&!old.blocked&&old.score<=lanes[0].score+.3){lanes.splice(lanes.indexOf(old),1);lanes.unshift(old)}
  }
  ud.navigationViewCells=cells.map(cell=>cell.blocked?1:0);
+ // Snapshot the best escape direction against the nearest visible obstacle.
+ // It is deliberately held in world space, not recalculated every frame.
+ if(visibleBoxes.size&&lanes.length){
+  const nearestEntry=[...visibleBoxes.entries()].sort((a,b)=>a[1].nearest-b[1].nearest)[0];
+  const chosen=lanes[0];
+  ud.screenSteeringLock={box:nearestEntry[0],x:chosen.x,z:chosen.z,heading:chosen.heading,sector:chosen.sector};
+  return [{...chosen,locked:true}];
+ }
  return lanes;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){

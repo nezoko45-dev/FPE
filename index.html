@@ -372,25 +372,17 @@ let fpeRayGizmosVisible=false;
 const fpeRayGizmoAgents=new Set();
 function fpeRayGizmoFor(agent){
  const root=agent.root;if(root.userData.fpeRayGizmo)return root.userData.fpeRayGizmo;
- const group=new THREE.Group();group.name='FPE ray-navigation gizmos';group.visible=fpeRayGizmosVisible;scene.add(group);
- const candidates=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x8be9ff,size:.22,sizeAttenuation:true,transparent:true,opacity:.9,depthTest:false}));
- const chosen=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffa51f,transparent:true,opacity:1,depthTest:false}));
- candidates.renderOrder=901;chosen.renderOrder=902;group.add(candidates,chosen);
- const data={group,candidates,chosen};root.userData.fpeRayGizmo=data;fpeRayGizmoAgents.add(data);return data;
+ const group=new THREE.Group();group.name='FPE candidate-ray gizmos';group.visible=fpeRayGizmosVisible;scene.add(group);
+ const rays=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.82,depthTest:false}));
+ const chosen=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffc247,transparent:true,opacity:1,depthTest:false}));
+ rays.renderOrder=901;chosen.renderOrder=902;group.add(rays,chosen);
+ const data={group,rays,chosen};root.userData.fpeRayGizmo=data;fpeRayGizmoAgents.add(data);return data;
 }
-function fpeSetRayGizmoGeometry(object,values){
+function fpeSetRayGizmoGeometry(object,values,colors=null){
  object.geometry.dispose();const geometry=new THREE.BufferGeometry();
  if(values.length)geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));
+ if(colors?.length)geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
  object.geometry=geometry;
-}
-function fpeUpdateRayGizmo(agent,points,choice){
- if(!fpeRayGizmosVisible)return;
- const g=fpeRayGizmoFor(agent),candidate=[];
- for(const p of points)candidate.push(p.x,.16,p.z);
- fpeSetRayGizmoGeometry(g.candidates,candidate);
- const p=agent.root.position,values=[p.x,.2,p.z];
- if(choice)values.push(choice.x,.2,choice.z);
- fpeSetRayGizmoGeometry(g.chosen,values);
 }
 function fpeToggleRayGizmos(){
  fpeRayGizmosVisible=!fpeRayGizmosVisible;
@@ -407,46 +399,34 @@ function fpeRayPointClear(x,z,entries,pad=.18){
  return true;
 }
 function fpeRayDetectTargetBlocker(agent,target){
-  const p=agent.root.position;
-  if(Math.hypot(target.x-p.x,target.z-p.z)<.2)return null;
-  // This ray does one job only: report the first obstacle on the direct target line.
-  return fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
+ const p=agent.root.position;
+ if(Math.hypot(target.x-p.x,target.z-p.z)<.2)return null;
+ return fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
 }
-function fpeBuildCurvedCandidateChain(agent,target,blocker){
-  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
-  if(distance<.2)return [{x:target.x,z:target.z,direct:true}];
-  const b=blocker.entry.contour,pad=FPE_RAY_CONFIG.cornerPadding+FPE_RAY_CONFIG.agentPadding;
-  const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
-  const cx=(minX+maxX)*.5,cz=(minZ+maxZ)*.5,rx=(maxX-minX)*.5,rz=(maxZ-minZ)*.5;
-  const entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+12);
-  const ring=[];
-  // Dense elliptical samples make the detour a smooth curved candidate chain.
-  // The NPC follows adjacent samples in order; it never cuts across the chord.
-  for(let i=0;i<64;i++){
-    const angle=i*Math.PI*2/64;
-    ring.push({x:cx+Math.cos(angle)*rx,z:cz+Math.sin(angle)*rz,index:i});
-  }
-  const valid=ring.map(c=>fpeRayPointClear(c.x,c.z,entries,.18));
-  const routes=[];
-  for(let start=0;start<64;start++){
-    if(!valid[start]||!fpeMapSegmentClear(p.x,p.z,ring[start].x,ring[start].z,.42))continue;
-    for(const dir of [1,-1]){
-      const chain=[];let previous={x:p.x,z:p.z},ok=true,finished=false,cost=0;
-      for(let step=0;step<64;step++){
-        const index=(start+dir*step+64*2)%64,c=ring[index];
-        if(!valid[index]||!fpeMapSegmentClear(previous.x,previous.z,c.x,c.z,.42)){ok=false;break}
-        chain.push({x:c.x,z:c.z,direct:false});cost+=Math.hypot(c.x-previous.x,c.z-previous.z);previous=c;
-        if(fpeMapSegmentClear(c.x,c.z,target.x,target.z,.42)){
-          chain.push({x:target.x,z:target.z,direct:true});cost+=Math.hypot(target.x-c.x,target.z-c.z);finished=true;break;
-        }
-      }
-      if(ok&&finished)routes.push({chain,cost});
-    }
-  }
-  routes.sort((a,b)=>a.cost-b.cost);
-  const chosen=routes[0]?.chain||[];
-  fpeUpdateRayGizmo(agent,ring,chosen[0]||null);
-  return chosen;
+function fpeBuildNearestClearCandidate(agent,target){
+ const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
+ const entries=queryFPEGlobalObstacleMap((p.x+target.x)*.5,(p.z+target.z)*.5,distance*.5+8);
+ const rayPositions=[],rayColors=[];
+ const addRay=(c,clear)=>{rayPositions.push(p.x,.24,p.z,c.x,.24,c.z);const color=clear?[.18,.95,.48]:[1,.24,.2];rayColors.push(...color,...color)};
+ const direct={x:target.x,z:target.z,direct:true};
+ const directClear=fpeRayPointClear(direct.x,direct.z,entries,.22)&&fpeMapSegmentClear(p.x,p.z,direct.x,direct.z,.42);
+ addRay(direct,directClear);
+ if(directClear){fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,direct);return direct}
+ const radius=3.2,count=32;let best=null,bestScore=Infinity;
+ for(let i=0;i<count;i++){
+  const angle=i*Math.PI*2/count,c={x:p.x+Math.sin(angle)*radius,z:p.z+Math.cos(angle)*radius,index:i};
+  const clear=fpeRayPointClear(c.x,c.z,entries,.28)&&fpeMapSegmentClear(p.x,p.z,c.x,c.z,.42);
+  addRay(c,clear);if(!clear)continue;
+  const remaining=Math.hypot(target.x-c.x,target.z-c.z),travel=Math.hypot(c.x-p.x,c.z-p.z);
+  const score=remaining+travel*.025;if(score<bestScore){bestScore=score;best=c}
+ }
+ fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,best);return best;
+}
+function fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,choice){
+ if(!fpeRayGizmosVisible)return;
+ const g=fpeRayGizmoFor(agent);fpeSetRayGizmoGeometry(g.rays,rayPositions,rayColors);
+ const p=agent.root.position,values=[p.x,.28,p.z];if(choice)values.push(choice.x,.28,choice.z);
+ fpeSetRayGizmoGeometry(g.chosen,values);
 }
 function fpeSmoothRoute(points,segmentClear){
  // Keep every generated obstacle candidate as an exact trail waypoint.
@@ -499,44 +479,24 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.14){ud.steeringVector=null;ud.fpeRayChain=null;ud.fpeRayChainIndex=0;return false}
- // Navigation is entirely obstacle-ray based: cast toward the chase target,
- // then build and follow a candidate chain around the first blocking object.
- let blocker=null;
- if(!ud.fpeRayChain?.length)blocker=fpeRayDetectTargetBlocker(agent,target);
- if(blocker){
-  const chain=fpeBuildCurvedCandidateChain(agent,target,blocker);
-  if(chain.length){ud.fpeRayChain=chain;ud.fpeRayChainIndex=0;ud.fpeRayChainTarget={x:target.x,z:target.z}}
- }
- let waypoint=null;
- if(ud.fpeRayChain?.length){
-  const last=ud.fpeRayChain[ud.fpeRayChain.length-1];
-  if(last?.direct){last.x=target.x;last.z=target.z}
-  let index=ud.fpeRayChainIndex||0;
-  while(index<ud.fpeRayChain.length-1&&Math.hypot(ud.fpeRayChain[index].x-p.x,ud.fpeRayChain[index].z-p.z)<.48)index++;
-  ud.fpeRayChainIndex=index;waypoint=ud.fpeRayChain[index];
-  if(index===ud.fpeRayChain.length-1&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.55){ud.fpeRayChain=null;ud.fpeRayChainIndex=0;waypoint=null}
- }
- // Re-check the direct target ray whenever a chain is not active.
- if(!waypoint){
-  ud.fpeRayChain=null;ud.fpeRayChainIndex=0;
-  const directBlocker=fpeRayDetectTargetBlocker(agent,target);
-  if(directBlocker){
-   const chain=fpeBuildCurvedCandidateChain(agent,target,directBlocker);
-   if(chain.length){ud.fpeRayChain=chain;ud.fpeRayChainIndex=0;waypoint=chain[0]}
-  }
- }
- if(!waypoint)waypoint={x:target.x,z:target.z};
- const vx=waypoint.x-p.x,vz=waypoint.z-p.z,len=Math.hypot(vx,vz)||1;
+ const distance=Math.hypot(target.x-p.x,target.z-p.z);
+ if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;return false}
+ let selected=ud.fpeSelectedCandidate;
+ const rescan=!selected||elapsed-(ud.fpeCandidateScanAt||-Infinity)>.16||
+  Math.hypot(selected.x-p.x,selected.z-p.z)<.72||
+  Math.hypot(selected.targetX-target.x,selected.targetZ-target.z)>1;
+ if(rescan){selected=fpeBuildNearestClearCandidate(agent,target);ud.fpeCandidateScanAt=elapsed;
+  ud.fpeSelectedCandidate=selected?{x:selected.x,z:selected.z,targetX:target.x,targetZ:target.z}:null}
+ if(!selected){ud.navigationMode='ray-candidates-no-clear-ray';return false}
+ const vx=selected.x-p.x,vz=selected.z-p.z,len=Math.hypot(vx,vz)||1;
  const step=fpeCollisionSafeStep(agent,vx/len,vz/len,Math.min(speed*frameDt,.16));
- if(!step.moved){ud.navigationMode='ray-candidate-waypoint-blocked';ud.lastBlockedAt=elapsed;return false}
+ if(!step.moved){ud.navigationMode='ray-candidate-step-blocked';ud.lastBlockedAt=elapsed;ud.fpeSelectedCandidate=null;return false}
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
- ud.steeringVector={x:mx,z:mz};
- ud.navigationMode=ud.fpeRayChain?'ray-obstacle-candidate-chain':'ray-direct-chase';
+ ud.steeringVector={x:mx,z:mz};ud.navigationMode='npc-clear-candidate-ray';
+ ud.fpeRayChain=null;ud.fpeRayChainIndex=0;ud.fpeCandidateChain=null;
  ud.cameraSection=null;ud.depthSection=null;ud.depthClearance=null;ud.cameraRepulsion=null;ud.cameraObstacle=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
@@ -590,7 +550,7 @@ function moveTrailAgent(agent,target,dt,speed){
  return moveTeacherPersistentVector(agent,target,dt,speed);
 }
 function moveSurvivorTrail(s,target,dt,speed){
- // Survivors use the same obstacle-ray and curved-candidate solver as teachers.
+ // Survivors use the same NPC-to-candidate clear-ray selection as teachers.
  // Survivor speeds are world-units per second; multiply by the frame delta exactly once.
  const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
  return moveTrailAgent(s,target,frameDt,speed);

@@ -413,6 +413,24 @@ function fpeCandidateSegmentWalkable(ax,az,bx,bz){
  }
  return exitedOverlap;
 }
+function fpeCandidateCanStartMoving(agent,candidate,speed=.16){
+ const p=agent.root.position,dx=candidate.x-p.x,dz=candidate.z-p.z,len=Math.hypot(dx,dz)||1;
+ const overlapped=collides(new THREE.Vector3(p.x,0,p.z)),step=overlapped?Math.max(speed,.72):speed;
+ const clear=(ax,az,bx,bz)=>{
+  const span=Math.hypot(bx-ax,bz-az),samples=Math.max(1,Math.ceil(span/.06));
+  let exited=!collides(new THREE.Vector3(ax,0,az));
+  for(let i=1;i<=samples;i++){
+   const q=i/samples,blocked=collides(new THREE.Vector3(ax+(bx-ax)*q,0,az+(bz-az)*q));
+   if(blocked&&exited)return false;
+   if(!blocked)exited=true;
+  }
+  return exited;
+ };
+ const x=dx/len*step,z=dz/len*step;
+ return clear(p.x,p.z,p.x+x,p.z+z)||
+  (Math.abs(x)>.0001&&clear(p.x,p.z,p.x+x,p.z))||
+  (Math.abs(z)>.0001&&clear(p.x,p.z,p.x,p.z+z));
+}
 function fpeBuildNearestClearCandidate(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  // Scan every nearby obstacle, not only the first object intersecting the target ray.
@@ -421,7 +439,7 @@ function fpeBuildNearestClearCandidate(agent,target){
  const addRay=(c,clear)=>{rayPositions.push(p.x,.24,p.z,c.x,.24,c.z);const color=clear?[.18,.95,.48]:[1,.24,.2];rayColors.push(...color,...color)};
  const direct={x:target.x,z:target.z,direct:true};
  const directBlocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
- const directClear=!directBlocker&&fpeRayPointClear(direct.x,direct.z,entries,.22)&&fpeCandidateSegmentWalkable(p.x,p.z,direct.x,direct.z);
+ const directClear=!directBlocker&&fpeRayPointClear(direct.x,direct.z,entries,.22)&&fpeCandidateSegmentWalkable(p.x,p.z,direct.x,direct.z)&&fpeCandidateCanStartMoving(agent,direct);
  addRay(direct,directClear);
  if(directClear){fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,direct);return direct}
  let best=null,bestScore=Infinity;
@@ -441,7 +459,7 @@ function fpeBuildNearestClearCandidate(agent,target){
    for(const c of candidates){
     c.obstacle=entry.box;c.objectId=entry.box.fpeSteerId||0;
     const mapClear=fpeRayPointClear(c.x,c.z,entries,.04)&&fpeMapSegmentClear(p.x,p.z,c.x,c.z,.12);
-    const clear=mapClear&&fpeCandidateSegmentWalkable(p.x,p.z,c.x,c.z);
+    const clear=mapClear&&fpeCandidateSegmentWalkable(p.x,p.z,c.x,c.z)&&fpeCandidateCanStartMoving(agent,c);
     addRay(c,clear);if(!clear)continue;
     const remaining=Math.hypot(target.x-c.x,target.z-c.z),travel=Math.hypot(c.x-p.x,c.z-p.z);
     const progress=(dx*(c.x-p.x)+dz*(c.z-p.z))/(distance||1);

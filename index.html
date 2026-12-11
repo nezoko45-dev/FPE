@@ -80,27 +80,19 @@ function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
  return sections;
 }
 function buildCameraGpsTrail(cells,targetAngle){
- // Treat the 3x3 depth image as a tiny camera map. Trace a connected line
- // from the lower-center image cell toward the target's projected image column.
  const byKey=new Map(cells.map(c=>[c.row*3+c.col,c]));
  const tanHalf=Math.tan(THREE.MathUtils.degToRad(100)*.5),targetNdc=Math.tan(targetAngle)/(tanHalf*1.5);
  const targetCol=THREE.MathUtils.clamp(Math.round((targetNdc+1)*1.5-.5),0,2);
  let best=null,bestCost=Infinity;
- // Enumerate the small set of continuous 3-row trails; adjacent rows may
- // shift by at most one image column, so the route cannot jump across obstacles.
  for(let midCol=0;midCol<3;midCol++)for(let farCol=0;farCol<3;farCol++){
-  if(Math.abs(midCol-1)>1||Math.abs(farCol-midCol)>1)continue;
   const path=[byKey.get(7),byKey.get(3+midCol),byKey.get(farCol)];
   if(path.some(c=>!c)||path.slice(1).some(c=>c.distance<1.15||c.nearRatio>.68))continue;
-  let cost=0;
-  for(let i=0;i<path.length;i++){
-   const c=path[i];
-   if(i){cost+=c.nearRatio*8+c.midRatio*2.2-Math.min(c.distance,14)*.22-c.openRatio*1.4;cost+=Math.abs(c.col-path[i-1].col)*.28;}
-  }
-  cost+=Math.abs(farCol-targetCol)*1.35;
+  let cost=Math.abs(farCol-targetCol)*1.7;
+  for(let i=1;i<path.length;i++){const c=path[i],prev=path[i-1];cost+=c.nearRatio*9+c.midRatio*2.5-Math.min(c.distance,14)*.24-c.openRatio*1.6;cost+=Math.abs(c.col-prev.col)*.42}
   if(cost<bestCost){bestCost=cost;best=path}
  }
- return best;
+ if(!best)return null;
+ return best.map(c=>({u:(c.col+.5)/3,v:(c.row+.5)/3,section:c.row*3+c.col,worldX:c.worldX,worldZ:c.worldZ,clearance:c.distance}));
 }
 function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOverride=null){
  const p=actorRoot.position,yaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
@@ -111,13 +103,20 @@ function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOv
  if(Math.cos(wrapped)<.12)return {turnOnly:true,dx,dz};
  const cells=scanNineDepthSections(actorRoot,eyeHeight,yaw);
  if(!cells)return null;
- const trail=buildCameraGpsTrail(cells,wrapped);
- if(!trail||trail.length<2)return null;
- // Save the camera-image breadcrumb coordinates as the agent's live GPS trail.
+ const freshTrail=buildCameraGpsTrail(cells,wrapped);
+ if(!freshTrail||freshTrail.length<2)return null;
  const ud=actorRoot.userData||(actorRoot.userData={}),state=ud.depthNavigation||(ud.depthNavigation={});
- state.cameraTrail=trail.map(c=>({u:(c.col+.5)/3,v:(c.row+.5)/3,section:c.row*3+c.col}));
- const next=trail[1],selected=next.row*3+next.col;
- return {x:next.worldX,z:next.worldZ,clearance:next.distance,section:selected,angle:next.angle,trail:state.cameraTrail};
+ let route=state.cameraTrail;
+ const current=route?.[state.cameraTrailIndex||1];
+ if(!current||Math.hypot(current.worldX-actorRoot.position.x,current.worldZ-actorRoot.position.z)<.62){
+  route=freshTrail;state.cameraTrail=route;state.cameraTrailIndex=1;
+ }else{
+  const held=cells.find(c=>c.row*3+c.col===current.section);
+  if(!held||held.distance<1.05||held.nearRatio>.78){route=freshTrail;state.cameraTrail=route;state.cameraTrailIndex=1}
+ }
+ const next=state.cameraTrail?.[state.cameraTrailIndex||1];
+ if(!next)return null;
+ return {x:next.worldX,z:next.worldZ,clearance:next.clearance,section:next.section,angle:Math.atan2(next.worldX,next.worldZ),trail:state.cameraTrail};
 }
 
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=.5;sun.shadow.camera.far=110;sun.shadow.bias=-.00025;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);

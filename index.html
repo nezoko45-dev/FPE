@@ -621,7 +621,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(distance<.14){ud.wallFollowSide=0;ud.wallFollowHeading=null;return false}
  const desiredX=dx/distance,desiredZ=dz/distance;
  const cells=scanNineDepthSections(root,1.2,root.rotation.y);
- if(!cells||!cells.length)return false;
+ if(!cells||!cells.length){if(!fpeMapSegmentClear(p.x,p.z,target.x,target.z,.5))return false;const step=Math.min(speed*frameDt,.16);const direct=fpeCollisionSafeStep(agent,dx,dz,step);if(!direct.moved)return false;const yaw=Math.atan2(direct.x,direct.z),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);ud.wallFollowSide=0;ud.navigationMode='camera-direct-fallback';return true;}
  const clear=(x,z,travel=1.05)=>fpeMapSegmentClear(p.x,p.z,p.x+x*travel,p.z+z*travel,.48);
  const candidates=[];
  for(const cell of cells){
@@ -647,7 +647,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   chosen=candidates[0];
   // When the target corridor is open, don't let a side-follow state keep pulling
   // the agent away from its destination.
-  if(chosen.forward<.15)chosen=null;
+  if(chosen.forward<.15)chosen={vx:desiredX,vz:desiredZ,section:-1,clearance:distance};
  }else{
   // Pick a side once per obstruction and keep it until the direct target corridor
   // opens. This prevents left/right oscillation at wall faces and corners.

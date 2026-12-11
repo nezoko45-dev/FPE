@@ -722,13 +722,26 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   }
   return false;
  };
- // First honor the latched world-space heading. If it is blocked, immediately
- // drop the lock and test the freshly ranked alternatives instead of pushing
- // the NPC into the same wall every frame.
- if(!tryOptions(options)&&ud.screenSteeringLock){
-  ud.screenSteeringLock=null;
-  options=fpeGetNineSectionScreenSteering(agent,target);
-  tryOptions(options);
+ // Snapshot the chosen FOV direction while obstacles remain in view.
+ const visibleNow=ud.screenVisibleObstacleBoxes||[];
+ let directionLock=ud.screenFovDirectionLock;
+ if(directionLock&&visibleNow.length){
+  options=[{x:directionLock.x,z:directionLock.z,heading:directionLock.heading,sector:directionLock.sector,blocked:false,locked:true}];
+ }else if(directionLock&&!visibleNow.length){
+  ud.screenFovDirectionLock=null;directionLock=null;
+ }
+ if(tryOptions(options)){
+  ud.screenFovBlockedSince=null;
+ }else if(directionLock||ud.screenSteeringLock||ud.screenObstacleCandidateLock){
+  // 2 ms is below a normal rendered frame; release on the first frame
+  // after a failed movement attempt.
+  if(!Number.isFinite(ud.screenFovBlockedSince))ud.screenFovBlockedSince=elapsed;
+  if(elapsed-ud.screenFovBlockedSince>=.002){
+   ud.screenFovDirectionLock=null;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;
+   ud.screenSteeringSector=-1;ud.screenSteeringHeading=null;ud.screenFovBlockedSince=null;
+   options=fpeGetNineSectionScreenSteering(agent,target);
+   tryOptions(options);
+  }
  }
  if(!step){ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
@@ -742,10 +755,10 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  ud.steeringVector={x:mx,z:mz};ud.navigationMode='nine-sector-screen-steering';ud.screenSteeringSector=steering.sector;
  // Only latch an actual successful sidestep (not a blocked suggestion).
  // The lock follows the nearest obstacle currently projected on screen.
- if(!steering.locked&&steering.sector!==1&&ud.screenVisibleObstacleBoxes?.length){
+ if(ud.screenVisibleObstacleBoxes?.length){
   const nearestEntry=ud.screenVisibleObstacleBoxes.slice().sort((a,b)=>a[1].nearest-b[1].nearest)[0];
   const actualLength=Math.hypot(step.x,step.z)||1;
-   ud.screenSteeringLock={box:nearestEntry[0],x:step.x/actualLength,z:step.z/actualLength,heading:Math.atan2(step.x,step.z),sector:steering.sector};
+  ud.screenFovDirectionLock={box:nearestEntry[0],x:step.x/actualLength,z:step.z/actualLength,heading:Math.atan2(step.x,step.z),sector:steering.sector};
  }
  ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;ud.fpeSelectedCandidate=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;

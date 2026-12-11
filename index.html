@@ -431,7 +431,7 @@ function fpeCandidateCanStartMoving(agent,candidate,speed=.16){
   (Math.abs(x)>.0001&&clear(p.x,p.z,p.x+x,p.z))||
   (Math.abs(z)>.0001&&clear(p.x,p.z,p.x,p.z+z));
 }
-function fpeBuildNearestClearCandidate(agent,target){
+function fpeBuildNearestClearCandidate(agent,target,drawGizmo=true){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  // Scan every nearby obstacle, not only the first object intersecting the target ray.
  const entries=queryFPEGlobalObstacleMap(p.x,p.z,22);
@@ -441,7 +441,7 @@ function fpeBuildNearestClearCandidate(agent,target){
  const directBlocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
  const directClear=!directBlocker&&fpeRayPointClear(direct.x,direct.z,entries,.22)&&fpeCandidateSegmentWalkable(p.x,p.z,direct.x,direct.z)&&fpeCandidateCanStartMoving(agent,direct);
  addRay(direct,directClear);
- if(directClear){fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,direct);return direct}
+ if(directClear){if(drawGizmo)fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,direct);return direct}
  let best=null,bestScore=Infinity;
  const rings=[.62,1.05,1.55,2.2];
  for(const entry of entries){
@@ -468,7 +468,25 @@ function fpeBuildNearestClearCandidate(agent,target){
    }
   }
  }
- fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,best);return best;
+ if(drawGizmo)fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,best);return best;
+}
+function fpeBuildCandidateSequence(agent,target){
+ const p=agent.root.position,route=[],visited=[];
+ let current={x:p.x,z:p.z},remaining=Math.hypot(target.x-current.x,target.z-current.z);
+ const virtualAgent={root:{position:new THREE.Vector3(current.x,p.y,current.z),userData:{}}};
+ for(let hop=0;hop<10;hop++){
+  virtualAgent.root.position.set(current.x,p.y,current.z);
+  const next=fpeBuildNearestClearCandidate(virtualAgent,target,false);
+  if(!next)break;
+  const toTarget=Math.hypot(target.x-current.x,target.z-current.z);
+  if(next.direct||Math.hypot(target.x-next.x,target.z-next.z)<.35){route.push({x:target.x,z:target.z,direct:true});return route}
+  const nextRemaining=Math.hypot(target.x-next.x,target.z-next.z);
+  if(nextRemaining>=toTarget-.12||visited.some(v=>Math.hypot(v.x-next.x,v.z-next.z)<.55))break;
+  route.push({x:next.x,z:next.z,obstacle:next.obstacle});visited.push({x:next.x,z:next.z});
+  current={x:next.x,z:next.z};remaining=nextRemaining;
+ }
+ // If the full route cannot yet see the target, retain the progress made and replan at that waypoint.
+ return route;
 }
 function fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,choice){
  if(!fpeRayGizmosVisible)return;
@@ -528,22 +546,37 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;return false}
- let selected=ud.fpeSelectedCandidate;
- const rescan=!selected||elapsed-(ud.fpeCandidateScanAt||-Infinity)>.16||
-  Math.hypot(selected.x-p.x,selected.z-p.z)<.72||
-  Math.hypot(selected.targetX-target.x,selected.targetZ-target.z)>1;
- if(rescan){selected=fpeBuildNearestClearCandidate(agent,target);ud.fpeCandidateScanAt=elapsed;
-  ud.fpeSelectedCandidate=selected?{x:selected.x,z:selected.z,targetX:target.x,targetZ:target.z}:null}
- if(!selected){ud.navigationMode='ray-candidates-no-clear-ray';return false}
+ if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;return false}
+ let route=ud.fpeCandidateSequence,index=ud.fpeSequenceIndex||0;
+ const routeExpired=!route||!route.length||elapsed-(ud.fpeCandidateScanAt||-Infinity)>.42||
+  Math.hypot((ud.fpeSequenceTargetX??target.x)-target.x,(ud.fpeSequenceTargetZ??target.z)-target.z)>1.1;
+ if(routeExpired){
+  route=fpeBuildCandidateSequence(agent,target);index=0;
+  ud.fpeCandidateSequence=route;ud.fpeSequenceIndex=0;ud.fpeCandidateScanAt=elapsed;
+  ud.fpeSequenceTargetX=target.x;ud.fpeSequenceTargetZ=target.z;
+ }
+ // Advance through the ordered object-edge candidates; only switch to the target once LOS is clear.
+ while(route&&index<route.length&&Math.hypot(route[index].x-p.x,route[index].z-p.z)<.62)index++;
+ if(index>=((route||[]).length)){
+  const blocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
+  if(!blocker&&fpeCandidateSegmentWalkable(p.x,p.z,target.x,target.z)){
+   route=[{x:target.x,z:target.z,direct:true}];index=0;
+  }else{
+   route=fpeBuildCandidateSequence(agent,target);index=0;
+  }
+  ud.fpeCandidateSequence=route;ud.fpeSequenceIndex=index;ud.fpeCandidateScanAt=elapsed;
+ }
+ const selected=route?.[index];
+ if(!selected){ud.navigationMode='ray-candidates-no-clear-sequence';return false}
+ ud.fpeSequenceIndex=index;
  const vx=selected.x-p.x,vz=selected.z-p.z,len=Math.hypot(vx,vz)||1;
  const step=fpeCollisionSafeStep(agent,vx/len,vz/len,Math.min(speed*frameDt,.16));
- if(!step.moved){ud.navigationMode='ray-candidate-step-blocked';ud.lastBlockedAt=elapsed;ud.fpeSelectedCandidate=null;return false}
+ if(!step.moved){ud.navigationMode='ray-candidate-step-blocked';ud.lastBlockedAt=elapsed;ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;return false}
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
- ud.steeringVector={x:mx,z:mz};ud.navigationMode='npc-clear-candidate-ray';
+ ud.steeringVector={x:mx,z:mz};ud.navigationMode='npc-candidate-sequence';
  ud.fpeRayChain=null;ud.fpeRayChainIndex=0;ud.fpeCandidateChain=null;
  ud.cameraSection=null;ud.depthSection=null;ud.depthClearance=null;ud.cameraRepulsion=null;ud.cameraObstacle=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;

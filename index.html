@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{margin:0;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:3;top:12px;left:12px;background:#101722dd;border:1px solid #ffffff35;border-radius:10px;padding:12px 16px;min-width:220px;line-height:1.65}#hud b{color:#ffe36a}#msg{color:#ff8c8c}#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#10131beF}#panel{max-width:560px;padding:32px;background:#202635;border:1px solid #ffffff35;border-radius:16px;text-align:center}button{font:inherit;font-weight:700;padding:12px 24px;border:0;border-radius:9px;background:#f0d65a;color:#181818;cursor:pointer}#hint{opacity:.75;font-size:13px}
 </style></head><body>
 <div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
-<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle AI camera frustums · Esc release mouse</p></div></div>
+<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle NPC candidate rays · Esc release mouse</p></div></div>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}
 </script>
@@ -14,85 +14,6 @@ import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.166.1/examples/js
 
 const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x9ba8b9,42,100);const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,110);camera.rotation.order='YXZ';
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;document.body.appendChild(renderer.domElement);
-const aiDepthTarget=new THREE.WebGLRenderTarget(48,32,{format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true,stencilBuffer:false});
-const aiDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
-const aiDepthPixels=new Uint8Array(48*32*4);
-let fpeDepthFrustumsVisible=false;
-const fpeDepthFrustumHelpers=new Set();
-function toggleFPEDepthFrustums(){
- fpeDepthFrustumsVisible=!fpeDepthFrustumsVisible;
- for(const helper of fpeDepthFrustumHelpers)helper.visible=fpeDepthFrustumsVisible;
- return fpeDepthFrustumsVisible;
-}
-function scanNineDepthSections(actorRoot,eyeHeight=1.25,yawOverride=null){
- const ud=actorRoot.userData||(actorRoot.userData={}),now=performance.now();
- let state=ud.depthNavigation;
- const requestedYaw=Number.isFinite(yawOverride)?yawOverride:(actorRoot.rotation?.y||0);
- if(state&&state.sections&&now<state.nextScan&&Math.abs(Math.atan2(Math.sin(requestedYaw-(state.scanYaw??requestedYaw)),Math.cos(requestedYaw-(state.scanYaw??requestedYaw))))<.12)return state.sections;
- const camera=state?.camera||new THREE.PerspectiveCamera(100,48/32,.12,32);
- camera.fov=100;camera.aspect=48/32;camera.near=.12;camera.far=32;camera.updateProjectionMatrix();
- const yaw=requestedYaw;
- const p=actorRoot.position;
- camera.position.set(p.x,p.y+eyeHeight,p.z);
- camera.rotation.set(-.18,yaw+Math.PI,0,'YXZ');
- camera.updateMatrixWorld(true);
- let frustumHelper=state?.frustumHelper;
- if(!frustumHelper){frustumHelper=new THREE.CameraHelper(camera);frustumHelper.name='AI navigation camera frustum';frustumHelper.renderOrder=950;frustumHelper.traverse(o=>{if(o.material){o.material.depthTest=false;o.material.transparent=true;o.material.opacity=.95}});scene.add(frustumHelper);fpeDepthFrustumHelpers.add(frustumHelper)}
- frustumHelper.visible=fpeDepthFrustumsVisible;frustumHelper.update();
- const helperWasVisible=frustumHelper.visible;
- const wasVisible=actorRoot.visible,oldOverride=scene.overrideMaterial,oldTarget=renderer.getRenderTarget(),oldAutoClear=renderer.autoClear,oldBackground=scene.background,oldClearColor=renderer.getClearColor(new THREE.Color()),oldClearAlpha=renderer.getClearAlpha();
- let sections=null;
- try{
-  actorRoot.visible=false;
-  scene.updateMatrixWorld(true);
-  scene.overrideMaterial=aiDepthMaterial;
-  scene.background=null;renderer.setClearColor(0xffffff,1);
-  renderer.autoClear=true;
-  renderer.setRenderTarget(aiDepthTarget);
-  renderer.clear(true,true,true);
-  frustumHelper.visible=false;
-  renderer.render(scene,camera);
-  renderer.readRenderTargetPixels(aiDepthTarget,0,0,48,32,aiDepthPixels);
-  const cells=[],cw=16,ch=10,near=.12,far=32;
-  for(let row=0;row<3;row++)for(let col=0;col<3;col++){
-   const values=[];let sampled=0,nearHits=0,midHits=0;
-   // Ignore the lowest two image rows in each cell: they are commonly floor pixels,
-   // not obstacles in the actor's walking corridor.
-   for(let py=1;py<8;py++)for(let px=0;px<cw;px++){
-    sampled++;
-    const x=col*cw+px,y=31-(row*ch+py),i=(y*48+x)*4;
-    if(aiDepthPixels[i]===255&&aiDepthPixels[i+1]===255&&aiDepthPixels[i+2]===255&&aiDepthPixels[i+3]===255)continue;
-    const d=(aiDepthPixels[i]/255)/16777216+(aiDepthPixels[i+1]/255)/65536+(aiDepthPixels[i+2]/255)/256+aiDepthPixels[i+3]/255;
-    if(d<.99995){const z=near*far/(far-d*(far-near));if(Number.isFinite(z)){values.push(z);if(z<2.2)nearHits++;if(z<4.5)midHits++}}
-   }
-   values.sort((a,b)=>a-b);
-   const distance=values.length?values[Math.floor((values.length-1)*.25)]:far;
-   const coverage=values.length/Math.max(1,sampled);
-   const nearRatio=nearHits/Math.max(1,sampled),midRatio=midHits/Math.max(1,sampled);
-   const openRatio=1-midRatio;
-   // Cast a direction through this cell's exact image-space center using the
-   // camera's real vertical FOV and aspect ratio (not hand-tuned angles).
-   const ndcX=((col+.5)/3)*2-1,ndcY=1-((row+.5)/3)*2;
-   const tanHalf=Math.tan(THREE.MathUtils.degToRad(camera.fov)*.5);
-   const viewRay=new THREE.Vector3(ndcX*tanHalf*camera.aspect,ndcY*tanHalf,-1).applyQuaternion(camera.quaternion);
-   const horizontal=Math.hypot(viewRay.x,viewRay.z)||1;
-   const worldX=viewRay.x/horizontal,worldZ=viewRay.z/horizontal;
-   const localX=Math.cos(yaw)*worldX-Math.sin(yaw)*worldZ;
-   const localZ=Math.sin(yaw)*worldX+Math.cos(yaw)*worldZ;
-   cells.push({row,col,localX,localZ,worldX,worldZ,distance,coverage,openRatio,nearRatio,midRatio,angle:Math.atan2(localX,localZ)});
-  }
-  sections=cells;
- }catch(error){console.warn('AI depth scan failed:',error);sections=state?.sections||null}
- finally{
-  renderer.setRenderTarget(oldTarget);
-  scene.overrideMaterial=oldOverride;scene.background=oldBackground;renderer.setClearColor(oldClearColor,oldClearAlpha);
-  renderer.autoClear=oldAutoClear;
-  actorRoot.visible=wasVisible;
-  frustumHelper.visible=helperWasVisible;
- }
- ud.depthNavigation={...(state||{}),camera,frustumHelper,sections,scanYaw:yaw,nextScan:now+110};
- return sections;
-}
 function buildCameraGpsTrail(cells,targetCell,p){
  const byKey=new Map(cells.map(c=>[c.row*3+c.col,c]));
  const startCell=7,targetKey=THREE.MathUtils.clamp(targetCell.row,0,2)*3+THREE.MathUtils.clamp(targetCell.col,0,2);
@@ -272,7 +193,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){const visible=toggleFPEDepthFrustums();const msg=document.querySelector('#msg');if(msg)msg.textContent='AI CAMERA FRUSTUMS · '+(visible?'ON':'OFF');}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){fpeToggleRayGizmos();const msg=document.querySelector('#msg');if(msg)msg.textContent='NPC CANDIDATE RAYS · '+(fpeRayGizmosVisible?'ON':'OFF');}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -521,7 +442,7 @@ function fpeRayGizmoFor(agent){
  candidates.renderOrder=901;chosen.renderOrder=902;group.add(candidates,chosen);
  const data={group,candidates,chosen};root.userData.fpeRayGizmo=data;fpeRayGizmoAgents.add(data);return data;
 }
-function fpeSetCameraGizmoGeometry(object,values){
+function fpeSetRayGizmoGeometry(object,values){
  object.geometry.dispose();const geometry=new THREE.BufferGeometry();
  if(values.length)geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));
  object.geometry=geometry;
@@ -530,10 +451,10 @@ function fpeUpdateRayGizmo(agent,points,choice){
  if(!fpeRayGizmosVisible)return;
  const g=fpeRayGizmoFor(agent),candidate=[];
  for(const p of points)candidate.push(p.x,.16,p.z);
- fpeSetCameraGizmoGeometry(g.candidates,candidate);
+ fpeSetRayGizmoGeometry(g.candidates,candidate);
  const p=agent.root.position,values=[p.x,.2,p.z];
  if(choice)values.push(choice.x,.2,choice.z);
- fpeSetCameraGizmoGeometry(g.chosen,values);
+ fpeSetRayGizmoGeometry(g.chosen,values);
 }
 function fpeToggleRayGizmos(){
  fpeRayGizmosVisible=!fpeRayGizmosVisible;
@@ -648,7 +569,7 @@ function fpeRaycastCandidateClear(agent,from,to,raycaster){
  const hits=raycaster.intersectObjects(steeringObstacleMeshes,false);
  return !hits.some(hit=>hit.distance<distance-.2);
 }
-function fpeBuildCameraCandidateChain(agent,target,obstacleCell){
+function fpeBuildRayCandidateChain(agent,target,obstacleCell){
  const p=agent.root.position,dirX=obstacleCell.worldX,dirZ=obstacleCell.worldZ,depth=obstacleCell.distance;
  const center={x:p.x+dirX*depth,z:p.z+dirZ*depth};
  const searchRadius=THREE.MathUtils.clamp(depth*.65+3,4,14);
@@ -711,43 +632,44 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.14){ud.steeringVector=null;ud.cameraSection=null;ud.fpeCameraChain=null;ud.fpeCameraChainIndex=0;return false}
- const targetX=dx/distance,targetZ=dz/distance,targetYaw=Math.atan2(targetX,targetZ);
- const cells=scanNineDepthSections(root,1.2,targetYaw);
- if(!cells||!cells.length){ud.navigationMode='camera-scan-unavailable';return false}
- // A camera sector is an obstacle when it sees substantial nearby depth
- // before the chase target. Ignore sectors that are not generally ahead.
- const obstacles=cells.filter(c=>c.worldX*targetX+c.worldZ*targetZ>.38&&c.distance<Math.min(distance-.55,9)&&c.nearRatio>.10)
-  .sort((a,b)=>a.distance-b.distance);
- const visibleObstacle=obstacles[0]||null;
- if(visibleObstacle&&!ud.fpeCameraChain?.length){
-  const chain=fpeBuildCameraCandidateChain(agent,target,visibleObstacle);
-  if(chain.length){ud.fpeCameraChain=chain;ud.fpeCameraChainIndex=0;ud.fpeCameraChainTarget={x:target.x,z:target.z}}
+ if(distance<.14){ud.steeringVector=null;ud.fpeRayChain=null;ud.fpeRayChainIndex=0;return false}
+ // Navigation is entirely obstacle-ray based: cast toward the chase target,
+ // then build and follow a candidate chain around the first blocking object.
+ let blocker=null;
+ if(!ud.fpeRayChain?.length)blocker=fpeRayDetectTargetBlocker(agent,target);
+ if(blocker){
+  const chain=fpeBuildCurvedCandidateChain(agent,target,blocker);
+  if(chain.length){ud.fpeRayChain=chain;ud.fpeRayChainIndex=0;ud.fpeRayChainTarget={x:target.x,z:target.z}}
  }
  let waypoint=null;
- if(ud.fpeCameraChain?.length){
-  const finalPoint=ud.fpeCameraChain[ud.fpeCameraChain.length-1];if(finalPoint?.direct){finalPoint.x=target.x;finalPoint.z=target.z}
-  let index=ud.fpeCameraChainIndex||0;
-  while(index<ud.fpeCameraChain.length-1&&Math.hypot(ud.fpeCameraChain[index].x-p.x,ud.fpeCameraChain[index].z-p.z)<.48)index++;
-  ud.fpeCameraChainIndex=index;
-  waypoint=ud.fpeCameraChain[index];
-  if(index===ud.fpeCameraChain.length-1&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.55){ud.fpeCameraChain=null;ud.fpeCameraChainIndex=0;waypoint=null}
+ if(ud.fpeRayChain?.length){
+  const last=ud.fpeRayChain[ud.fpeRayChain.length-1];
+  if(last?.direct){last.x=target.x;last.z=target.z}
+  let index=ud.fpeRayChainIndex||0;
+  while(index<ud.fpeRayChain.length-1&&Math.hypot(ud.fpeRayChain[index].x-p.x,ud.fpeRayChain[index].z-p.z)<.48)index++;
+  ud.fpeRayChainIndex=index;waypoint=ud.fpeRayChain[index];
+  if(index===ud.fpeRayChain.length-1&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.55){ud.fpeRayChain=null;ud.fpeRayChainIndex=0;waypoint=null}
  }
- // If the camera no longer sees an obstacle, finish the active chain before
- // returning to direct chase; never discard a detour halfway around an object.
- if(!waypoint){ud.fpeCameraChain=null;ud.fpeCameraChainIndex=0;waypoint={x:target.x,z:target.z}}
+ // Re-check the direct target ray whenever a chain is not active.
+ if(!waypoint){
+  ud.fpeRayChain=null;ud.fpeRayChainIndex=0;
+  const directBlocker=fpeRayDetectTargetBlocker(agent,target);
+  if(directBlocker){
+   const chain=fpeBuildCurvedCandidateChain(agent,target,directBlocker);
+   if(chain.length){ud.fpeRayChain=chain;ud.fpeRayChainIndex=0;waypoint=chain[0]}
+  }
+ }
+ if(!waypoint)waypoint={x:target.x,z:target.z};
  const vx=waypoint.x-p.x,vz=waypoint.z-p.z,len=Math.hypot(vx,vz)||1;
  const step=fpeCollisionSafeStep(agent,vx/len,vz/len,Math.min(speed*frameDt,.16));
- if(!step.moved){ud.navigationMode='camera-chain-waypoint-blocked';ud.lastBlockedAt=elapsed;return false}
+ if(!step.moved){ud.navigationMode='ray-candidate-waypoint-blocked';ud.lastBlockedAt=elapsed;return false}
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
  ud.steeringVector={x:mx,z:mz};
- ud.navigationMode=ud.fpeCameraChain?'camera-obstacle-candidate-chain':'camera-direct-chase';
- ud.cameraSection=visibleObstacle?visibleObstacle.row*3+visibleObstacle.col:null;
- ud.depthSection=ud.cameraSection;ud.depthClearance=visibleObstacle?.distance??32;
- ud.cameraRepulsion=null;ud.cameraObstacle=null;
+ ud.navigationMode=ud.fpeRayChain?'ray-obstacle-candidate-chain':'ray-direct-chase';
+ ud.cameraSection=null;ud.depthSection=null;ud.depthClearance=null;ud.cameraRepulsion=null;ud.cameraObstacle=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
 }

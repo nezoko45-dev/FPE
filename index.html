@@ -558,8 +558,10 @@ function fpeGetNineSectionScreenSteering(agent,target){
  const cells=Array.from({length:9},()=>({blocked:false,coverage:0,nearest:16}));
  const corner=new THREE.Vector3();
  for(const entry of entries){
-  const b=entry.contour;
-  const minX=1,minY=1,maxX=-1,maxY=-1;
+  // The spatial index stores compact x/z contour fields; use the original
+  // THREE.Box3 for its full min/max vectors when projecting 3D corners.
+  const b=entry.box;
+  if(!b?.min||!b?.max)continue;
   let left=1,top=1,right=-1,bottom=-1,visibleCorners=0,nearest=16;
   for(let xi=0;xi<2;xi++)for(let yi=0;yi<2;yi++)for(let zi=0;zi<2;zi++){
    corner.set(xi?b.max.x:b.min.x,yi?b.max.y:b.min.y,zi?b.max.z:b.min.z);

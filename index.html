@@ -605,15 +605,43 @@ function fpeGetNineSectionScreenSteering(agent,target){
   const recoveryBias=recoveryActive?(col===ud.navigationRecoverySide?-2.4:(col===1?.15:1.1)):0;
   return {x:Math.sin(root.rotation.y+offset),z:Math.cos(root.rotation.y+offset),heading:root.rotation.y+offset,sector:col,blocked,score:(blocked?7:0)+obstruction*1.15+alignment*.8-nearest*.035+Math.abs(offset)*.02+recoveryBias};
  });
- // A selected avoidance direction becomes a world-space steering lock while
- // the same obstacle remains anywhere inside the NPC's projected camera view.
- const lock=ud.screenSteeringLock;
- if(lock){
-  if(visibleBoxes.has(lock.box)){
-   ud.navigationViewCells=cells.map(cell=>cell.blocked?1:0);
-   return [{x:lock.x,z:lock.z,heading:lock.heading,sector:lock.sector,blocked:false,locked:true}];
+ // When a new obstacle enters view, generate fixed points around its
+ // perimeter and select the point nearest the target ONCE. Keep that exact
+ // world-space point while the obstacle remains visible, even if the target moves.
+ let candidateLock=ud.screenObstacleCandidateLock;
+ if(candidateLock&&!visibleBoxes.has(candidateLock.box))candidateLock=null;
+ if(!candidateLock&&visibleBoxes.size){
+  let best=null,bestScore=Infinity;
+  const rings=[.68,1.12,1.62,2.2];
+  for(const [box,info] of visibleBoxes){
+   const entry=entries.find(item=>item.box===box);if(!entry)continue;
+   const b=entry.contour,mx=(b.minX+b.maxX)*.5,mz=(b.minZ+b.maxZ)*.5;
+   for(const pad of rings){
+    const minX=b.minX-pad,maxX=b.maxX+pad,minZ=b.minZ-pad,maxZ=b.maxZ+pad;
+    const points=[{x:mx,z:minZ},{x:maxX,z:mz},{x:mx,z:maxZ},{x:minX,z:mz},{x:minX,z:minZ},{x:maxX,z:minZ},{x:maxX,z:maxZ},{x:minX,z:maxZ}];
+    for(const point of points){
+     if(!fpeRayCandidateClear(point.x,point.z,entries,.08))continue;
+     const score=Math.hypot(target.x-point.x,target.z-point.z);
+     if(score<bestScore){bestScore=score;best={box,x:point.x,z:point.z,createdAt:elapsed,obstacleDistance:info.nearest}}
+    }
+   }
   }
-  ud.screenSteeringLock=null;
+  candidateLock=best;
+  if(candidateLock)ud.screenObstacleCandidateLock=candidateLock;
+ }
+ if(candidateLock){
+  const dx=candidateLock.x-p.x,dz=candidateLock.z-p.z,len=Math.hypot(dx,dz);
+  if(len>.24){
+   const heading=Math.atan2(dx,dz),relative=Math.atan2(Math.sin(heading-root.rotation.y),Math.cos(heading-root.rotation.y));
+   const sector=relative<-.18?0:relative>.18?2:1;
+   ud.navigationViewCells=cells.map(cell=>cell.blocked?1:0);
+   ud.screenVisibleObstacleBoxes=[...visibleBoxes.entries()];
+   ud.screenSteeringLock=null;
+   return [{x:dx/len,z:dz/len,heading,sector,blocked:false,locked:true,candidate:true}];
+  }
+  // Reached the fixed perimeter point. Resume ordinary target steering.
+  ud.screenObstacleCandidateLock=null;
+  candidateLock=null;
  }
  lanes.sort((a,b)=>a.score-b.score);
  const previous=Number.isInteger(ud.screenSteeringSector)?ud.screenSteeringSector:-1;
@@ -629,7 +657,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;ud.navigationRecoverySide=-1;ud.navigationRecoveryUntil=0;ud.navigationProgressSample=null;return false}
+ if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;ud.navigationRecoverySide=-1;ud.navigationRecoveryUntil=0;ud.navigationProgressSample=null;return false}
  // Detect being pinned against geometry or oscillating in place. A short
  // displacement window avoids reacting to normal slow turns around obstacles.
  if(!ud.navigationProgressSample)ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};

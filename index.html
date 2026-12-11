@@ -653,8 +653,10 @@ function fpeGetNineSectionScreenSteering(agent,target){
   let bestRoute=null,bestScore=Infinity;
   const rings=[.72,1.18,1.72,2.3];
   const passed=ud.screenObstacleCandidatePassed;
+  const avoidUntil=ud.screenObstacleAvoidUntil;
   for(const [box,info] of visibleBoxes){
    if(passed&&passed.box===box&&elapsed<passed.until)continue;
+   if(avoidUntil&&elapsed<(avoidUntil.get(box)||0))continue;
    const entry=entries.find(item=>item.box===box);if(!entry)continue;
    const b=entry.contour,mx=(b.minX+b.maxX)*.5,mz=(b.minZ+b.maxZ)*.5;
    for(const pad of rings){
@@ -725,9 +727,19 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
    else if(lastSector===2)ud.navigationRecoverySide=0;
    else ud.navigationRecoverySide=ud.navigationRecoverySide===0?2:0;
    ud.navigationRecoveryUntil=elapsed+1.15;
+   // A stuck NPC must abandon the old perimeter route as well as its heading.
+   // Otherwise the candidate lock keeps overriding the recovery-side choice.
+   const failedRoute=ud.screenObstacleCandidateLock;
+   if(failedRoute){
+    const cooldowns=ud.screenObstacleAvoidUntil||(ud.screenObstacleAvoidUntil=new Map());
+    cooldowns.set(failedRoute.box,elapsed+1.6);
+   }
+   ud.screenObstacleCandidateLock=null;
+   ud.screenFovDirectionLock=null;
    ud.screenSteeringLock=null;
    ud.screenSteeringSector=-1;
    ud.screenSteeringHeading=null;
+   ud.screenFovBlockedSince=null;
   }
   ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};
  }

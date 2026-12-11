@@ -115,7 +115,7 @@ function chooseNineDepthDirection(actorRoot,targetX,targetZ,eyeHeight=1.25,yawOv
   const score=Math.min(cell.distance,14)*.24+alignment*2.5-Math.abs(cell.angle)*.22+centerBonus;
   if(score>bestScore){bestScore=score;best=cell}
  }
- if(!best){updateDepthMonitor(cells,-1);return null;}
+ if(!best)return null;
  const selected=best.row*3+best.col;updateDepthMonitor(cells,selected);
  return {x:best.worldX,z:best.worldZ,clearance:best.distance,section:selected,angle:best.angle};
 }

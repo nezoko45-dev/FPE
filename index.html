@@ -476,7 +476,7 @@ function fpeBuildCandidateSequence(agent,target){
  const virtualAgent={root:{position:new THREE.Vector3(current.x,p.y,current.z),userData:{}}};
  for(let hop=0;hop<10;hop++){
   virtualAgent.root.position.set(current.x,p.y,current.z);
-  const next=fpeBuildNearestClearCandidate(virtualAgent,target,false);
+  const next=fpeBuildNearestClearCandidate(hop===0?agent:virtualAgent,target,hop===0);
   if(!next)break;
   const toTarget=Math.hypot(target.x-current.x,target.z-current.z);
   if(next.direct||Math.hypot(target.x-next.x,target.z-next.z)<.35){route.push({x:target.x,z:target.z,direct:true});return route}
@@ -554,6 +554,12 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   route=fpeBuildCandidateSequence(agent,target);index=0;
   ud.fpeCandidateSequence=route;ud.fpeSequenceIndex=0;ud.fpeCandidateScanAt=elapsed;
   ud.fpeSequenceTargetX=target.x;ud.fpeSequenceTargetZ=target.z;
+ }
+ // Switch immediately to direct pursuit as soon as the target line of sight opens.
+ const targetBlocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
+ if(!targetBlocker&&fpeCandidateSegmentWalkable(p.x,p.z,target.x,target.z)){
+  route=[{x:target.x,z:target.z,direct:true}];index=0;
+  ud.fpeCandidateSequence=route;ud.fpeSequenceIndex=0;ud.fpeCandidateScanAt=elapsed;
  }
  // Advance through the ordered object-edge candidates; only switch to the target once LOS is clear.
  while(route&&index<route.length&&Math.hypot(route[index].x-p.x,route[index].z-p.z)<.62)index++;

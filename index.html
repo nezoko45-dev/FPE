@@ -643,69 +643,52 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.14){ud.wallFollowSide=0;ud.wallFollowHeading=null;ud.cameraObstacle=null;ud.steeringVector=null;return false}
+ if(distance<.14){ud.steeringVector=null;ud.cameraSection=null;return false}
  const targetX=dx/distance,targetZ=dz/distance;
- // Aim the depth camera at the closest obstacle in the full 9-unit bubble.
- const nearbyObstacles=queryFPEGlobalObstacleMap(p.x,p.z,9);
- let nearest=null,nearestDistance=9;
- for(const entry of nearbyObstacles){
-  const b=entry.contour,cx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),cz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ);
-  const ox=cx-p.x,oz=cz-p.z,d=Math.hypot(ox,oz);
-  if(d<.08||d>=nearestDistance)continue;
-  nearest={x:ox/d,z:oz/d,distance:d,box:entry.box};
-  nearestDistance=d;
- }
- ud.cameraObstacle=nearest?.box||null;
- const cameraYaw=nearest?Math.atan2(nearest.x,nearest.z):root.rotation.y;
- const cells=scanNineDepthSections(root,1.2,cameraYaw);
- // Build one steering vector: target attraction plus camera-observed obstacle repulsion.
- let repelX=0,repelZ=0,repelStrength=0;
- if(nearest){
-  const proximity=THREE.MathUtils.clamp((9-nearest.distance)/8.5,0,1);
-  const weight=.10+proximity*.42;
-  repelX-=nearest.x*weight;repelZ-=nearest.z*weight;repelStrength+=weight;
- }
- if(cells&&cells.length){
-  for(const cell of cells){
-   if(cell.distance>=5||cell.midRatio<.035)continue;
-   const proximity=THREE.MathUtils.clamp((5-cell.distance)/4.4,0,1);
-   const weight=(cell.nearRatio*1.15+cell.midRatio*.22)*proximity;
-   if(weight<=.015)continue;
-   repelX-=cell.worldX*weight;repelZ-=cell.worldZ*weight;repelStrength+=weight;
-  }
- }
- let steerX=targetX,steerZ=targetZ;
- if(repelStrength>.025){
-  const awayLength=Math.hypot(repelX,repelZ)||1;
-  const push=Math.min(.85,repelStrength*.38);
-  steerX+=repelX/awayLength*push;
-  steerZ+=repelZ/awayLength*push;
-  ud.cameraRepulsion={x:repelX/awayLength,z:repelZ/awayLength,strength:push};
- }else ud.cameraRepulsion=null;
- let steerLength=Math.hypot(steerX,steerZ)||1;
- steerX/=steerLength;steerZ/=steerLength;
- // Low-pass the vector so changing depth pixels cannot flip movement left/right.
- const previous=ud.steeringVector||{x:targetX,z:targetZ};
- const blend=1-Math.exp(-frameDt*4.5);
- let smoothX=previous.x+(steerX-previous.x)*blend;
- let smoothZ=previous.z+(steerZ-previous.z)*blend;
- const smoothLength=Math.hypot(smoothX,smoothZ)||1;
- smoothX/=smoothLength;smoothZ/=smoothLength;
- ud.steeringVector={x:smoothX,z:smoothZ};
+ // Keep the camera looking toward the chase target; the nine image sectors
+ // report which corridors are open around that target direction.
+ const targetYaw=Math.atan2(targetX,targetZ);
+ const cells=scanNineDepthSections(root,1.2,targetYaw);
+ if(!cells||!cells.length){ud.navigationMode='camera-scan-unavailable';return false}
+ const scoreCell=cell=>{
+  const alignment=cell.worldX*targetX+cell.worldZ*targetZ;
+  const clearance=THREE.MathUtils.clamp((cell.distance-.55)/4.5,0,1);
+  const blocked=cell.distance<.62||cell.nearRatio>.82;
+  return {cell,alignment,score:alignment*2.4+cell.openRatio*1.35+clearance*.45-cell.nearRatio*1.2,blocked};
+ };
+ const ranked=cells.map(scoreCell).filter(v=>!v.blocked).sort((a,b)=>b.score-a.score);
+ if(!ranked.length){ud.navigationMode='camera-no-open-corridor';ud.lastBlockedAt=elapsed;return false}
+ // Hysteresis: retain the previous camera corridor unless another is
+ // clearly better. This prevents neighboring sectors from trading places
+ // every scan when their depth values are nearly identical.
+ const previousIndex=ud.cameraSection;
+ let selected=ranked[0];
+ const previous=ranked.find(v=>v.cell.row*3+v.cell.col===previousIndex);
+ if(previous&&previous.score>=selected.score-.28)selected=previous;
+ // Try the committed corridor first. Only change corridors when it is blocked.
+ const ordered=[selected,...ranked.filter(v=>v!==selected)];
  const stepSize=Math.min(speed*frameDt,.16);
- const result=fpeCollisionSafeStep(agent,smoothX,smoothZ,stepSize);
- if(!result.moved){
-  // Hold the smoothed heading while blocked; do not oscillate between camera sectors.
-  ud.navigationMode='camera-steering-blocked';ud.lastBlockedAt=elapsed;
-  return false;
+ let result=null,chosen=null;
+ for(const option of ordered){
+  const cell=option.cell;
+  const old=ud.steeringVector||{x:cell.worldX,z:cell.worldZ};
+  // Smooth direction changes, but let a newly blocked corridor yield quickly.
+  const blend=option===selected?1-Math.exp(-frameDt*5.2):1;
+  let vx=old.x+(cell.worldX-old.x)*blend,vz=old.z+(cell.worldZ-old.z)*blend;
+  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
+  const step=fpeCollisionSafeStep(agent,vx,vz,stepSize);
+  if(step.moved){result=step;chosen={...option,vx,vz};break}
  }
+ if(!result||!chosen){ud.navigationMode='camera-corridors-blocked';ud.lastBlockedAt=elapsed;return false}
+ ud.steeringVector={x:chosen.vx,z:chosen.vz};
+ ud.cameraSection=chosen.cell.row*3+chosen.cell.col;
  const movedLength=Math.hypot(result.x,result.z)||1,mx=result.x/movedLength,mz=result.z/movedLength;
  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
- ud.wallFollowHeading={x:smoothX,z:smoothZ};
- ud.navigationMode=repelStrength>.025?'camera-smoothed-repulsion-steering':'camera-smoothed-target-steering';
- ud.depthSection=-1;ud.depthClearance=nearest?.distance??9;
+ ud.navigationMode='camera-corridor-chase';
+ ud.depthSection=ud.cameraSection;ud.depthClearance=chosen.cell.distance;
+ ud.cameraRepulsion=null;ud.cameraObstacle=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
 }

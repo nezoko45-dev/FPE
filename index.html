@@ -549,6 +549,23 @@ function fpeGetNavigationChain(agent,target){
   return fpeSetRouteLine(agent,[{x:agent.root.position.x,z:agent.root.position.z},...chain]).slice(1);
 }
 
+function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
+ const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1,dx=dirX/len*maxStep,dz=dirZ/len*maxStep;
+ const clearSegment=(sx,sz,ex,ez)=>{
+  const span=Math.hypot(ex-sx,ez-sz),samples=Math.max(1,Math.ceil(span/.1));
+  for(let i=1;i<=samples;i++){const q=i/samples;if(collides(new THREE.Vector3(sx+(ex-sx)*q,0,sz+(ez-sz)*q)))return false}
+  return true;
+ };
+ let movedX=0,movedZ=0;
+ if(clearSegment(p.x,p.z,p.x+dx,p.z+dz)){movedX=dx;movedZ=dz}
+ else{
+  // Collision-safe axis sliding lets an agent follow a wall instead of freezing.
+  if(Math.abs(dx)>.0001&&clearSegment(p.x,p.z,p.x+dx,p.z)){movedX=dx}
+  if(Math.abs(dz)>.0001&&clearSegment(p.x+movedX,p.z,p.x+movedX,p.z+dz)){movedZ=dz}
+ }
+ if(Math.hypot(movedX,movedZ)>.0001){p.x+=movedX;p.z+=movedZ;return {moved:true,x:movedX,z:movedZ}}
+ return {moved:false,x:0,z:0};
+}
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
  if(!target||frameDt<=0||speed<=0)return false;
@@ -557,23 +574,35 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const choice=chooseNineDepthDirection(root,target.x,target.z,1.2,root.rotation.y);
  const turnToward=(x,z)=>{const desired=Math.atan2(x,z),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt)};
  if(choice?.turnOnly){turnToward(dx,dz);ud.navigationMode='depth-reorienting';return false}
- // If the depth pass returns no usable section (for example, a blank or fully
- // occluded depth buffer), keep agents moving toward their goal instead of
- // freezing forever. This fallback uses no raycasts or collision queries.
- if(!choice){
-  const inv=1/Math.max(distance,.001),step=Math.min(speed*frameDt,distance);
-  const x=dx*inv,z=dz*inv;p.x+=x*step;p.z+=z*step;turnToward(x,z);
-  if(agent.moveDir?.set)agent.moveDir.set(x,0,z);
-  ud.navigationMode='depth-fallback-direct';return step>.0001;
+ const step=Math.min(speed*frameDt,distance);
+ let moved=null,chosen=null;
+ if(choice){
+  const cells=scanNineDepthSections(root,1.2,root.rotation.y)||[];
+  const ranked=cells.filter(c=>c.distance>1.0).map(c=>{
+   const alignment=(c.worldX*dx+c.worldZ*dz)/Math.max(distance,.001);
+   return {cell:c,score:Math.min(c.distance,14)*.24+alignment*2.5-Math.abs(c.angle)*.22};
+  }).sort((a,b)=>b.score-a.score);
+  // Try the preferred camera section first, then other visible sections if collision geometry rejects it.
+  const preferred=choice.section;
+  ranked.sort((a,b)=>(a.cell.row*3+a.cell.col===preferred?-1:0)-(b.cell.row*3+b.cell.col===preferred?-1:0)||b.score-a.score);
+  for(const entry of ranked){
+   const c=entry.cell,travel=Math.min(step,Math.max(0,c.distance-.82));
+   if(travel<.001)continue;
+   const result=fpeCollisionSafeStep(agent,c.worldX,c.worldZ,travel);
+   if(result.moved){moved=result;chosen=c;break}
+  }
  }
- const step=Math.min(speed*frameDt,Math.max(0,choice.clearance-.82));
- if(step<.001){ud.navigationMode='depth-section-blocked';return false}
- p.x+=choice.x*step;p.z+=choice.z*step;
- const faceYaw=Math.atan2(choice.x,choice.z),rotationDelta=Math.atan2(Math.sin(faceYaw-root.rotation.y),Math.cos(faceYaw-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(rotationDelta,-5.2*frameDt,5.2*frameDt);
- if(agent.moveDir?.set)agent.moveDir.set(choice.x,0,choice.z);
+ if(!moved){
+  // Even the no-depth-data fallback must pass the same collision test.
+  const travel=Math.min(step,distance),fallback=fpeCollisionSafeStep(agent,dx,dz,travel);
+  if(fallback.moved){moved=fallback;ud.navigationMode='collision-safe-direct-fallback'}
+ }
+ if(!moved){ud.navigationMode='collision-blocked';return false}
+ const dirLength=Math.hypot(moved.x,moved.z)||1,moveX=moved.x/dirLength,moveZ=moved.z/dirLength;
+ turnToward(moveX,moveZ);
+ if(agent.moveDir?.set)agent.moveDir.set(moveX,0,moveZ);
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
- ud.navigationMode='camera-depth-9-way';ud.depthSection=choice.section;ud.depthClearance=choice.clearance;
+ if(chosen){ud.navigationMode='camera-depth-9-way-collision';ud.depthSection=chosen.row*3+chosen.col;ud.depthClearance=chosen.distance}
  return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}

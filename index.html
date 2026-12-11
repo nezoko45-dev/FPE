@@ -543,40 +543,71 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  return {moved:false,x:0,z:0,escaped:false};
 }
 function fpeGetNineSectionScreenSteering(agent,target){
- const root=agent.root,p=root.position,yaw=root.rotation.y,ud=root.userData||(root.userData={});
- const entries=queryFPEGlobalObstacleMap(p.x,p.z,16),halfFov=1.31,step=(halfFov*2)/8;
- const targetAngle=Math.atan2(target.x-p.x,target.z-p.z);
- const relativeTarget=Math.atan2(Math.sin(targetAngle-yaw),Math.cos(targetAngle-yaw));
- const sectors=Array.from({length:9},(_,i)=>({index:i,offset:-halfFov+i*step,blocked:false,clearance:16,score:Infinity}));
+ const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
+ // Each NPC owns a lightweight perspective camera. It is used only to project
+ // nearby obstacle bounds into a real 3x3 view; no scene render or raycast occurs.
+ let camera=ud.navigationCamera;
+ if(!camera){
+  camera=new THREE.PerspectiveCamera(100,1.4,.05,18);
+  ud.navigationCamera=camera;
+ }
+ camera.position.set(p.x,p.y+1.25,p.z);
+ camera.rotation.set(0,root.rotation.y+Math.PI,0);
+ camera.updateMatrixWorld(true);
+ const entries=queryFPEGlobalObstacleMap(p.x,p.z,16);
+ const cells=Array.from({length:9},()=>({blocked:false,coverage:0,nearest:16}));
+ const corner=new THREE.Vector3();
  for(const entry of entries){
-  const b=entry.contour,cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;
-  const dx=cx-p.x,dz=cz-p.z,distance=Math.hypot(dx,dz);
-  if(distance<.05||distance>16)continue;
-  const angle=Math.atan2(Math.sin(Math.atan2(dx,dz)-yaw),Math.cos(Math.atan2(dx,dz)-yaw));
-  const radius=Math.hypot((b.maxX-b.minX)*.5,(b.maxZ-b.minZ)*.5);
-  const angularRadius=Math.atan2(radius+.55,Math.max(.08,distance));
-  for(const sector of sectors){
-   const separation=Math.abs(Math.atan2(Math.sin(angle-sector.offset),Math.cos(angle-sector.offset)));
-   const edgeGap=separation-angularRadius;
-   if(edgeGap<=step*.5){
-    sector.blocked=true;
-    sector.clearance=Math.min(sector.clearance,Math.max(0,distance-radius));
+  const b=entry.contour;
+  const minX=1,minY=1,maxX=-1,maxY=-1;
+  let left=1,top=1,right=-1,bottom=-1,visibleCorners=0,nearest=16;
+  for(let xi=0;xi<2;xi++)for(let yi=0;yi<2;yi++)for(let zi=0;zi<2;zi++){
+   corner.set(xi?b.max.x:b.min.x,yi?b.max.y:b.min.y,zi?b.max.z:b.min.z);
+   const distance=corner.distanceTo(camera.position);
+   nearest=Math.min(nearest,distance);
+   corner.project(camera);
+   if(corner.z>=-1&&corner.z<=1&&corner.x>=-1.5&&corner.x<=1.5&&corner.y>=-1.5&&corner.y<=1.5){
+    visibleCorners++;
+    left=Math.min(left,corner.x);right=Math.max(right,corner.x);
+    top=Math.min(top,corner.y);bottom=Math.max(bottom,corner.y);
+   }
+  }
+  if(!visibleCorners)continue;
+  left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);
+  bottom=THREE.MathUtils.clamp(bottom,-1,1);top=THREE.MathUtils.clamp(top,-1,1);
+  if(right<left||top<bottom)continue;
+  // Fill every screen cell touched by the projected obstacle rectangle.
+  for(let row=0;row<3;row++)for(let col=0;col<3;col++){
+   const cellLeft=-1+col*(2/3),cellRight=cellLeft+2/3;
+   const cellTop=1-row*(2/3),cellBottom=cellTop-2/3;
+   if(right>=cellLeft&&left<=cellRight&&top>=cellBottom&&bottom<=cellTop){
+    const cell=cells[row*3+col];
+    cell.blocked=true;cell.coverage+=1;cell.nearest=Math.min(cell.nearest,nearest);
    }
   }
  }
- // Prefer a clear sector toward the target. If a wall fills the whole view,
- // rank every sector by actual angular clearance so the NPC can peel toward an edge.
- for(const sector of sectors){
-  const alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-sector.offset),Math.cos(relativeTarget-sector.offset)));
-  sector.score=(sector.blocked?8:0)+alignment*.72-sector.clearance*.22+Math.abs(sector.offset)*.025;
- }
- sectors.sort((a,b)=>a.score-b.score);
+ // Navigation is horizontal, so combine the three vertical screen cells
+ // into three steering lanes while retaining all nine cells as perception input.
+ const targetAngle=Math.atan2(target.x-p.x,target.z-p.z);
+ const relativeTarget=Math.atan2(Math.sin(targetAngle-root.rotation.y),Math.cos(targetAngle-root.rotation.y));
+ const horizontalFov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov)*.5)*camera.aspect);
+ const offsets=[-horizontalFov*.34,0,horizontalFov*.34];
+ const lanes=offsets.map((offset,col)=>{
+  const upper=cells[col],middle=cells[3+col],lower=cells[6+col];
+  const obstruction=(upper.coverage*.45)+(middle.coverage*1.6)+(lower.coverage*.45);
+  const nearest=Math.min(upper.nearest,middle.nearest,lower.nearest);
+  const alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
+  const blocked=middle.blocked||(upper.blocked&&lower.blocked);
+  return {x:Math.sin(root.rotation.y+offset),z:Math.cos(root.rotation.y+offset),heading:root.rotation.y+offset,sector:col,blocked,score:(blocked?7:0)+obstruction*1.15+alignment*.8-nearest*.035+Math.abs(offset)*.02};
+ });
+ lanes.sort((a,b)=>a.score-b.score);
  const previous=Number.isInteger(ud.screenSteeringSector)?ud.screenSteeringSector:-1;
  if(previous>=0){
-  const old=sectors.find(x=>x.index===previous);
-  if(old&&!old.blocked&&old.score<=sectors[0].score+.28){sectors.splice(sectors.indexOf(old),1);sectors.unshift(old)}
+  const old=lanes.find(x=>x.sector===previous);
+  if(old&&!old.blocked&&old.score<=lanes[0].score+.3){lanes.splice(lanes.indexOf(old),1);lanes.unshift(old)}
  }
- return sectors.map(sector=>({x:Math.sin(yaw+sector.offset),z:Math.cos(yaw+sector.offset),heading:yaw+sector.offset,sector:sector.index,blocked:sector.blocked}));
+ ud.navigationViewCells=cells.map(cell=>cell.blocked?1:0);
+ return lanes;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));

@@ -675,7 +675,32 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   const forward=vx*desiredX+vz*desiredZ,cross=desiredX*vz-desiredZ*vx,headingScore=vx*forwardX+vz*forwardZ;
   candidates.push({vx,vz,forward,cross,headingScore,open:cell.openRatio,clearance:cell.distance,section:cell.row*3+cell.col});
  }
- if(!candidates.length){ud.navigationMode='camera-obstacle-no-clear-space';return false}
+ if(!candidates.length){
+  // An all-wall camera frame is not a stop signal. Slide parallel to the
+  // nearest visible obstacle, keeping the chosen side until an opening appears.
+  const stepSize=Math.min(speed*frameDt,.16),side=ud.wallFollowSide||1;
+  const tangent=nearest?{x:nearest.z,z:-nearest.x}:null;
+  const escape=[];
+  if(tangent){
+   escape.push({x:tangent.x*side,z:tangent.z*side});
+   escape.push({x:-tangent.x*side,z:-tangent.z*side});
+   escape.push({x:desiredX*.35+tangent.x*side*.94,z:desiredZ*.35+tangent.z*side*.94});
+   escape.push({x:desiredX*.35-tangent.x*side*.94,z:desiredZ*.35-tangent.z*side*.94});
+  }
+  for(let i=0;i<24;i++){const a=i*Math.PI*2/24;escape.push({x:Math.sin(a),z:Math.cos(a)})}
+  escape.sort((a,b)=>(b.x*desiredX+b.z*desiredZ)-(a.x*desiredX+a.z*desiredZ));
+  let escapeStep=null,escapeDir=null;
+  for(const dir of escape){const step=fpeCollisionSafeStep(agent,dir.x,dir.z,stepSize);if(step.moved){escapeStep=step;escapeDir=dir;break}}
+  if(!escapeStep){ud.navigationMode='all-wall-no-collision-free-tangent';ud.lastBlockedAt=elapsed;return false}
+  const movedLen=Math.hypot(escapeStep.x,escapeStep.z)||1,mx=escapeStep.x/movedLen,mz=escapeStep.z/movedLen;
+  const yaw=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
+  root.rotation.y+=THREE.MathUtils.clamp(delta,-5.2*frameDt,5.2*frameDt);
+  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
+  ud.wallFollowHeading={x:mx,z:mz};ud.cameraObstacle=hasObstacle?nearest.box:null;
+  ud.navigationMode='camera-all-wall-tangent-follow';ud.depthSection=-1;
+  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
+  return true;
+ }
  const directClear=fpeMapSegmentClear(p.x,p.z,target.x,target.z,.5);
  let chosen=null;
  if(!hasObstacle&&directClear){

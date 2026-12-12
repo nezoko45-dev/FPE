@@ -650,7 +650,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
  // Player-like screen dodge: projected object position chooses the opposite lane.
  const closestScreenObstacle=[...visibleBoxes.entries()].sort((a,b)=>a[1].nearest-b[1].nearest)[0];
  if(closestScreenObstacle){
-  const info=closestScreenObstacle[1],side=info.centerX<=0?1:-1;
+  const info=closestScreenObstacle[1],side=info.centerX>=0?-1:1; // Always steer opposite the object's horizontal screen position.
   const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
   const rightX=Math.cos(root.rotation.y),rightZ=-Math.sin(root.rotation.y);
   const area=THREE.MathUtils.clamp(info.area||0,0,1),blend=.18+area*.62;

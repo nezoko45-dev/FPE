@@ -628,7 +628,10 @@ function fpeGetNineSectionScreenSteering(agent,target){
   const obstruction=(upper.coverage*.45)+(middle.coverage*1.6)+(lower.coverage*.45);
   const nearest=Math.min(upper.nearest,middle.nearest,lower.nearest);
   const alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
-  const blocked=middle.blocked||(upper.blocked&&lower.blocked);
+  // Screen occupancy is a soft steering cost, never a hard lane shutdown.
+  // Visible objects are handled by their own perimeter route and physical
+  // collision checks, so a single projected box cannot seal an entire section.
+  const blocked=false;
   const recoveryActive=elapsed<(ud.navigationRecoveryUntil||0);
   const recoveryBias=recoveryActive?(col===ud.navigationRecoverySide?-2.4:(col===1?.15:1.1)):0;
   return {x:Math.sin(root.rotation.y+offset),z:Math.cos(root.rotation.y+offset),heading:root.rotation.y+offset,sector:col,blocked,score:(blocked?7:0)+obstruction*1.15+alignment*.8-nearest*.035+Math.abs(offset)*.02+recoveryBias};
@@ -748,8 +751,8 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  let steering=null,step=null;
  const tryOptions=list=>{
   for(const option of list){
-   // Never attempt a lane that the projected camera has marked obstructed.
-   if(option.blocked)continue;
+   // Camera occupancy only ranks directions; actual geometry collision
+   // checks decide whether this individual movement step is safe.
    const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,speed*frameDt);
    if(!candidateStep.moved)continue;
    const requestedLen=Math.hypot(option.x,option.z)||1;

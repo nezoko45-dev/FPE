@@ -572,9 +572,11 @@ function fpeGetNineSectionScreenSteering(agent,target){
   const local=camera.worldToLocal(center);
   if(local.z<-.05)nearestFront=Math.min(nearestFront,center.distanceTo(camera.position));
  }
+ // Expand perception only while the direct route to this target is blocked.
+ const pathBlocked=!fpeMapSegmentClear(p.x,p.z,target.x,target.z,.42);
  const proximity=THREE.MathUtils.clamp((42-nearestFront)/40,0,1),eased=proximity*proximity*(3-2*proximity);
- const desiredHorizontalFov=30+149.5*eased,previousHorizontalFov=ud.screenHorizontalFov??30;
- const smoothedHorizontalFov=previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.14;
+ const desiredHorizontalFov=pathBlocked?30+149.5*eased:30,previousHorizontalFov=ud.screenHorizontalFov??30;
+ const smoothedHorizontalFov=pathBlocked?previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.22:30;
  ud.screenHorizontalFov=smoothedHorizontalFov;
  camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(smoothedHorizontalFov*.5))/camera.aspect)*180/Math.PI;
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);

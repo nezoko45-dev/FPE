@@ -577,7 +577,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
  const proximity=THREE.MathUtils.clamp((42-nearestFront)/40,0,1),eased=proximity*proximity*(3-2*proximity);
  const desiredHorizontalFov=pathBlocked?30+149.5*eased:30,previousHorizontalFov=ud.screenHorizontalFov??30;
  const smoothedHorizontalFov=pathBlocked?previousHorizontalFov+(desiredHorizontalFov-previousHorizontalFov)*.22:30;
- ud.screenHorizontalFov=smoothedHorizontalFov;
+ ud.screenHorizontalFov=smoothedHorizontalFov;ud.screenFovActive=pathBlocked;
  camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(smoothedHorizontalFov*.5))/camera.aspect)*180/Math.PI;
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const cells=Array.from({length:9},()=>({blocked:false,coverage:0,nearest:16}));
@@ -733,6 +733,8 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  }
  let steering=null,step=null;
  const visibleBoxes=ud.screenVisibleObstacleBoxes||[];
+ const fovEpisodeActive=!!ud.screenFovActive||(ud.screenHorizontalFov??30)>30.5;
+ if(!fovEpisodeActive)ud.fpeFovDirectionLock=null;
  const held=ud.fpeFovSteeringHold;
  if(visibleBoxes.length&&held){
   options=[{...held,heldFovDirection:true},...options.filter(o=>Math.abs(Math.atan2(Math.sin(o.heading-held.heading),Math.cos(o.heading-held.heading)))>.025)];
@@ -753,13 +755,15 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   }
   return false;
  };
- // Visibility is reevaluated every frame. Never replay a stored obstacle
- // direction after its projected bounds move or disappear.
- ud.screenFovDirectionLock=null;
- ud.screenSteeringLock=null;
- ud.screenObstacleCandidateLock=null;
- ud.screenLockStuckMs=0;
- if(!tryOptions(options)){}
+ // Keep one collision-checked direction for the complete FOV episode.
+ // Only a physically blocked committed step may trigger a fresh candidate search.
+ if(fovEpisodeActive&&ud.fpeFovDirectionLock){
+  const locked=ud.fpeFovDirectionLock;
+  if(!tryOptions([{...locked,lockedFovDirection:true}])){
+   ud.fpeFovDirectionLock=null;
+   tryOptions(options);
+  }
+ }else tryOptions(options);
  // Camera perception is advisory, not a reason to freeze an NPC. If every
  // selected visual lane is rejected, try a collision-checked direct approach,
  // then both perpendicular escape directions. Physical collision checks remain
@@ -804,6 +808,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  root.position.x+=step.x;
  root.position.z+=step.z;
  if(visibleBoxes.length&&steering)ud.fpeFovSteeringHold={x:steering.x,z:steering.z,heading:Math.atan2(steering.x,steering.z),sector:steering.sector};
+ if(fovEpisodeActive&&steering&&!ud.fpeFovDirectionLock){const l=Math.hypot(step.x,step.z)||1;ud.fpeFovDirectionLock={x:step.x/l,z:step.z/l,heading:Math.atan2(step.x,step.z),sector:steering.sector};}
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
  const desiredHeading=Math.atan2(mx,mz);
  if(!Number.isFinite(ud.screenSteeringHeading))ud.screenSteeringHeading=root.rotation.y;

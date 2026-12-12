@@ -630,7 +630,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
  // into three steering lanes while retaining all nine cells as perception input.
  const targetAngle=Math.atan2(target.x-p.x,target.z-p.z);
  const relativeTarget=Math.atan2(Math.sin(targetAngle-root.rotation.y),Math.cos(targetAngle-root.rotation.y));
- const horizontalFov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov)*.5)*camera.aspect);
+ const horizontalFov=THREE.MathUtils.degToRad(ud.screenHorizontalFov??30);
  const offsets=[-horizontalFov*.34,0,horizontalFov*.34];
  const lanes=offsets.map((offset,col)=>{
   const upper=cells[col],middle=cells[3+col],lower=cells[6+col];

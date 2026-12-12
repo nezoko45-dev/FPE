@@ -669,43 +669,41 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
  speed=Number.isFinite(speed)&&speed>0?speed:1.5;
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
- // Only trigger a collision-bypass backup if the NPC is physically
- // overlapping an obstacle's actual bounds and has remained stuck there.
+ // Match The Rake's reverse recovery: only activate while the NPC's
+ // collision footprint is actually overlapping an obstacle's bounds.
  const insideObjectBounds=collides(new THREE.Vector3(p.x,0,p.z));
+ const stuckSample=ud.fpeStuckSample||(ud.fpeStuckSample={x:p.x,z:p.z,time:0});
  const recovery=ud.fpeCollisionBypassRecovery;
  if(recovery){
-  const step=Math.min(recovery.remaining,speed*frameDt);
-  p.x+=recovery.dirX*step;p.z+=recovery.dirZ*step;recovery.remaining-=step;
-  if(recovery.remaining<=.001){ud.fpeCollisionBypassRecovery=null;ud.fpeStuckSample={x:p.x,z:p.z,time:0};ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};}
-  ud.navigationMode='stuck-recovery-backup';return true;
+  const reverseStep=Math.min(recovery.remaining,Math.max(.01,speed)*frameDt);
+  p.x+=recovery.dirX*reverseStep;p.z+=recovery.dirZ*reverseStep;
+  agent.root.position.x=p.x;agent.root.position.z=p.z;
+  recovery.remaining-=reverseStep;
+  if(recovery.remaining<=.001){
+   ud.fpeCollisionBypassRecovery=null;
+   ud.fpeStuckSample={x:p.x,z:p.z,time:0};
+  }
+  ud.navigationMode='stuck-recovery-backup';
+  return true;
  }
- const stuck=ud.fpeStuckSample||(ud.fpeStuckSample={x:p.x,z:p.z,time:0});
- if(!insideObjectBounds){stuck.x=p.x;stuck.z=p.z;stuck.time=0;}
- else if(Math.hypot(p.x-stuck.x,p.z-stuck.z)>.08){stuck.x=p.x;stuck.z=p.z;stuck.time=0;}
- else stuck.time+=frameDt;
- stuck.x=p.x;stuck.z=p.z;
- if(insideObjectBounds&&stuck.time>=.5){
-  // Back away through the nearest face of the overlapping obstacle bounds.
-  // The actor's collision footprint is 0.38 units on each horizontal side.
-  let best=null,bestDistance=Infinity;
-  const minX=p.x-.38,maxX=p.x+.38,minZ=p.z-.38,maxZ=p.z+.38;
-  for(const box of obstacles){
-   if(box.max.x<minX||box.min.x>maxX||box.max.z<minZ||box.min.z>maxZ)continue;
-   const exits=[
-    {distance:maxX-box.min.x,dirX:-1,dirZ:0},
-    {distance:box.max.x-minX,dirX:1,dirZ:0},
-    {distance:maxZ-box.min.z,dirX:0,dirZ:-1},
-    {distance:box.max.z-minZ,dirX:0,dirZ:1}
-   ];
-   for(const exit of exits)if(exit.distance>=0&&exit.distance<bestDistance){bestDistance=exit.distance;best=exit;}
+ const actualMovement=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
+ if(!insideObjectBounds){stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.time=0;}
+ else if(actualMovement>.08){stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.time=0;}
+ else stuckSample.time+=frameDt;
+ stuckSample.x=p.x;stuckSample.z=p.z;
+ if(insideObjectBounds&&stuckSample.time>=.5){
+  const currentHeading=Number.isFinite(agent.root.rotation.y)?agent.root.rotation.y:0;
+  ud.fpeCollisionBypassRecovery={dirX:-Math.sin(currentHeading),dirZ:-Math.cos(currentHeading),remaining:1.35};
+  ud.screenFovDirectionLock=null;ud.fpeFovSteeringHold=null;
+  const reverseStep=Math.min(ud.fpeCollisionBypassRecovery.remaining,Math.max(.01,speed)*frameDt);
+  p.x+=ud.fpeCollisionBypassRecovery.dirX*reverseStep;p.z+=ud.fpeCollisionBypassRecovery.dirZ*reverseStep;
+  agent.root.position.x=p.x;agent.root.position.z=p.z;
+  ud.fpeCollisionBypassRecovery.remaining-=reverseStep;
+  if(ud.fpeCollisionBypassRecovery.remaining<=.001){
+   ud.fpeCollisionBypassRecovery=null;ud.fpeStuckSample={x:p.x,z:p.z,time:0};
   }
-  if(best){
-   const length=Math.max(.65,bestDistance+.55);
-   ud.fpeCollisionBypassRecovery={dirX:best.dirX,dirZ:best.dirZ,remaining:length};
-   ud.screenFovDirectionLock=null;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;
-   ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};ud.navigationRecoveryUntil=0;
-   ud.navigationMode='stuck-recovery-backup';return true;
-  }
+  ud.navigationMode='stuck-recovery-backup';
+  return true;
  }
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;ud.navigationRecoverySide=-1;ud.navigationRecoveryUntil=0;ud.navigationProgressSample=null;return false}

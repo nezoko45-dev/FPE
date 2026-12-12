@@ -633,75 +633,10 @@ function fpeGetNineSectionScreenSteering(agent,target){
   const recoveryBias=recoveryActive?(col===ud.navigationRecoverySide?-2.4:(col===1?.15:1.1)):0;
   return {x:Math.sin(root.rotation.y+offset),z:Math.cos(root.rotation.y+offset),heading:root.rotation.y+offset,sector:col,blocked,score:(blocked?7:0)+obstruction*1.15+alignment*.8-nearest*.035+Math.abs(offset)*.02+recoveryBias};
  });
- // Build a persistent perimeter route when an obstacle first enters view.
- // The route starts at the NPC-facing side and walks around the object's edge
- // toward the target-facing side. It survives temporary loss of camera visibility.
- let candidateLock=ud.screenObstacleCandidateLock;
- if(candidateLock){const timer=objectTimers.get(candidateLock.box);if(!timer||elapsed>=timer.releaseAt){ud.screenObstacleCandidateLock=null;candidateLock=null}}
- if(candidateLock&&candidateLock.index<candidateLock.points.length){
-  const point=candidateLock.points[candidateLock.index];
-  const dx=point.x-p.x,dz=point.z-p.z,len=Math.hypot(dx,dz);
-  if(len<=.28){
-   candidateLock.index++;
-   if(candidateLock.index>=candidateLock.points.length){
-    ud.screenObstacleCandidatePassed={box:candidateLock.box,until:elapsed+1.8};
-    ud.screenObstacleCandidateLock=null;
-    candidateLock=null;
-   }
-  }
- }
- if(!candidateLock&&visibleBoxes.size){
-  let bestRoute=null,bestScore=Infinity;
-  const rings=[.72,1.18,1.72,2.3];
-  const passed=ud.screenObstacleCandidatePassed;
-  const avoidUntil=ud.screenObstacleAvoidUntil;
-  for(const [box,info] of visibleBoxes){
-   if(passed&&passed.box===box&&elapsed<passed.until)continue;
-   if(avoidUntil&&elapsed<(avoidUntil.get(box)||0))continue;
-   const entry=entries.find(item=>item.box===box);if(!entry)continue;
-   const b=entry.contour,mx=(b.minX+b.maxX)*.5,mz=(b.minZ+b.maxZ)*.5;
-   for(const pad of rings){
-    const ring=[
-     {x:mx,z:b.minZ-pad},{x:mx+(b.maxX-b.minX)*.5+pad,z:b.minZ-pad},
-     {x:b.maxX+pad,z:mz},{x:b.maxX+pad,z:mz+(b.maxZ-b.minZ)*.5+pad},
-     {x:mx,z:b.maxZ+pad},{x:mx-(b.maxX-b.minX)*.5-pad,z:b.maxZ+pad},
-     {x:b.minX-pad,z:mz},{x:b.minX-pad,z:mz-(b.maxZ-b.minZ)*.5-pad}
-    ];
-    const clear=ring.map(q=>fpeRayCandidateClear(q.x,q.z,entries,.08));
-    const valid=ring.map((q,i)=>clear[i]?{...q,index:i}:null).filter(Boolean);
-    if(valid.length<3)continue;
-    const first=valid.reduce((a,q)=>Math.hypot(q.x-p.x,q.z-p.z)<Math.hypot(a.x-p.x,a.z-p.z)?q:a);
-    const last=valid.reduce((a,q)=>Math.hypot(q.x-target.x,q.z-target.z)<Math.hypot(a.x-target.x,a.z-target.z)?q:a);
-    if(first.index===last.index)continue;
-    const clockwise=(last.index-first.index+8)%8,counter=(first.index-last.index+8)%8;
-    const direction=clockwise<=counter?1:-1;
-    const route=[];let idx=first.index;
-    for(let guard=0;guard<8;guard++){
-     if(clear[idx])route.push({...ring[idx]});
-     if(idx===last.index)break;
-     idx=(idx+direction+8)%8;
-    }
-    if(route.length<2||idx!==last.index)continue;
-    const score=Math.hypot(first.x-p.x,first.z-p.z)+Math.hypot(last.x-target.x,last.z-target.z)+route.length*.08-info.nearest*.002;
-    if(score<bestScore){bestScore=score;bestRoute={box,points:route,index:0,createdAt:elapsed}}
-   }
-  }
-  if(bestRoute){ud.screenObstacleCandidateLock=bestRoute;candidateLock=bestRoute}
- }
- if(candidateLock&&candidateLock.index<candidateLock.points.length){
-  const point=candidateLock.points[candidateLock.index];
-  const dx=point.x-p.x,dz=point.z-p.z,len=Math.hypot(dx,dz);
-  if(len>.28){
-   const heading=Math.atan2(dx,dz),relative=Math.atan2(Math.sin(heading-root.rotation.y),Math.cos(heading-root.rotation.y));
-   const sector=relative<-.18?0:relative>.18?2:1;
-   ud.navigationViewCells=cells.map(cell=>cell.blocked?1:0);
-   ud.screenVisibleObstacleBoxes=[...visibleBoxes.entries()];
-   ud.screenSteeringLock=null;
-   return [{x:dx/len,z:dz/len,heading,sector,blocked:false,locked:true,candidate:true}];
-  }
-  // A reached point advances the edge route on the next movement update.
-  return lanes;
- }
+ // Snapshot steering from the best camera lane; each visible object owns
+ // a 2–500ms screen-area timer that continues after it leaves the camera.
+ ud.screenVisibleObstacleBoxes=[...visibleBoxes.entries()];
+ ud.screenObstacleCandidateLock=null;
  lanes.sort((a,b)=>a.score-b.score);
  const previous=Number.isInteger(ud.screenSteeringSector)?ud.screenSteeringSector:-1;
  if(previous>=0){
@@ -764,18 +699,18 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   }
   return false;
  };
- // Snapshot the chosen FOV direction while obstacles remain in view.
+ // Keep the exact steering snapshot until its object's screen-area timer expires,
+ // even after the obstacle leaves view. A still-visible object refreshes its timer
+ // inside fpeGetNineSectionScreenSteering().
  const visibleNow=ud.screenVisibleObstacleBoxes||[];
- // A perimeter candidate is already a complete visual route around an
- // obstacle. Do not let the simpler heading snapshot override its waypoints.
- if(ud.screenObstacleCandidateLock)ud.screenFovDirectionLock=null;
  let directionLock=ud.screenFovDirectionLock;
- if(directionLock&&visibleNow.some(entry=>entry[0]===directionLock.box)){
+ const directionTimer=directionLock?ud.screenObjectSteeringTimers?.get(directionLock.box):null;
+ if(directionLock&&directionTimer&&elapsed<directionTimer.releaseAt){
   options=[{x:directionLock.x,z:directionLock.z,heading:directionLock.heading,sector:directionLock.sector,blocked:false,locked:true}];
  }else if(directionLock){
   ud.screenFovDirectionLock=null;directionLock=null;ud.screenFovBlockedSince=null;
  }
- const lockedObject=directionLock?.box||ud.screenSteeringLock?.box||ud.screenObstacleCandidateLock?.box;
+ const lockedObject=directionLock?.box||ud.screenSteeringLock?.box;
  const objectTimer=lockedObject?ud.screenObjectSteeringTimers?.get(lockedObject):null;
  if(tryOptions(options)){
   if(objectTimer)objectTimer.blockedFor=0;
@@ -852,7 +787,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!ud.screenObstacleCandidateLock&&!ud.screenFovDirectionLock&&ud.screenVisibleObstacleBoxes?.length){
   const nearestEntry=ud.screenVisibleObstacleBoxes.slice().sort((a,b)=>b[1].area-a[1].area)[0];
   const actualLength=Math.hypot(step.x,step.z)||1;
-  ud.screenFovDirectionLock={box:nearestEntry[0],x:step.x/actualLength,z:step.z/actualLength,heading:Math.atan2(step.x,step.z),sector:steering.sector,snapshotAt:elapsed};
+  ud.screenFovDirectionLock={box:nearestEntry[0],x:step.x/actualLength,z:step.z/actualLength,heading:Math.atan2(step.x,step.z),sector:steering.sector,snapshotAt:elapsed,releaseAt:ud.screenObjectSteeringTimers?.get(nearestEntry[0])?.releaseAt??elapsed+.002};
  }
  ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;ud.fpeSelectedCandidate=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;

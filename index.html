@@ -764,6 +764,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  };
  // Snapshot the chosen FOV direction while obstacles remain in view.
  const visibleNow=ud.screenVisibleObstacleBoxes||[];
+ // A perimeter candidate is already a complete visual route around an
+ // obstacle. Do not let the simpler heading snapshot override its waypoints.
+ if(ud.screenObstacleCandidateLock)ud.screenFovDirectionLock=null;
  let directionLock=ud.screenFovDirectionLock;
  if(directionLock&&visibleNow.some(entry=>entry[0]===directionLock.box)){
   options=[{x:directionLock.x,z:directionLock.z,heading:directionLock.heading,sector:directionLock.sector,blocked:false,locked:true}];
@@ -790,7 +793,29 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
    tryOptions(options);
   }
  }
- if(!step){ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}
+ // Camera perception is advisory, not a reason to freeze an NPC. If every
+ // selected visual lane is rejected, try a collision-checked direct approach,
+ // then both perpendicular escape directions. Physical collision checks remain
+ // authoritative, so this cannot send an NPC through walls.
+ if(!step){
+  const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
+  const direct={x:tx/tl,z:tz/tl};
+  const alternatives=[direct,
+   {x:-direct.z,z:direct.x},
+   {x:direct.z,z:-direct.x}
+  ];
+  let fallback=null,best=-Infinity;
+  for(const candidate of alternatives){
+   const result=fpeCollisionSafeStep(agent,candidate.x,candidate.z,speed*frameDt);
+   if(!result.moved)continue;
+   const length=Math.hypot(result.x,result.z)||1;
+   const alignment=(result.x/length)*direct.x+(result.z/length)*direct.z;
+   const score=alignment+(candidate===direct?.2:0);
+   if(score>best){best=score;fallback={option:{...candidate,sector:1,blocked:false,locked:false,fallback:true},step:result}}
+  }
+  if(fallback){steering=fallback.option;step=fallback.step;ud.screenFovDirectionLock=null;ud.screenObstacleCandidateLock=null;ud.screenSteeringLock=null;ud.screenSteeringSector=-1;ud.screenSteeringHeading=null;ud.screenLockStuckMs=0;ud.navigationMode='camera-recovery-fallback'}
+  else{ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}
+ }
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
  const desiredHeading=Math.atan2(mx,mz);
  if(!Number.isFinite(ud.screenSteeringHeading))ud.screenSteeringHeading=root.rotation.y;
@@ -802,7 +827,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  ud.steeringVector={x:mx,z:mz};ud.navigationMode='nine-sector-screen-steering';ud.screenSteeringSector=steering.sector;
  // Only latch an actual successful sidestep (not a blocked suggestion).
  // The lock follows the nearest obstacle currently projected on screen.
- if(!ud.screenFovDirectionLock&&ud.screenVisibleObstacleBoxes?.length){
+ if(!ud.screenObstacleCandidateLock&&!ud.screenFovDirectionLock&&ud.screenVisibleObstacleBoxes?.length){
   const nearestEntry=ud.screenVisibleObstacleBoxes.slice().sort((a,b)=>b[1].area-a[1].area)[0];
   const actualLength=Math.hypot(step.x,step.z)||1;
   ud.screenFovDirectionLock={box:nearestEntry[0],x:step.x/actualLength,z:step.z/actualLength,heading:Math.atan2(step.x,step.z),sector:steering.sector,snapshotAt:elapsed};

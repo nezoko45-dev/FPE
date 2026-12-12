@@ -722,7 +722,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
    const alignment=(candidateStep.x/movedLen)*(option.x/requestedLen)+(candidateStep.z/movedLen)*(option.z/requestedLen);
    // Axis sliding can move along a wall while the locked heading still points
    // into it. Do not treat that scrape as a successful locked direction.
-   if(option.locked&&alignment<.82)continue;
+   if(alignment<.82)continue;
    steering=option;step=candidateStep;return true;
   }
   return false;

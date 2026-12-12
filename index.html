@@ -808,6 +808,21 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(fallback){steering=fallback.option;step=fallback.step;ud.screenFovDirectionLock=null;ud.screenObstacleCandidateLock=null;ud.screenSteeringLock=null;ud.screenSteeringSector=-1;ud.screenSteeringHeading=null;ud.screenLockStuckMs=0;ud.navigationMode='camera-recovery-fallback'}
   else{ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}
  }
+ // Blend the chosen heading with this NPC's previous movement vector.
+ // Re-check the smoothed displacement against real geometry before applying it.
+ const rawLength=Math.hypot(step.x,step.z)||1;
+ let moveX=step.x/rawLength,moveZ=step.z/rawLength;
+ const previousVector=ud.fpeVectorSteering;
+ if(previousVector&&Number.isFinite(previousVector.x)&&Number.isFinite(previousVector.z)&&!(fovEpisodeActive&&ud.fpeFovDirectionLock)){
+  const blend=1-Math.exp(-frameDt*4.2);
+  let vx=previousVector.x+(moveX-previousVector.x)*blend,vz=previousVector.z+(moveZ-previousVector.z)*blend;
+  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
+  const smoothed=fpeCollisionSafeStep(agent,vx,vz,Math.hypot(step.x,step.z));
+  const smoothedLength=Math.hypot(smoothed.x,smoothed.z)||1;
+  const alignment=(smoothed.x/smoothedLength)*vx+(smoothed.z/smoothedLength)*vz;
+  if(smoothed.moved&&alignment>=.82){step=smoothed;moveX=smoothed.x/smoothedLength;moveZ=smoothed.z/smoothedLength;}
+ }
+ ud.fpeVectorSteering={x:moveX,z:moveZ};
  // Apply the selected collision-checked displacement explicitly. Keeping
  // collision probes side-effect-free prevents steering trials from rotating
  // an NPC without a corresponding world-position update.

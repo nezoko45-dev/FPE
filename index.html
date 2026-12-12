@@ -605,7 +605,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
   // Projected screen area gives each obstacle its own steering-time budget.
   const screenArea=THREE.MathUtils.clamp(((right-left)*(top-bottom))*.25,0,1);
   const centerX=(left+right)*.5;
-  visibleBoxes.set(entry.box,{nearest,area:screenArea,centerX,centerZ:(b.min.z+b.max.z)*.5,centerWorldX:(b.min.x+b.max.x)*.5});
+  visibleBoxes.set(entry.box,{nearest,area:screenArea,centerX,left,right,centerZ:(b.min.z+b.max.z)*.5,centerWorldX:(b.min.x+b.max.x)*.5});
   // Fill every screen cell touched by the projected obstacle rectangle.
   for(let row=0;row<3;row++)for(let col=0;col<3;col++){
    const cellLeft=-1+col*(2/3),cellRight=cellLeft+2/3;
@@ -634,19 +634,20 @@ function fpeGetNineSectionScreenSteering(agent,target){
  const horizontalFov=THREE.MathUtils.degToRad(ud.screenHorizontalFov??30);
  const wideTurn=THREE.MathUtils.clamp(((ud.screenHorizontalFov??30)-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
  const normalArc=.16,sharpArc=1.08,steeringArc=normalArc+sharpTurn*(sharpArc-normalArc);
- const offsets=[-steeringArc,0,steeringArc];
- const lanes=offsets.map((offset,col)=>{
-  const upper=cells[col],middle=cells[3+col],lower=cells[6+col];
-  const obstruction=(upper.coverage*.45)+(middle.coverage*1.6)+(lower.coverage*.45);
-  const nearest=Math.min(upper.nearest,middle.nearest,lower.nearest);
-  const alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
-  // Screen occupancy is a soft steering cost, never a hard lane shutdown.
-  // Visible objects are handled by their own perimeter route and physical
-  // collision checks, so a single projected box cannot seal an entire section.
-  const blocked=false;
-  const recoveryActive=elapsed<(ud.navigationRecoveryUntil||0);
-  const recoveryBias=recoveryActive?(col===ud.navigationRecoverySide?-2.4:(col===1?.15:1.1)):0;
-  return {x:Math.sin(root.rotation.y+offset),z:Math.cos(root.rotation.y+offset),heading:root.rotation.y+offset,sector:col,blocked,score:(blocked?7:0)+obstruction*1.15+alignment*.8-nearest*.035+Math.abs(offset)*.02+recoveryBias};
+ const intervals=[...visibleBoxes.values()].map(v=>({min:v.left,max:v.right,nearest:v.nearest,area:v.area})).sort((a,b)=>a.min-b.min);
+ const merged=[];
+ for(const item of intervals){const last=merged[merged.length-1];if(last&&item.min<=last.max+.025){last.max=Math.max(last.max,item.max);last.nearest=Math.min(last.nearest,item.nearest);last.area=Math.max(last.area,item.area);}else merged.push({...item});}
+ const gaps=[];let cursor=-1;
+ for(const item of merged){if(item.min-cursor>.07)gaps.push({min:cursor,max:item.min});cursor=Math.max(cursor,item.max);}
+ if(1-cursor>.07)gaps.push({min:cursor,max:1});
+ const recoveryActive=elapsed<(ud.navigationRecoveryUntil||0);
+ const lanes=(gaps.length?gaps:[{min:-.12,max:.12}]).map((gap,index)=>{
+  const screenX=THREE.MathUtils.clamp(relativeTarget/(Math.max(.01,horizontalFov*.5)),gap.min+.035,gap.max-.035);
+  const offset=Math.atan(screenX*Math.tan(horizontalFov*.5));
+  const center=(gap.min+gap.max)*.5,gapWidth=gap.max-gap.min;
+  const heading=root.rotation.y+offset,alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
+  const recoveryBias=recoveryActive?(index===ud.navigationRecoverySide?-1.5:0):0;
+  return {x:Math.sin(heading),z:Math.cos(heading),heading,sector:index,blocked:false,screenGap:gap,score:alignment*.8-gapWidth*.65+Math.abs(center)*.025-recoveryBias};
  });
  // No orbit candidates: the three camera lanes above provide the
  // screen-position steering input. The mover blends its chosen lane into a

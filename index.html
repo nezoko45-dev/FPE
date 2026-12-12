@@ -611,7 +611,8 @@ function fpeGetNineSectionScreenSteering(agent,target){
    timer.area=info.area;
   }
   timer.lastSeen=elapsed;
-  timer.releaseAfter=.002+THREE.MathUtils.clamp(info.area*.35,.003,.35);
+  // Projected area maps each object's steering hold to 2–500 ms.
+  timer.releaseAfter=.002+THREE.MathUtils.clamp(info.area,0,1)*.498;
   objectTimers.set(box,timer);
  }
  for(const [box,timer] of objectTimers){
@@ -782,11 +783,12 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(objectTimer)objectTimer.blockedFor=0;
   ud.screenLockStuckMs=0;
  }else if(directionLock||ud.screenSteeringLock||ud.screenObstacleCandidateLock){
-  ud.screenLockStuckMs=(ud.screenLockStuckMs||0)+frameDt*1000;
+  // Keep lock-stall timing in seconds, matching releaseAfter and blockedFor.
+  ud.screenLockStuckMs=(ud.screenLockStuckMs||0)+frameDt;
   // Large projected objects grant longer steering holds; small objects release sooner.
   if(objectTimer)objectTimer.blockedFor+=frameDt;
   else ud.screenFovBlockedSince=(ud.screenFovBlockedSince??elapsed)+frameDt;
-  const releaseAfter=Math.min(objectTimer?.releaseAfter??.002,.002);
+  const releaseAfter=objectTimer?.releaseAfter??.002;
   const blockedFor=Math.max(ud.screenLockStuckMs||0,objectTimer?.blockedFor??(elapsed-ud.screenFovBlockedSince));
   if(blockedFor>=releaseAfter){
    if(objectTimer)objectTimer.blockedFor=0;

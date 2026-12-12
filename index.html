@@ -732,6 +732,11 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   ud.screenSteeringSector=1;
  }
  let steering=null,step=null;
+ const visibleBoxes=ud.screenVisibleObstacleBoxes||[];
+ const held=ud.fpeFovSteeringHold;
+ if(visibleBoxes.length&&held){
+  options=[{...held,heldFovDirection:true},...options.filter(o=>Math.abs(Math.atan2(Math.sin(o.heading-held.heading),Math.cos(o.heading-held.heading)))>.025)];
+ }else if(!visibleBoxes.length)ud.fpeFovSteeringHold=null;
  const tryOptions=list=>{
   for(const option of list){
    // Camera occupancy only ranks directions; actual geometry collision
@@ -798,6 +803,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // an NPC without a corresponding world-position update.
  root.position.x+=step.x;
  root.position.z+=step.z;
+ if(visibleBoxes.length&&steering)ud.fpeFovSteeringHold={x:steering.x,z:steering.z,heading:Math.atan2(steering.x,steering.z),sector:steering.sector};
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
  const desiredHeading=Math.atan2(mx,mz);
  if(!Number.isFinite(ud.screenSteeringHeading))ud.screenSteeringHeading=root.rotation.y;

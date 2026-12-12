@@ -642,7 +642,8 @@ function fpeGetNineSectionScreenSteering(agent,target){
  if(1-cursor>.07)gaps.push({min:cursor,max:1});
  const recoveryActive=elapsed<(ud.navigationRecoveryUntil||0);
  const lanes=(gaps.length?gaps:[{min:-.12,max:.12}]).map((gap,index)=>{
-  const screenX=THREE.MathUtils.clamp(relativeTarget/(Math.max(.01,horizontalFov*.5)),gap.min+.035,gap.max-.035);
+  const targetScreen=Math.tan(relativeTarget)/Math.tan(Math.max(.01,horizontalFov*.5));
+  const screenX=THREE.MathUtils.clamp(targetScreen,gap.min+.035,gap.max-.035);
   const offset=Math.atan(screenX*Math.tan(horizontalFov*.5));
   const center=(gap.min+gap.max)*.5,gapWidth=gap.max-gap.min;
   const heading=root.rotation.y+offset,alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
@@ -748,9 +749,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  }
  let steering=null,step=null;
  const visibleBoxes=ud.screenVisibleObstacleBoxes||[];
- const fovEpisodeActive=(ud.screenHorizontalFov??30)>30.5;
+ const fovEpisodeActive=false;
  if(!fovEpisodeActive)ud.fpeFovDirectionLock=null;
- const held=ud.fpeFovSteeringHold;
+ const held=null;
  if(visibleBoxes.length&&held){
   options=[{...held,heldFovDirection:true},...options.filter(o=>Math.abs(Math.atan2(Math.sin(o.heading-held.heading),Math.cos(o.heading-held.heading)))>.025)];
  }else if(!visibleBoxes.length)ud.fpeFovSteeringHold=null;

@@ -586,7 +586,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
     top=Math.min(top,corner.y);bottom=Math.max(bottom,corner.y);
    }
   }
-  if(!visibleCorners||nearest>1.9)continue;
+  if(!visibleCorners||nearest>5)continue;
   left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);
   bottom=THREE.MathUtils.clamp(bottom,-1,1);top=THREE.MathUtils.clamp(top,-1,1);
   if(right<left||top<bottom)continue;
@@ -639,7 +639,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
  const closestScreenObstacle=[...visibleBoxes.entries()].sort((a,b)=>a[1].nearest-b[1].nearest)[0];
  if(closestScreenObstacle){
   const info=closestScreenObstacle[1],ox=info.centerWorldX-p.x,oz=info.centerZ-p.z,d=Math.hypot(ox,oz);
-  if(d>.001&&d<=1.9){
+  if(d>.001&&d<=5){
    const nx=ox/d,nz=oz/d,tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
    const rightX=Math.cos(root.rotation.y),rightZ=-Math.sin(root.rotation.y);
    const side=info.centerX>=0?-1:1;

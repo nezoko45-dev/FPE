@@ -710,6 +710,13 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};
  }
  let options=fpeGetNineSectionScreenSteering(agent,target);
+ // With an empty camera view, point straight at the live target rather than
+ // selecting a camera lane or retaining a previous screen sector.
+ if(!ud.screenVisibleObstacleBoxes?.length){
+  const directLength=distance||1;
+  options=[{x:(target.x-p.x)/directLength,z:(target.z-p.z)/directLength,heading:Math.atan2(target.x-p.x,target.z-p.z),sector:1,blocked:false,directTarget:true,score:-Infinity}];
+  ud.screenSteeringSector=1;
+ }
  let steering=null,step=null;
  const tryOptions=list=>{
   for(const option of list){

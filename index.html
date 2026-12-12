@@ -774,12 +774,14 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const objectTimer=lockedObject?ud.screenObjectSteeringTimers?.get(lockedObject):null;
  if(tryOptions(options)){
   if(objectTimer)objectTimer.blockedFor=0;
+  ud.screenLockStuckMs=0;
  }else if(directionLock||ud.screenSteeringLock||ud.screenObstacleCandidateLock){
+  ud.screenLockStuckMs=(ud.screenLockStuckMs||0)+frameDt*1000;
   // Large projected objects grant longer steering holds; small objects release sooner.
   if(objectTimer)objectTimer.blockedFor+=frameDt;
   else ud.screenFovBlockedSince=(ud.screenFovBlockedSince??elapsed)+frameDt;
-  const releaseAfter=objectTimer?.releaseAfter??.002;
-  const blockedFor=objectTimer?.blockedFor??(elapsed-ud.screenFovBlockedSince);
+  const releaseAfter=Math.min(objectTimer?.releaseAfter??.002,.002);
+  const blockedFor=Math.max(ud.screenLockStuckMs||0,objectTimer?.blockedFor??(elapsed-ud.screenFovBlockedSince));
   if(blockedFor>=releaseAfter){
    if(objectTimer)objectTimer.blockedFor=0;
    ud.screenFovDirectionLock=null;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;

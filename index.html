@@ -631,7 +631,9 @@ function fpeGetNineSectionScreenSteering(agent,target){
  const targetAngle=Math.atan2(target.x-p.x,target.z-p.z);
  const relativeTarget=Math.atan2(Math.sin(targetAngle-root.rotation.y),Math.cos(targetAngle-root.rotation.y));
  const horizontalFov=THREE.MathUtils.degToRad(ud.screenHorizontalFov??30);
- const offsets=[-horizontalFov*.34,0,horizontalFov*.34];
+ const wideTurn=THREE.MathUtils.clamp(((ud.screenHorizontalFov??30)-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
+ const normalArc=.16,sharpArc=1.08,steeringArc=normalArc+sharpTurn*(sharpArc-normalArc);
+ const offsets=[-steeringArc,0,steeringArc];
  const lanes=offsets.map((offset,col)=>{
   const upper=cells[col],middle=cells[3+col],lower=cells[6+col];
   const obstruction=(upper.coverage*.45)+(middle.coverage*1.6)+(lower.coverage*.45);
@@ -653,7 +655,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
   const info=closestScreenObstacle[1],side=info.centerX>=0?-1:1; // Always steer opposite the object's horizontal screen position.
   const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
   const rightX=Math.cos(root.rotation.y),rightZ=-Math.sin(root.rotation.y);
-  const area=THREE.MathUtils.clamp(info.area||0,0,1),blend=.18+area*.62;
+  const area=THREE.MathUtils.clamp(info.area||0,0,1),blend=.18+area*(.24+sharpTurn*.42);
   const vx=tx/tl*(1-blend)+rightX*side*blend,vz=tz/tl*(1-blend)+rightZ*side*blend,len=Math.hypot(vx,vz)||1;
   lanes.unshift({x:vx/len,z:vz/len,heading:Math.atan2(vx,vz),sector:3,blocked:false,screenDodge:true,score:-100});
  }

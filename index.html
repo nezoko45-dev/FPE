@@ -807,6 +807,13 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   // This prevents a blocked forward/perpendicular trio from freezing an NPC
   // when a nearby diagonal escape is physically clear.
   const alternatives=[];
+  const cameraOptions=fpeGetNineSectionScreenSteering(agent,target);
+  if(cameraOptions?.length){
+   for(const option of cameraOptions){
+    if(option.blocked)continue;
+    alternatives.push({x:option.x,z:option.z,angle:Math.atan2(option.x*direct.z-option.z*direct.x,option.x*direct.x+option.z*direct.z),cameraClear:true});
+   }
+  }
   for(let i=0;i<24;i++){
    const angle=i*Math.PI/12;
    const x=direct.x*Math.cos(angle)-direct.z*Math.sin(angle);

@@ -786,13 +786,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  root.rotation.y+=THREE.MathUtils.clamp(delta,-3.8*frameDt,3.8*frameDt);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
  ud.steeringVector={x:mx,z:mz};ud.navigationMode='nine-sector-screen-steering';ud.screenSteeringSector=steering.sector;
- // Only latch an actual successful sidestep (not a blocked suggestion).
- // The lock follows the nearest obstacle currently projected on screen.
- if(!ud.screenObstacleCandidateLock&&!ud.screenFovDirectionLock&&ud.screenVisibleObstacleBoxes?.length){
-  const nearestEntry=ud.screenVisibleObstacleBoxes.slice().sort((a,b)=>b[1].area-a[1].area)[0];
-  const actualLength=Math.hypot(step.x,step.z)||1;
-  ud.screenFovDirectionLock={box:nearestEntry[0],x:step.x/actualLength,z:step.z/actualLength,heading:Math.atan2(step.x,step.z),sector:steering.sector,snapshotAt:elapsed,releaseAt:ud.screenObjectSteeringTimers?.get(nearestEntry[0])?.releaseAt??elapsed+.002};
- }
+ // No obstacle direction is latched; the next frame uses fresh camera visibility.
  ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;ud.fpeSelectedCandidate=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;

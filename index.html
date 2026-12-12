@@ -549,7 +549,9 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
    movedX=0;movedZ=0;
   }
  }
- if(Math.hypot(movedX,movedZ)>.0001){p.x+=movedX;p.z+=movedZ;return {moved:true,x:movedX,z:movedZ,escaped:startingOverlapped&&!collides(new THREE.Vector3(p.x,0,p.z))}}
+ // Return a proposed displacement only. The caller applies it exactly once
+ // after choosing a direction; evaluating alternatives must never move the NPC.
+ if(Math.hypot(movedX,movedZ)>.0001)return {moved:true,x:movedX,z:movedZ,escaped:startingOverlapped};
  return {moved:false,x:0,z:0,escaped:false};
 }
 function fpeGetNineSectionScreenSteering(agent,target){
@@ -830,6 +832,11 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(fallback){steering=fallback.option;step=fallback.step;ud.screenFovDirectionLock=null;ud.screenObstacleCandidateLock=null;ud.screenSteeringLock=null;ud.screenSteeringSector=-1;ud.screenSteeringHeading=null;ud.screenLockStuckMs=0;ud.navigationMode='camera-recovery-fallback'}
   else{ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}
  }
+ // Apply the selected collision-checked displacement explicitly. Keeping
+ // collision probes side-effect-free prevents steering trials from rotating
+ // an NPC without a corresponding world-position update.
+ root.position.x+=step.x;
+ root.position.z+=step.z;
  const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
  const desiredHeading=Math.atan2(mx,mz);
  if(!Number.isFinite(ud.screenSteeringHeading))ud.screenSteeringHeading=root.rotation.y;

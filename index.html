@@ -727,38 +727,13 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   }
   return false;
  };
- // Keep the exact steering snapshot until its object's screen-area timer expires,
- // even after the obstacle leaves view. A still-visible object refreshes its timer
- // inside fpeGetNineSectionScreenSteering().
- const visibleNow=ud.screenVisibleObstacleBoxes||[];
- let directionLock=ud.screenFovDirectionLock;
- const directionTimer=directionLock?ud.screenObjectSteeringTimers?.get(directionLock.box):null;
- if(directionLock&&directionTimer&&elapsed<directionTimer.releaseAt){
-  options=[{x:directionLock.x,z:directionLock.z,heading:directionLock.heading,sector:directionLock.sector,blocked:false,locked:true}];
- }else if(directionLock){
-  ud.screenFovDirectionLock=null;directionLock=null;ud.screenFovBlockedSince=null;
- }
- const lockedObject=directionLock?.box||ud.screenSteeringLock?.box;
- const objectTimer=lockedObject?ud.screenObjectSteeringTimers?.get(lockedObject):null;
- if(tryOptions(options)){
-  if(objectTimer)objectTimer.blockedFor=0;
-  ud.screenLockStuckMs=0;
- }else if(directionLock||ud.screenSteeringLock||ud.screenObstacleCandidateLock){
-  // Keep lock-stall timing in seconds, matching releaseAfter and blockedFor.
-  ud.screenLockStuckMs=(ud.screenLockStuckMs||0)+frameDt;
-  // Large projected objects grant longer steering holds; small objects release sooner.
-  if(objectTimer)objectTimer.blockedFor+=frameDt;
-  else ud.screenFovBlockedSince=(ud.screenFovBlockedSince??elapsed)+frameDt;
-  const releaseAfter=objectTimer?.releaseAfter??.002;
-  const blockedFor=Math.max(ud.screenLockStuckMs||0,objectTimer?.blockedFor??(elapsed-ud.screenFovBlockedSince));
-  if(blockedFor>=releaseAfter){
-   if(objectTimer)objectTimer.blockedFor=0;
-   ud.screenFovDirectionLock=null;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;
-   ud.screenSteeringSector=-1;ud.screenSteeringHeading=null;ud.screenFovBlockedSince=null;
-   options=fpeGetNineSectionScreenSteering(agent,target);
-   tryOptions(options);
-  }
- }
+ // Visibility is reevaluated every frame. Never replay a stored obstacle
+ // direction after its projected bounds move or disappear.
+ ud.screenFovDirectionLock=null;
+ ud.screenSteeringLock=null;
+ ud.screenObstacleCandidateLock=null;
+ ud.screenLockStuckMs=0;
+ if(!tryOptions(options)){}
  // Camera perception is advisory, not a reason to freeze an NPC. If every
  // selected visual lane is rejected, try a collision-checked direct approach,
  // then both perpendicular escape directions. Physical collision checks remain

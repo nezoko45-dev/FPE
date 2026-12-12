@@ -717,8 +717,10 @@ function fpeGetNineSectionScreenSteering(agent,target){
  return lanes;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
- const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Math.max(0,Math.min(dt,.05));
- if(!target||frameDt<=0||speed<=0)return false;
+ const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
+ const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
+ speed=Number.isFinite(speed)&&speed>0?speed:1.5;
+ if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;ud.navigationRecoverySide=-1;ud.navigationRecoveryUntil=0;ud.navigationProgressSample=null;return false}
  // Detect being pinned against geometry or oscillating in place. A short
@@ -805,18 +807,25 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!step){
   const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
   const direct={x:tx/tl,z:tz/tl};
-  const alternatives=[direct,
-   {x:-direct.z,z:direct.x},
-   {x:direct.z,z:-direct.x}
-  ];
+  // Search a full 360-degree local steering fan, not just three directions.
+  // This prevents a blocked forward/perpendicular trio from freezing an NPC
+  // when a nearby diagonal escape is physically clear.
+  const alternatives=[];
+  for(let i=0;i<24;i++){
+   const angle=i*Math.PI/12;
+   const x=direct.x*Math.cos(angle)-direct.z*Math.sin(angle);
+   const z=direct.x*Math.sin(angle)+direct.z*Math.cos(angle);
+   alternatives.push({x,z,angle});
+  }
   let fallback=null,best=-Infinity;
+  const requestedStep=Math.max(.035,speed*frameDt);
   for(const candidate of alternatives){
-   const result=fpeCollisionSafeStep(agent,candidate.x,candidate.z,speed*frameDt);
+   const result=fpeCollisionSafeStep(agent,candidate.x,candidate.z,requestedStep);
    if(!result.moved)continue;
    const length=Math.hypot(result.x,result.z)||1;
    const alignment=(result.x/length)*direct.x+(result.z/length)*direct.z;
-   const score=alignment+(candidate===direct?.2:0);
-   if(score>best){best=score;fallback={option:{...candidate,sector:1,blocked:false,locked:false,fallback:true},step:result}}
+   const score=alignment-Math.abs(candidate.angle)*.0001;
+   if(score>best){best=score;fallback={option:{x:candidate.x,z:candidate.z,sector:1,blocked:false,locked:false,fallback:true},step:result}}
   }
   if(fallback){steering=fallback.option;step=fallback.step;ud.screenFovDirectionLock=null;ud.screenObstacleCandidateLock=null;ud.screenSteeringLock=null;ud.screenSteeringSector=-1;ud.screenSteeringHeading=null;ud.screenLockStuckMs=0;ud.navigationMode='camera-recovery-fallback'}
   else{ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}

@@ -607,19 +607,13 @@ function fpeGetNineSectionScreenSteering(agent,target){
  const objectTimers=ud.screenObjectSteeringTimers||(ud.screenObjectSteeringTimers=new Map());
  for(const [box,info] of visibleBoxes){
   let timer=objectTimers.get(box);
-  if(!timer)timer={visibleSince:elapsed,visibleTime:0,blockedFor:0,area:info.area};
-  else{
-   timer.visibleTime+=Math.max(0,elapsed-(timer.lastSeen??elapsed));
-   timer.area=info.area;
-  }
-  timer.lastSeen=elapsed;
-  // Projected area maps each object's steering hold to 2–500 ms.
-  timer.releaseAfter=.002+THREE.MathUtils.clamp(info.area,0,1)*.498;
+  if(!Number.isFinite(box.cameraSteeringDurationMs))box.cameraSteeringDurationMs=2000+Math.random()*6000;
+  if(!timer)timer={visibleSince:elapsed,visibleTime:0,blockedFor:0,area:info.area,durationMs:box.cameraSteeringDurationMs};
+  else{timer.visibleTime+=Math.max(0,elapsed-(timer.lastSeen??elapsed));timer.area=info.area;}
+  timer.lastSeen=elapsed;timer.releaseAt=elapsed+timer.durationMs/1000;
   objectTimers.set(box,timer);
  }
- for(const [box,timer] of objectTimers){
-  if(elapsed-(timer.lastSeen??elapsed)>1.25)objectTimers.delete(box);
- }
+ for(const [box,timer] of objectTimers)if(!visibleBoxes.has(box)&&elapsed>=timer.releaseAt)objectTimers.delete(box);
  // Navigation is horizontal, so combine the three vertical screen cells
  // into three steering lanes while retaining all nine cells as perception input.
  const targetAngle=Math.atan2(target.x-p.x,target.z-p.z);
@@ -643,7 +637,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
  // The route starts at the NPC-facing side and walks around the object's edge
  // toward the target-facing side. It survives temporary loss of camera visibility.
  let candidateLock=ud.screenObstacleCandidateLock;
- if(candidateLock&&!visibleBoxes.has(candidateLock.box)){ud.screenObstacleCandidateLock=null;candidateLock=null}
+ if(candidateLock){const timer=objectTimers.get(candidateLock.box);if(!timer||elapsed>=timer.releaseAt){ud.screenObstacleCandidateLock=null;candidateLock=null}}
  if(candidateLock&&candidateLock.index<candidateLock.points.length){
   const point=candidateLock.points[candidateLock.index];
   const dx=point.x-p.x,dz=point.z-p.z,len=Math.hypot(dx,dz);

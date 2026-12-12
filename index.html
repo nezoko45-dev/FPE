@@ -790,6 +790,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
    if(!result.moved)continue;
    const length=Math.hypot(result.x,result.z)||1;
    const alignment=(result.x/length)*direct.x+(result.z/length)*direct.z;
+   if(alignment<.82)continue;
    const score=alignment-Math.abs(candidate.angle)*.0001;
    if(score>best){best=score;fallback={option:{x:candidate.x,z:candidate.z,sector:1,blocked:false,locked:false,fallback:true},step:result}}
   }

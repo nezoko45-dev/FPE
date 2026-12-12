@@ -733,7 +733,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  }
  let steering=null,step=null;
  const visibleBoxes=ud.screenVisibleObstacleBoxes||[];
- const fovEpisodeActive=!!ud.screenFovActive||(ud.screenHorizontalFov??30)>30.5;
+ const fovEpisodeActive=(ud.screenHorizontalFov??30)>30.5;
  if(!fovEpisodeActive)ud.fpeFovDirectionLock=null;
  const held=ud.fpeFovSteeringHold;
  if(visibleBoxes.length&&held){

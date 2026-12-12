@@ -608,7 +608,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
  const objectTimers=ud.screenObjectSteeringTimers||(ud.screenObjectSteeringTimers=new Map());
  for(const [box,info] of visibleBoxes){
   let timer=objectTimers.get(box);
-  const durationMs=2+THREE.MathUtils.clamp(info.area||0,0,1)*498;
+  const durationMs=2000+THREE.MathUtils.clamp(info.area||0,0,1)*6000;
   if(!timer)timer={visibleSince:elapsed,visibleTime:0,blockedFor:0,area:info.area,durationMs};
   else{timer.visibleTime+=Math.max(0,elapsed-(timer.lastSeen??elapsed));timer.area=info.area;timer.durationMs=durationMs;}
   timer.lastSeen=elapsed;timer.releaseAt=elapsed+timer.durationMs/1000;

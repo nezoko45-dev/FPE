@@ -636,24 +636,16 @@ function fpeGetNineSectionScreenSteering(agent,target){
  });
  // A close obstacle's projected screen position chooses the tangent side.
  // Blend that tangent with target attraction; physical collision checks still validate it.
+ // Player-like screen dodge: projected object position chooses the opposite lane.
  const closestScreenObstacle=[...visibleBoxes.entries()].sort((a,b)=>a[1].nearest-b[1].nearest)[0];
  if(closestScreenObstacle){
-  const info=closestScreenObstacle[1],ox=info.centerWorldX-p.x,oz=info.centerZ-p.z,d=Math.hypot(ox,oz);
-  if(d>.001&&d<=5){
-   const nx=ox/d,nz=oz/d,tangentA={x:nz,z:-nx},tangentB={x:-nz,z:nx};
-   const rightX=Math.cos(root.rotation.y),rightZ=-Math.sin(root.rotation.y);
-   const side=info.centerX>=0?-1:1;
-   const scoreA=(tangentA.x*rightX+tangentA.z*rightZ)*side;
-   const scoreB=(tangentB.x*rightX+tangentB.z*rightZ)*side;
-   const tangent=scoreA>=scoreB?tangentA:tangentB;
-   const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
-   const vx=tangent.x*.78+tx/tl*.22,vz=tangent.z*.78+tz/tl*.22,len=Math.hypot(vx,vz)||1;
-   lanes.unshift({x:vx/len,z:vz/len,heading:Math.atan2(vx,vz),sector:3,blocked:false,screenTangent:true,score:-100});
-  }
+  const info=closestScreenObstacle[1],side=info.centerX<=0?1:-1;
+  const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
+  const rightX=Math.cos(root.rotation.y),rightZ=-Math.sin(root.rotation.y);
+  const area=THREE.MathUtils.clamp(info.area||0,0,1),blend=.2+area*.22;
+  const vx=tx/tl*(1-blend)+rightX*side*blend,vz=tz/tl*(1-blend)+rightZ*side*blend,len=Math.hypot(vx,vz)||1;
+  lanes.unshift({x:vx/len,z:vz/len,heading:Math.atan2(vx,vz),sector:3,blocked:false,screenDodge:true,score:-100});
  }
- // Screen position now selects a real tangent direction; no random side flip.
- // Snapshot steering from the best camera lane; each visible object owns
- // a 2–500ms screen-area timer that continues after it leaves the camera.
  ud.screenVisibleObstacleBoxes=[...visibleBoxes.entries()];
  ud.screenObstacleCandidateLock=null;
  lanes.sort((a,b)=>a.score-b.score);

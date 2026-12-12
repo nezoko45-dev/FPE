@@ -649,30 +649,9 @@ function fpeGetNineSectionScreenSteering(agent,target){
   const recoveryBias=recoveryActive?(col===ud.navigationRecoverySide?-2.4:(col===1?.15:1.1)):0;
   return {x:Math.sin(root.rotation.y+offset),z:Math.cos(root.rotation.y+offset),heading:root.rotation.y+offset,sector:col,blocked,score:(blocked?7:0)+obstruction*1.15+alignment*.8-nearest*.035+Math.abs(offset)*.02+recoveryBias};
  });
- // Orbit around the nearest visible obstacle instead of merely dodging away.
- // The projected screen side chooses the tangent; FOV controls orbit gain
- // and the full steering fan. Collision checks in the mover remain authoritative.
- const closestScreenObstacle=[...visibleBoxes.entries()].sort((a,b)=>a[1].nearest-b[1].nearest)[0];
- if(closestScreenObstacle){
-  const [box,info]=closestScreenObstacle,side=info.centerX>=0?-1:1;
-  const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
-  const ox=p.x-(box.min.x+box.max.x)*.5,oz=p.z-(box.min.z+box.max.z)*.5,ol=Math.hypot(ox,oz)||1;
-  const awayX=ox/ol,awayZ=oz/ol;
-  const rightX=Math.cos(root.rotation.y),rightZ=-Math.sin(root.rotation.y);
-  let tangentX=-awayZ,tangentZ=awayX;
-  if(tangentX*rightX*side+tangentZ*rightZ*side<0){tangentX=-tangentX;tangentZ=-tangentZ;}
-  const urgency=THREE.MathUtils.clamp((18-info.nearest)/16,0,1);
-  const strength=urgency*(.65+(info.area||0)*3.2)*(ud.screenHorizontalFov??30)/30;
-  let vx=tx/tl+tangentX*.9*strength+awayX*.12*strength;
-  let vz=tz/tl+tangentZ*.9*strength+awayZ*.12*strength;
-  const vl=Math.hypot(vx,vz)||1;vx/=vl;vz/=vl;
-  const base=Math.atan2(vx,vz),arc=THREE.MathUtils.degToRad(ud.screenHorizontalFov??30);
-  for(let i=0;i<25;i++){
-   const offset=(i-12)*(arc/12),angle=base+offset;
-   const fanX=Math.sin(angle),fanZ=Math.cos(angle);
-   lanes.push({x:fanX,z:fanZ,heading:angle,sector:3+i,blocked:false,orbit:true,score:-100+Math.abs(offset)*.001});
-  }
- }
+ // No orbit candidates: the three camera lanes above provide the
+ // screen-position steering input. The mover blends its chosen lane into a
+ // persistent per-NPC vector and collision-checks the smoothed step.
  ud.screenVisibleObstacleBoxes=[...visibleBoxes.entries()];
  ud.screenObstacleCandidateLock=null;
  lanes.sort((a,b)=>a.score-b.score);

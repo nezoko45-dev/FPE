@@ -669,12 +669,21 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
  speed=Number.isFinite(speed)&&speed>0?speed:1.5;
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
- const recovery=ud.fpeCollisionBypassRecovery;
- if(recovery){const step=Math.min(recovery.remaining,speed*frameDt);p.x+=recovery.dirX*step;p.z+=recovery.dirZ*step;recovery.remaining-=step;if(recovery.remaining<=.001){ud.fpeCollisionBypassRecovery=null;ud.fpeStuckSample={x:p.x,z:p.z,time:0};ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};}ud.navigationMode='stuck-recovery-backup';return true;}
- const stuck=ud.fpeStuckSample||(ud.fpeStuckSample={x:p.x,z:p.z,time:0});
- if(Math.hypot(p.x-stuck.x,p.z-stuck.z)>.08){stuck.x=p.x;stuck.z=p.z;stuck.time=0;}else stuck.time+=frameDt;
- stuck.x=p.x;stuck.z=p.z;
- if(stuck.time>=.5){const heading=Number.isFinite(root.rotation.y)?root.rotation.y:0;ud.fpeCollisionBypassRecovery={dirX:-Math.sin(heading),dirZ:-Math.cos(heading),remaining:1.35};ud.screenFovDirectionLock=null;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};ud.navigationRecoveryUntil=0;ud.navigationMode='stuck-recovery-backup';return true;}
+ // Collision-bypass backup is reserved for teachers. Survivors can pause
+ // while choosing/reaching a wander or pickup goal; treating that pause as
+ // a stuck event made them reverse despite having no obstacle ahead.
+ const isSurvivor=survivors.includes(agent);
+ if(!isSurvivor){
+  const recovery=ud.fpeCollisionBypassRecovery;
+  if(recovery){const step=Math.min(recovery.remaining,speed*frameDt);p.x+=recovery.dirX*step;p.z+=recovery.dirZ*step;recovery.remaining-=step;if(recovery.remaining<=.001){ud.fpeCollisionBypassRecovery=null;ud.fpeStuckSample={x:p.x,z:p.z,time:0};ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};}ud.navigationMode='stuck-recovery-backup';return true;}
+  const stuck=ud.fpeStuckSample||(ud.fpeStuckSample={x:p.x,z:p.z,time:0});
+  if(Math.hypot(p.x-stuck.x,p.z-stuck.z)>.08){stuck.x=p.x;stuck.z=p.z;stuck.time=0;}else stuck.time+=frameDt;
+  stuck.x=p.x;stuck.z=p.z;
+  if(stuck.time>=.5){const heading=Number.isFinite(root.rotation.y)?root.rotation.y:0;ud.fpeCollisionBypassRecovery={dirX:-Math.sin(heading),dirZ:-Math.cos(heading),remaining:1.35};ud.screenFovDirectionLock=null;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};ud.navigationRecoveryUntil=0;ud.navigationMode='stuck-recovery-backup';return true;}
+ }else{
+  ud.fpeCollisionBypassRecovery=null;
+  ud.fpeStuckSample={x:p.x,z:p.z,time:0};
+ }
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;ud.navigationRecoverySide=-1;ud.navigationRecoveryUntil=0;ud.navigationProgressSample=null;return false}
  // Use projected screen-space bounds and opposite-lane steering.

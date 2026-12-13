@@ -443,9 +443,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(count===0){
   ud[encounterKey]=false;ud[lockXKey]=null;ud[lockZKey]=null;ud[lastCountKey]=0;timer=0;
  }else if(!ud[encounterKey]){
-  ud[encounterKey]=true;ud[lastCountKey]=count;timer=count*.24;
+  ud[encounterKey]=true;ud[lastCountKey]=count;timer=count;
  }else if(count>(ud[lastCountKey]||0)){
-  timer+=(count-(ud[lastCountKey]||0))*.24;ud[lastCountKey]=count;
+  timer+=(count-(ud[lastCountKey]||0));ud[lastCountKey]=count;
  }
  ud[timerKey]=timer;
  if(count>0&&timer>0){

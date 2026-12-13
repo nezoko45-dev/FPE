@@ -428,7 +428,8 @@ function fpeGetMergedScreenGaps(agent,target){
   const validatedScore=candidate.angularError-progress*.045-candidate.width*.012;
   if(!best||validatedScore<best.validatedScore)best={...validated,validatedScore};
  }
- ud.screenCandidateCount=ranked.length;ud.screenValidatedCandidateCount=validatedCount;ud.screenCollisionRejected=collisionRejected;ud.screenAlignmentRejected=alignmentRejected;\n ud.screenProjectedObstacles=blocked.length;
+ ud.screenCandidateCount=ranked.length;ud.screenValidatedCandidateCount=validatedCount;ud.screenCollisionRejected=collisionRejected;ud.screenAlignmentRejected=alignmentRejected;
+ ud.screenProjectedObstacles=blocked.length;
  ud.screenMergedObstacleIntervals=merged.map(v=>({min:v.min,max:v.max}));
  ud.screenOpenGaps=ranked.map(v=>({gapIndex:v.gapIndex,candidateIndex:v.candidateIndex,min:v.gap.min,max:v.gap.max,screenX:v.screenX,width:v.width,score:v.score,angularError:v.angularError}));
  ud.screenChosenGap=best;ud.screenTargetPosition=targetScreen;

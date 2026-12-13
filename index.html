@@ -324,40 +324,6 @@ function fpeObjectSteerAdjustment(box){
  }
  return box.fpeSteerDuration;
 }
-function fpeFindAgentFOVObject(agent,target){
- const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
- const range=ud.fovRange||9,halfAngle=(ud.fovAngle||110)*Math.PI/360,cosLimit=Math.cos(halfAngle);
- // Face the current goal while sensing, so a survivor's collectible—not an
- // unrelated object beside or behind its route—defines relevant obstacle vision.
- let fx=target?target.x-p.x:(ud.objectSteerX??agent.moveDir?.x??-Math.sin(root.rotation.y));
- let fz=target?target.z-p.z:(ud.objectSteerZ??agent.moveDir?.z??-Math.cos(root.rotation.y));
- const fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
- let best=null,bestD=range;
- for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,range)){
-  const b=entry.box;
-  const qx=Math.max(b.min.x,Math.min(p.x,b.max.x)),qz=Math.max(b.min.z,Math.min(p.z,b.max.z));
-  const dx=qx-p.x,dz=qz-p.z,d=Math.hypot(dx,dz);
-  if(d<.12||d>bestD)continue;
-  const forward=dx*fx+dz*fz;
-  if(forward<=0||forward/d<cosLimit)continue;
-  // Only lock onto an obstacle that actually intrudes into the agent's
-  // goal corridor; nearby side scenery must not pull it away from pickups.
-  const lateral=Math.abs(dx*fz-dz*fx);
-  const halfWidth=Math.max((b.max.x-b.min.x)*.5,(b.max.z-b.min.z)*.5);
-  if(lateral>halfWidth+.62)continue;
-  // An object is visible only when another obstacle does not occlude it.
-  let occluded=false;
-  for(const other of queryFPEGlobalObstacleMap(p.x,p.z,d+1)){
-   if(other.box===b)continue;
-   if(fpeSteerSegmentEntry(p.x,p.z,qx-dx/d*.08,qz-dz/d*.08,other.box,.04)!==null){occluded=true;break}
-  }
-  if(!occluded){best={box:b,id:(Number.isFinite(b.fpeSteerId)?b.fpeSteerId:(b.fpeSteerId=++fpeSteerObjectSerial)),distance:d};bestD=d}
- }
- return best;
-}
-// Camera-only local steering: inspect visible obstacles, then choose one reachable
-// candidate around them. No beam search, branching, route queue, or waypoint cache.
-const FPE_RAY_CONFIG={agentPadding:.58,cornerPadding:.72};
 function fpeRayCandidateClear(x,z,entries,pad=.12){
  for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
  return true;
@@ -553,27 +519,13 @@ function fpeGetNineSectionScreenSteering(agent,target){
  // Each NPC owns a lightweight perspective camera. It is used only to project
  // nearby obstacle bounds into a real 3x3 view; no scene render or raycast occurs.
  let camera=ud.navigationCamera;
- if(!camera){camera=new THREE.PerspectiveCamera(30,1.5,.05,42);ud.navigationCamera=camera;}
- camera.aspect=1.5;camera.near=.05;camera.far=42;
+ if(!camera){camera=new THREE.PerspectiveCamera(60,1.5,.05,42);ud.navigationCamera=camera;}
+ camera.aspect=1.5;camera.near=.05;camera.far=42;camera.fov=60;
  camera.position.set(p.x,p.y+1.25,p.z);
  camera.rotation.set(0,root.rotation.y+Math.PI,0);
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const entries=queryFPEGlobalObstacleMap(p.x,p.z,42);
- let nearestFront=42;
- for(const entry of entries){
-  const b=entry.box;if(!b?.min||!b?.max)continue;
-  const center=new THREE.Vector3((b.min.x+b.max.x)*.5,(b.min.y+b.max.y)*.5,(b.min.z+b.max.z)*.5);
-  const local=camera.worldToLocal(center);
-  if(local.z<-.05)nearestFront=Math.min(nearestFront,center.distanceTo(camera.position));
- }
- // FOV follows the nearest forward object, independent of target-path clearance.
- const proximity=THREE.MathUtils.clamp((42-nearestFront)/40,0,1),eased=proximity*proximity*(3-2*proximity);
- const desiredHorizontalFov=30+149.5*eased;
- // Expand perception immediately when a wall enters view; delayed FOV growth
- // made survivors keep their old heading until they were already at the wall.
- const smoothedHorizontalFov=desiredHorizontalFov;
- ud.screenHorizontalFov=smoothedHorizontalFov;ud.screenFovActive=nearestFront<42;
- camera.fov=2*Math.atan(Math.tan(THREE.MathUtils.degToRad(smoothedHorizontalFov*.5))/camera.aspect)*180/Math.PI;
+ // Fixed perspective projection: obstacle detection and lane choice use screen coordinates only.
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const cells=Array.from({length:9},()=>({blocked:false,coverage:0,nearest:16}));
  const corner=new THREE.Vector3(),visibleBoxes=new Map();
@@ -628,9 +580,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
  // into three steering lanes while retaining all nine cells as perception input.
  const targetAngle=Math.atan2(target.x-p.x,target.z-p.z);
  const relativeTarget=Math.atan2(Math.sin(targetAngle-root.rotation.y),Math.cos(targetAngle-root.rotation.y));
- const horizontalFov=THREE.MathUtils.degToRad(ud.screenHorizontalFov??30);
- const wideTurn=THREE.MathUtils.clamp(((ud.screenHorizontalFov??30)-100)/65,0,1),sharpTurn=wideTurn*wideTurn*(3-2*wideTurn);
- const normalArc=.16,sharpArc=1.08,steeringArc=normalArc+sharpTurn*(sharpArc-normalArc);
+ const screenHalfAngle=THREE.MathUtils.degToRad(30); // fixed 60° camera; no adaptive FOV steering
  const intervals=[...visibleBoxes.values()].map(v=>({min:v.left,max:v.right,nearest:v.nearest,area:v.area})).sort((a,b)=>a.min-b.min);
  const merged=[];
  for(const item of intervals){const last=merged[merged.length-1];if(last&&item.min<=last.max+.025){last.max=Math.max(last.max,item.max);last.nearest=Math.min(last.nearest,item.nearest);last.area=Math.max(last.area,item.area);}else merged.push({...item});}
@@ -639,9 +589,9 @@ function fpeGetNineSectionScreenSteering(agent,target){
  if(1-cursor>.07)gaps.push({min:cursor,max:1});
  const recoveryActive=elapsed<(ud.navigationRecoveryUntil||0);
  const lanes=(gaps.length?gaps:[{min:-.12,max:.12}]).map((gap,index)=>{
-  const targetScreen=Math.tan(relativeTarget)/Math.tan(Math.max(.01,horizontalFov*.5));
+  const targetScreen=Math.tan(relativeTarget)/Math.tan(screenHalfAngle);
   const screenX=THREE.MathUtils.clamp(targetScreen,gap.min+.035,gap.max-.035);
-  const offset=Math.atan(screenX*Math.tan(horizontalFov*.5));
+  const offset=Math.atan(screenX*Math.tan(screenHalfAngle));
   const center=(gap.min+gap.max)*.5,gapWidth=gap.max-gap.min;
   const heading=root.rotation.y+offset,alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
   const recoveryBias=recoveryActive?(index===ud.navigationRecoverySide?-1.5:0):0;

@@ -303,11 +303,7 @@ function steerGroundScores(agent,target,dt,speed){
  root.rotation.y+=Math.max(-dt*9,Math.min(dt*9,delta));return true;
 }
 function groundScoreCellId(x,z){const ix=Math.floor((x-schoolScoreMinX)/SCHOOL_SCORE_CELL),iz=Math.floor((z-schoolScoreMinZ)/SCHOOL_SCORE_CELL);return ix<0||iz<0||ix>=schoolScoreCols||iz>=schoolScoreRows?-1:iz*schoolScoreCols+ix}
-function chooseTeacherTrailGoal(t){
- const p=t.root.position;
- for(let i=0;i<24;i++){const a=Math.random()*Math.PI*2,d=7+Math.random()*20,x=p.x+Math.cos(a)*d,z=p.z+Math.sin(a)*d;if(trailSegmentClear(p.x,p.z,x,z)&&teacherGroundScore(x,z)===1)return findOpenSchoolPoint(x,z,3)}
- return findOpenSchoolPoint(p.x+(Math.random()-.5)*12,p.z+(Math.random()-.5)*12,8);
-}
+function chooseTeacherTrailGoal(t){const p=t.root.position,a=Math.random()*Math.PI*2,d=8+Math.random()*18;return new THREE.Vector3(p.x+Math.cos(a)*d,0,p.z+Math.sin(a)*d);}
 let fpeSteerObjectSerial=0;
 function fpeSteerSegmentEntry(ax,az,bx,bz,box,pad=.18){
  const minX=box.min.x-pad,maxX=box.max.x+pad,minZ=box.min.z-pad,maxZ=box.max.z+pad;
@@ -525,6 +521,31 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  if(best&&Math.hypot(best.x,best.z)>.0001){const l=Math.hypot(best.x,best.z);agent.root.userData.fpeCollisionDetour={x:best.x/l,z:best.z/l,at:elapsed};return {moved:true,x:best.x,z:best.z,escaped:startingOverlapped};}
  return {moved:false,x:0,z:0,escaped:false};
 }
+function fpeGetMergedScreenGaps(agent,target){
+ const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
+ let camera=ud.gapCamera;if(!camera){camera=new THREE.PerspectiveCamera(60,1.5,.1,48);ud.gapCamera=camera;}
+ camera.aspect=Math.max(.5,Math.min(3,innerWidth/Math.max(1,innerHeight)));camera.fov=60;camera.near=.1;camera.far=48;
+ const prior=ud.gapTravelDirection,heading=prior&&Math.hypot(prior.x,prior.z)>.05?Math.atan2(prior.x,prior.z):root.rotation.y;
+ camera.position.set(p.x,p.y+1.3,p.z);camera.rotation.set(-.12,heading+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ const halfAngle=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect),blocked=[],corner=new THREE.Vector3();
+ for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,40)){
+  const b=entry.box;if(!b?.min||!b?.max)continue;
+  let left=Infinity,right=-Infinity,front=false,nearest=Infinity;
+  for(let xi=0;xi<2;xi++)for(let yi=0;yi<2;yi++)for(let zi=0;zi<2;zi++){
+   corner.set(xi?b.max.x:b.min.x,yi?b.max.y:b.min.y,zi?b.max.z:b.min.z);nearest=Math.min(nearest,corner.distanceTo(camera.position));
+   const local=camera.worldToLocal(corner.clone());if(local.z>=-.1)continue;front=true;
+   const x=local.x/(-local.z*Math.tan(halfAngle));left=Math.min(left,x);right=Math.max(right,x);
+  }
+  if(!front||nearest>38||!Number.isFinite(left)||!Number.isFinite(right))continue;
+  left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);if(right>=left)blocked.push({min:left,max:right});
+ }
+ blocked.sort((a,b)=>a.min-b.min);const merged=[];
+ for(const interval of blocked){const last=merged[merged.length-1];if(last&&interval.min<=last.max+.025)last.max=Math.max(last.max,interval.max);else merged.push({...interval});}
+ const gaps=[];let cursor=-1;for(const interval of merged){if(interval.min-cursor>.06)gaps.push({min:cursor,max:interval.min});cursor=Math.max(cursor,interval.max);}if(1-cursor>.06)gaps.push({min:cursor,max:1});
+ const targetPoint=new THREE.Vector3(target.x,p.y+1,target.z).project(camera),targetScreen=Number.isFinite(targetPoint.x)&&targetPoint.z>=-1&&targetPoint.z<=1?THREE.MathUtils.clamp(targetPoint.x,-.95,.95):0;
+ const options=[];for(const gap of gaps){const lo=gap.min+.035,hi=gap.max-.035;if(hi<=lo)continue;const screenX=THREE.MathUtils.clamp(targetScreen,lo,hi),yaw=heading+Math.atan(screenX*Math.tan(halfAngle)),width=gap.max-gap.min;options.push({x:Math.sin(yaw),z:Math.cos(yaw),heading:yaw,screenX,score:Math.abs(screenX-targetScreen)-width*.16+Math.abs(screenX)*.025,width});}
+ options.sort((a,b)=>a.score-b.score);ud.screenMergedObstacleIntervals=merged;ud.screenOpenGaps=gaps;ud.screenChosenGap=options[0]||null;return options;
+}
 function fpeGetNineSectionScreenSteering(agent,target){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
  // Each NPC owns a lightweight perspective camera. It is used only to project
@@ -716,180 +737,18 @@ function fpeTargetIsInsideScreenGap(agent,target){
  return point.x>=cursor+.035&&point.x<=1-.035;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
- const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
- const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
- speed=Number.isFinite(speed)&&speed>0?speed:1.5;
- if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
- // Match The Rake's reverse recovery: only activate while the NPC's
- // collision footprint is actually overlapping an obstacle's bounds.
- const insideObjectBounds=fpeAgentCollides(new THREE.Vector3(p.x,0,p.z));
- const stuckSample=ud.fpeStuckSample||(ud.fpeStuckSample={x:p.x,z:p.z,time:0});
- const actualMovement=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
- if(!insideObjectBounds){stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.time=0;}
- else if(actualMovement>.08){stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.time=0;}
- else stuckSample.time+=frameDt;
- stuckSample.x=p.x;stuckSample.z=p.z;
- if(insideObjectBounds&&stuckSample.time>=.5){
-  // Never bypass collision during recovery. Clear stale heading locks and let
-  // the collision-checked direction fan find a physically open exit.
-  ud.screenSteeringSector=-1;
-  ud.screenSteeringHeading=null;
-  ud.screenSteeringLock=null;
-  ud.screenObstacleCandidateLock=null;
-  ud.navigationRecoveryUntil=elapsed+1.25;
-  ud.navigationRecoverySide=ud.navigationRecoverySide===0?2:0;
-  stuckSample.time=0;
- }
- const distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;ud.navigationRecoverySide=-1;ud.navigationRecoveryUntil=0;ud.navigationProgressSample=null;return false}
- // Use projected screen-space bounds and opposite-lane steering.
- // The perspective projection naturally makes distant objects smaller and
- // nearby objects larger; their screen area controls steering strength.
- ud.raycastWaypoint=null;ud.raycastVisited=[];
- // Detect being pinned against geometry or oscillating in place. A short
- // displacement window avoids reacting to normal slow turns around obstacles.
- if(!ud.navigationProgressSample)ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};
- else if(elapsed-ud.navigationProgressSample.at>=.9){
-  const progress=Math.hypot(p.x-ud.navigationProgressSample.x,p.z-ud.navigationProgressSample.z);
-  if(progress<.14&&distance>.75){
-   const lastSector=ud.screenSteeringSector;
-   if(lastSector===0)ud.navigationRecoverySide=2;
-   else if(lastSector===2)ud.navigationRecoverySide=0;
-   else ud.navigationRecoverySide=ud.navigationRecoverySide===0?2:0;
-   ud.navigationRecoveryUntil=elapsed+1.15;
-   // A stuck NPC must abandon the old perimeter route as well as its heading.
-   // Otherwise the candidate lock keeps overriding the recovery-side choice.
-   const failedRoute=ud.screenObstacleCandidateLock;
-   if(failedRoute){
-    const cooldowns=ud.screenObstacleAvoidUntil||(ud.screenObstacleAvoidUntil=new Map());
-    cooldowns.set(failedRoute.box,elapsed+1.6);
-   }
-   ud.screenObstacleCandidateLock=null;
-   ud.screenFovDirectionLock=null;
-   ud.screenSteeringLock=null;
-   ud.screenSteeringSector=-1;
-   ud.screenSteeringHeading=null;
-   ud.screenFovBlockedSince=null;
-  }
-  ud.navigationProgressSample={x:p.x,z:p.z,at:elapsed};
- }
- let options=fpeGetNineSectionScreenSteering(agent,target);
- // With an empty camera view, point straight at the live target rather than
- // selecting a camera lane or retaining a previous screen sector.
- if(!ud.screenVisibleObstacleBoxes?.length){
-  const directLength=distance||1;
-  options=[{x:(target.x-p.x)/directLength,z:(target.z-p.z)/directLength,heading:Math.atan2(target.x-p.x,target.z-p.z),sector:1,blocked:false,directTarget:true,score:-Infinity}];
-  ud.screenSteeringSector=1;
- }
- let steering=null,step=null;
- const visibleBoxes=ud.screenVisibleObstacleBoxes||[];
- const fovEpisodeActive=false;
- if(!fovEpisodeActive)ud.fpeFovDirectionLock=null;
- const held=null;
- if(visibleBoxes.length&&held){
-  options=[{...held,heldFovDirection:true},...options.filter(o=>Math.abs(Math.atan2(Math.sin(o.heading-held.heading),Math.cos(o.heading-held.heading)))>.025)];
- }else if(!visibleBoxes.length)ud.fpeFovSteeringHold=null;
- const tryOptions=list=>{
-  for(const option of list){
-   // Validate the immediate displacement, not an arbitrary long corridor.
-   // Long look-ahead rejection made NPCs freeze beside every desk: a valid
-   // detour often begins with a short sideways/diagonal step.
-   const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,speed*frameDt);
-   if(!candidateStep.moved)continue;
-   steering=option;step=candidateStep;return true;
-  }
-  return false;
- };
- // Keep one collision-checked direction for the complete FOV episode.
- // Only a physically blocked committed step may trigger a fresh candidate search.
- if(fovEpisodeActive&&ud.fpeFovDirectionLock){
-  const locked=ud.fpeFovDirectionLock;
-  if(!tryOptions([{...locked,lockedFovDirection:true}])){
-   ud.fpeFovDirectionLock=null;
-   tryOptions(options);
-  }
- }else tryOptions(options);
- // Camera perception is advisory, not a reason to freeze an NPC. If every
- // selected visual lane is rejected, try a collision-checked direct approach,
- // then both perpendicular escape directions. Physical collision checks remain
- // authoritative, so this cannot send an NPC through walls.
- if(!step){
-  const tx=target.x-p.x,tz=target.z-p.z,tl=Math.hypot(tx,tz)||1;
-  const direct={x:tx/tl,z:tz/tl};
-  // Search a full 360-degree local steering fan, not just three directions.
-  // This prevents a blocked forward/perpendicular trio from freezing an NPC
-  // when a nearby diagonal escape is physically clear.
-  const alternatives=[];
-  const cameraOptions=fpeGetNineSectionScreenSteering(agent,target);
-  if(cameraOptions?.length){
-   for(const option of cameraOptions){
-    if(option.blocked)continue;
-    alternatives.push({x:option.x,z:option.z,angle:Math.atan2(option.x*direct.z-option.z*direct.x,option.x*direct.x+option.z*direct.z),cameraClear:true});
-   }
-  }
-  // If every visible gap is physically blocked, search a full 360-degree
-  // set of short escape headings. This is recovery only; normal steering
-  // continues to prefer the projected screen-space gaps above.
-  alternatives.push({...direct,angle:0,directTarget:true});
-  for(let i=0;i<32;i++){
-   const angle=i*Math.PI*2/32,worldAngle=Math.atan2(direct.x,direct.z)+angle;
-   alternatives.push({x:Math.sin(worldAngle),z:Math.cos(worldAngle),angle,directionFan:true});
-  }
-  let fallback=null,best=-Infinity;
-  const requestedStep=Math.max(.035,speed*frameDt);
-  for(const candidate of alternatives){
-   const result=fpeCollisionSafeStep(agent,candidate.x,candidate.z,requestedStep);
-   if(!result.moved)continue;
-   const length=Math.hypot(result.x,result.z)||1;
-   const alignment=(result.x/length)*direct.x+(result.z/length)*direct.z;
-   // Permit sideways progress around a blocker; only reject steps that move
-   // substantially backward from the target.
-   if(alignment<-.18)continue;
-   const screenPreference=candidate.cameraClear?0.12:0;
-   const score=alignment+screenPreference-Math.abs(candidate.angle)*.0001;
-   if(score>best){best=score;fallback={option:{x:candidate.x,z:candidate.z,sector:1,blocked:false,locked:false,fallback:true},step:result}}
-  }
-  if(fallback){steering=fallback.option;step=fallback.step;ud.screenFovDirectionLock=null;ud.screenObstacleCandidateLock=null;ud.screenSteeringLock=null;ud.screenSteeringSector=-1;ud.screenSteeringHeading=null;ud.screenLockStuckMs=0;ud.navigationMode='camera-recovery-fallback'}
-  else{ud.navigationMode='nine-sector-screen-steering-blocked';ud.lastBlockedAt=elapsed;return false}
- }
- // Blend the chosen heading with this NPC's previous movement vector.
- // Re-check the smoothed displacement against real geometry before applying it.
- const rawLength=Math.hypot(step.x,step.z)||1;
- let moveX=step.x/rawLength,moveZ=step.z/rawLength;
- const previousVector=ud.fpeVectorSteering;
- if(previousVector&&Number.isFinite(previousVector.x)&&Number.isFinite(previousVector.z)&&!(fovEpisodeActive&&ud.fpeFovDirectionLock)){
-  // Keep only a tiny amount of inertia. The old slow blend kept survivors
-  // walking into a wall after the camera had already selected an open gap.
-  const blend=1-Math.exp(-frameDt*28);
-  let vx=previousVector.x+(moveX-previousVector.x)*blend,vz=previousVector.z+(moveZ-previousVector.z)*blend;
-  const length=Math.hypot(vx,vz)||1;vx/=length;vz/=length;
-  const smoothed=fpeCollisionSafeStep(agent,vx,vz,Math.hypot(step.x,step.z));
-  const smoothedLength=Math.hypot(smoothed.x,smoothed.z)||1;
-  const alignment=(smoothed.x/smoothedLength)*vx+(smoothed.z/smoothedLength)*vz;
-  if(smoothed.moved&&alignment>=.82){step=smoothed;moveX=smoothed.x/smoothedLength;moveZ=smoothed.z/smoothedLength;}
- }
- ud.fpeVectorSteering={x:moveX,z:moveZ};
- // Apply the selected collision-checked displacement explicitly. Keeping
- // collision probes side-effect-free prevents steering trials from rotating
- // an NPC without a corresponding world-position update.
- root.position.x+=step.x;
- root.position.z+=step.z;
- if(visibleBoxes.length&&steering)ud.fpeFovSteeringHold={x:steering.x,z:steering.z,heading:Math.atan2(steering.x,steering.z),sector:steering.sector};
- if(fovEpisodeActive&&steering&&!ud.fpeFovDirectionLock){const l=Math.hypot(step.x,step.z)||1;ud.fpeFovDirectionLock={x:step.x/l,z:step.z/l,heading:Math.atan2(step.x,step.z),sector:steering.sector};}
- const movedLength=Math.hypot(step.x,step.z)||1,mx=step.x/movedLength,mz=step.z/movedLength;
- const desiredHeading=Math.atan2(mx,mz);
- // Face the newly selected gap in the same frame. Slow body rotation made
- // the survivor's visible heading lag behind its actual escape direction.
- ud.screenSteeringHeading=desiredHeading;
- // Smooth visible body rotation so per-frame gap changes do not snap the model.
- const headingDelta=Math.atan2(Math.sin(desiredHeading-root.rotation.y),Math.cos(desiredHeading-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(headingDelta,-frameDt*6,frameDt*6);
- if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
- ud.steeringVector={x:mx,z:mz};ud.navigationMode='nine-sector-screen-steering';ud.screenSteeringSector=steering.sector;
- // No obstacle direction is latched; the next frame uses fresh camera visibility.
- ud.fpeCandidateSequence=null;ud.fpeSequenceIndex=0;ud.fpeSelectedCandidate=null;
- if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
- return true;
+ const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
+ speed=Number.isFinite(speed)&&speed>0?speed:1.5;if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.14)return false;
+ const options=fpeGetMergedScreenGaps(agent,target);if(!options.length)options.push({x:dx/distance,z:dz/distance,heading:Math.atan2(dx,dz),score:0,direct:true});
+ const requested=Math.min(speed*frameDt,distance,1.1);let chosen=null,step=null;
+ for(const option of options){const result=fpeCollisionSafeStep(agent,option.x,option.z,requested);if(!result.moved)continue;chosen=option;step=result;break;}
+ if(!step)return false;
+ const length=Math.hypot(step.x,step.z)||1,mx=step.x/length,mz=step.z/length;root.position.x+=step.x;root.position.z+=step.z;
+ ud.gapTravelDirection={x:mx,z:mz};const desired=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));
+ root.rotation.y+=THREE.MathUtils.clamp(delta,-frameDt*8,frameDt*8);if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
+ ud.fpeVectorSteering={x:mx,z:mz};ud.navigationMode='merged-screen-gap-steering';ud.lastScreenGap=chosen;
+ if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){
@@ -956,22 +815,7 @@ function moveSurvivorTrail(s,target,dt,speed){
  const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
  return moveTrailAgent(s,target,frameDt,speed);
 }
-function findSurvivorItemApproach(s,item){
- const p=s.root.position,ip=item.mesh.position;
- // Select a clear standing point around the item; its center may overlap furniture.
- let best=null,bestScore=Infinity;
- for(const radius of [1.1,1.35,1.6,1.85,2.1,2.35]){
-  for(let i=0;i<32;i++){
-   const angle=i/32*Math.PI*2,x=ip.x+Math.cos(angle)*radius,z=ip.z+Math.sin(angle)*radius;
-   if(teacherGroundScore(x,z,.46)!==1)continue;
-   const direct=fpeMapSegmentClear(p.x,p.z,x,z,.42);
-   const distance=Math.hypot(x-p.x,z-p.z),score=distance+(direct?0:3)+radius*.08;
-   if(score<bestScore){bestScore=score;best={x,y:0,z}}
-  }
-  if(best&&bestScore<Math.hypot(p.x-ip.x,p.z-ip.z)+1)break;
- }
- return best||findOpenSchoolPoint(ip.x,ip.z,4);
-}
+function findSurvivorItemApproach(s,item){return {x:item.mesh.position.x,y:0,z:item.mesh.position.z};}
 function collectSurvivorItem(s,item){
  const idx=items.indexOf(item);
  if(idx<0)return false;
@@ -989,16 +833,7 @@ function updateSurvivorCollecting(s,dt){
   const candidates=items.filter(it=>!s.unreachableItems.has(it))
    .map(it=>({it,d:(it.mesh.position.x-p.x)**2+(it.mesh.position.z-p.z)**2}))
    .sort((a,b)=>a.d-b.d);
-  // Survivors rank pickups by their projected position: choose the nearest
-  // item visible through an open screen-space gap, not merely the nearest
-  // item through a desk or wall. Keep nearest-item fallback if none qualify.
-  if(candidates.length){
-   fpeGetNineSectionScreenSteering(s,candidates[0].it.mesh.position);
-   const inGap=candidates.filter(candidate=>fpeTargetIsInsideScreenGap(s,candidate.it.mesh.position));
-   const pool=inGap.length?inGap:candidates;
-   pool.sort((a,b)=>a.d-b.d);
-   s.collectTarget=pool[0]?.it||null;
-  }else s.collectTarget=null;
+  s.collectTarget=candidates[0]?.it||null;
   if(s.collectTarget){s.collectApproach=findSurvivorItemApproach(s,s.collectTarget);s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null}
  }
  if(!s.collectTarget)return false;
@@ -1023,29 +858,14 @@ function updateSurvivorCollecting(s,dt){
  s.unreachableItems.set(collectItem,elapsed+2);s.collectFailedAt=0;s.collectTarget=null;s.collectApproach=null;
  return false;
 }
-function chooseSurvivorTrailGoal(s){
- const p=s.root.position;
- // Pick an open destination anywhere nearby; visibility routing decides whether
- // the agent can go straight or must curve around actual object bounds.
- for(let i=0;i<40;i++){
-  const a=Math.random()*Math.PI*2,d=4+Math.random()*15,x=p.x+Math.cos(a)*d,z=p.z+Math.sin(a)*d;
-  if(teacherGroundScore(x,z)===1&&fpeMapSegmentClear(p.x,p.z,x,z,.16))return {x,y:0,z};
- }
- return findOpenSchoolPoint(p.x+(Math.random()-.5)*10,p.z+(Math.random()-.5)*10,8);
-}
+function chooseSurvivorTrailGoal(s){const p=s.root.position,a=Math.random()*Math.PI*2,d=5+Math.random()*14;return {x:p.x+Math.cos(a)*d,y:0,z:p.z+Math.sin(a)*d};}
 function updateSurvivorWander(s,dt){
  const p=s.root.position;
  // Night threat response takes priority over collecting and roaming.
  let threat=null,threatD=Infinity;
  if(phaseTime>=DAY){
   const threats=teachers.map(teacher=>({teacher,d:Math.hypot(teacher.root.position.x-p.x,teacher.root.position.z-p.z)})).sort((a,b)=>a.d-b.d);
-  if(threats.length){
-   fpeGetNineSectionScreenSteering(s,threats[0].teacher.root.position);
-   const inGap=threats.filter(entry=>fpeTargetIsInsideScreenGap(s,entry.teacher.root.position));
-   const pool=inGap.length?inGap:threats;
-   pool.sort((a,b)=>a.d-b.d);
-   threat=pool[0]?.teacher||null;threatD=pool[0]?.d??Infinity;
-  }
+  if(threats.length){threat=threats[0].teacher;threatD=threats[0].d;}
  }
  if(threat&&threatD<13){
   const tx=threat.root.position.x,tz=threat.root.position.z;

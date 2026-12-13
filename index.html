@@ -380,7 +380,7 @@ function fpeGetMergedScreenGaps(agent,target){
  const gaps=[];let cursor=-1;
  for(const interval of merged){if(interval.min-cursor>.06)gaps.push({min:cursor,max:interval.min});cursor=Math.max(cursor,interval.max);}
  if(1-cursor>.06)gaps.push({min:cursor,max:1});
- const distance=Math.hypot(target.x-p.x,target.z-p.z),probeDistance=Math.min(4.2,Math.max(2.5,distance));
+ const distance=Math.hypot(target.x-p.x,target.z-p.z),probeDistance=Math.min(1.35,Math.max(.85,distance));
  let best=null,bestScore=Infinity;
  for(const gap of gaps){
   const lo=gap.min+.035,hi=gap.max-.035;if(hi<=lo)continue;
@@ -389,7 +389,7 @@ function fpeGetMergedScreenGaps(agent,target){
   const probe=fpeCollisionSafeStep(agent,dirX,dirZ,probeDistance);
   const probeLength=Math.hypot(probe.x,probe.z)||1;
   const alignment=probe.moved?(probe.x/probeLength)*dirX+(probe.z/probeLength)*dirZ:-1;
-  if(!probe.moved||alignment<.985||probeLength<probeDistance*.9)continue;
+  if(!probe.moved||alignment<.94||probeLength<probeDistance*.65)continue;
   const width=gap.max-gap.min,score=Math.abs(screenX-THREE.MathUtils.clamp(targetScreen,-.95,.95))-width*.16+Math.abs(screenX)*.025;
   if(score<bestScore){bestScore=score;best={x:dirX,z:dirZ,heading:yaw,screenX,width,score,probeDistance};}
  }
@@ -410,7 +410,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const dirX=Math.sin(nextHeading),dirZ=Math.cos(nextHeading),step=Math.min(speed*frameDt,distance,1.1);
  const result=fpeCollisionSafeStep(agent,dirX,dirZ,step),length=Math.hypot(result.x,result.z)||1;
  const alignment=result.moved?(result.x/length)*dirX+(result.z/length)*dirZ:-1;
- if(!result.moved||alignment<.985){ud.navigationMode='selected-gap-step-blocked';return false;}
+ if(!result.moved||alignment<.94){ud.navigationMode='selected-gap-step-blocked';return false;}
  root.position.x+=result.x;root.position.z+=result.z;ud.gapHeading=nextHeading;ud.gapTravelDirection={x:dirX,z:dirZ};
  root.rotation.y=nextHeading;if(agent.moveDir?.set)agent.moveDir.set(dirX,0,dirZ);
  ud.fpeVectorSteering={x:dirX,z:dirZ};ud.navigationMode='merged-screen-gap-steering';ud.lastScreenGap=chosen;

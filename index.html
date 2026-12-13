@@ -508,8 +508,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
    }else{
     ud[lockXKey]=null;ud[lockZKey]=null;
     const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);
-    desired=alternate?{x:alternate.x,z:alternate.z}:null;
-    if(alternate){ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}
+    if(alternate){desired={x:alternate.x,z:alternate.z};ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}
    }
   }
   if(ud[encounterKey]&&timer>0&&!Number.isFinite(ud[lockXKey])&&desired){

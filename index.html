@@ -510,6 +510,7 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
   if(degrees!==90)candidates.push({x:baseX*c+baseZ*s,z:-baseX*s+baseZ*c,angle:-degrees});
  }
  let best=null,bestScore=-Infinity;
+ const previous=agent.root.userData?.fpeCollisionDetour;
  for(const candidate of candidates){
   const ex=p.x+candidate.x*stepLimit,ez=p.z+candidate.z*stepLimit;
   if(!clearSegment(p.x,p.z,ex,ez))continue;
@@ -517,10 +518,11 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
   if(!startingOverlapped&&forward<-.25)continue;
   // Prefer progress toward the requested screen-space gap, but retain a
   // small preference for the previous recovery side to avoid corner jitter.
-  const score=forward-Math.abs(candidate.angle)*.00002;
+  const persistence=previous?(candidate.x*previous.x+candidate.z*previous.z)*.22:0;
+  const score=forward+persistence-Math.abs(candidate.angle)*.00002;
   if(score>bestScore){bestScore=score;best={x:candidate.x*stepLimit,z:candidate.z*stepLimit};}
  }
- if(best&&Math.hypot(best.x,best.z)>.0001)return {moved:true,x:best.x,z:best.z,escaped:startingOverlapped};
+ if(best&&Math.hypot(best.x,best.z)>.0001){const l=Math.hypot(best.x,best.z);agent.root.userData.fpeCollisionDetour={x:best.x/l,z:best.z/l,at:elapsed};return {moved:true,x:best.x,z:best.z,escaped:startingOverlapped};}
  return {moved:false,x:0,z:0,escaped:false};
 }
 function fpeGetNineSectionScreenSteering(agent,target){
@@ -787,7 +789,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // Face the newly selected gap in the same frame. Slow body rotation made
  // the survivor's visible heading lag behind its actual escape direction.
  ud.screenSteeringHeading=desiredHeading;
- root.rotation.y=desiredHeading;
+ // Smooth visible body rotation so per-frame gap changes do not snap the model.
+ const headingDelta=Math.atan2(Math.sin(desiredHeading-root.rotation.y),Math.cos(desiredHeading-root.rotation.y));
+ root.rotation.y+=THREE.MathUtils.clamp(headingDelta,-frameDt*6,frameDt*6);
  if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
  ud.steeringVector={x:mx,z:mz};ud.navigationMode='nine-sector-screen-steering';ud.screenSteeringSector=steering.sector;
  // No obstacle direction is latched; the next frame uses fresh camera visibility.

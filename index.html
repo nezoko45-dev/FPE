@@ -602,15 +602,60 @@ function fpeGetNineSectionScreenSteering(agent,target){
  // bearings to normalized screen X. Using 30° here was incorrect at 1.5:1
  // aspect and made the steering choose gaps at the wrong screen positions.
  const screenHalfAngle=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
- const intervals=[...visibleBoxes.values()].map(v=>({min:v.left,max:v.right,nearest:v.nearest,area:v.area})).sort((a,b)=>a.min-b.min);
- const merged=[];
- for(const item of intervals){const last=merged[merged.length-1];if(last&&item.min<=last.max+.025){last.max=Math.max(last.max,item.max);last.nearest=Math.min(last.nearest,item.nearest);last.area=Math.max(last.area,item.area);}else merged.push({...item});}
- const gaps=[];let cursor=-1,leftDepth=Infinity;
- for(const item of merged){
-  if(item.min-cursor>.07)gaps.push({min:cursor,max:item.min,depth:Math.min(leftDepth,item.nearest)});
-  cursor=Math.max(cursor,item.max);leftDepth=item.nearest;
+ // Build a fine 2D screen occupancy map. A doorway is usable only when
+ // empty screen cells form a continuous path from the near/bottom view into
+ // the forward view. This preserves connected openings across different
+ // obstacle depths instead of flattening every projected box into one
+ // global horizontal interval (which falsely closes offset doorways).
+ const gridW=31,gridH=21,screenBlocked=new Uint8Array(gridW*gridH);
+ const cellX=2/gridW,cellY=2/gridH;
+ for(const info of visibleBoxes.values()){
+  const x0=THREE.MathUtils.clamp(Math.floor((info.left+1)/cellX),0,gridW-1);
+  const x1=THREE.MathUtils.clamp(Math.floor((info.right+1)/cellX),0,gridW-1);
+  const y0=THREE.MathUtils.clamp(Math.floor((1-info.top)/cellY),0,gridH-1);
+  const y1=THREE.MathUtils.clamp(Math.floor((1-info.bottom)/cellY),0,gridH-1);
+  for(let gy=y0;gy<=y1;gy++)for(let gx=x0;gx<=x1;gx++)screenBlocked[gy*gridW+gx]=1;
  }
- if(1-cursor>.07)gaps.push({min:cursor,max:1,depth:leftDepth});
+ const reachable=new Uint8Array(gridW*gridH),queue=new Int32Array(gridW*gridH);
+ let head=0,tail=0;
+ // Seed the lowest central free screen cells, allowing a small offset if the
+ // NPC's exact projected forward line is occluded by a nearby object edge.
+ for(let radius=0;radius<=5&&tail===0;radius++){
+  for(const gx of radius===0?[Math.floor(gridW/2)]:[Math.floor(gridW/2)-radius,Math.floor(gridW/2)+radius]){
+   if(gx<0||gx>=gridW)continue;
+   for(let gy=gridH-1;gy>=gridH-4;gy--){
+    const id=gy*gridW+gx;
+    if(!screenBlocked[id]&&!reachable[id]){reachable[id]=1;queue[tail++]=id;break;}
+   }
+  }
+ }
+ while(head<tail){
+  const id=queue[head++],gx=id%gridW,gy=Math.floor(id/gridW);
+  for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){
+   if(!ox&&!oy)continue;
+   const nx=gx+ox,ny=gy+oy;
+   if(nx<0||nx>=gridW||ny<0||ny>=gridH)continue;
+   const next=ny*gridW+nx;
+   if(!screenBlocked[next]&&!reachable[next]){reachable[next]=1;queue[tail++]=next;}
+  }
+ }
+ // A horizontal steering lane is open only if it belongs to the same
+ // connected free-space component as the NPC's forward approach.
+ const openColumns=new Uint8Array(gridW);
+ for(let gx=0;gx<gridW;gx++)for(let gy=5;gy<=15;gy++)if(reachable[gy*gridW+gx]){openColumns[gx]=1;break;}
+ const gaps=[];let gx=0;
+ while(gx<gridW){
+  while(gx<gridW&&!openColumns[gx])gx++;
+  if(gx>=gridW)break;
+  const start=gx;while(gx<gridW&&openColumns[gx])gx++;
+  const end=gx;
+  const min=-1+start*cellX,max=-1+end*cellX;
+  if(max-min>.035){
+   let depth=Infinity;
+   for(const info of visibleBoxes.values())if(info.left<=max&&info.right>=min)depth=Math.min(depth,info.nearest);
+   gaps.push({min,max,depth});
+  }
+ }
  // A screen-space opening is not automatically wide enough for a body.
  // Convert its projected width back into an approximate world-space width
  // at the nearest bounding obstacle and reject openings narrower than 1.4m.

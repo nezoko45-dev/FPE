@@ -141,15 +141,10 @@ function collectNearby(){
 }
 function attack(){if(!started||dead||elapsed-lastAttack<1)return;lastAttack=elapsed;for(const t of teachers){if(t.root.position.distanceTo(player.pos)<3.2){t.attackAt=elapsed+2.2;t.root.userData.stagger=elapsed+1.4}}}
 function collides(pos){const p=new THREE.Box3(new THREE.Vector3(pos.x-.38,.05,pos.z-.38),new THREE.Vector3(pos.x+.38,1.8,pos.z+.38));for(let i=0;i<obstacles.length;i++){const b=obstacles[i];if(b.min.x>p.max.x+2||b.max.x<p.min.x-2||b.min.z>p.max.z+2||b.max.z<p.min.z-2)continue;if(b.intersectsBox(p))return true}return false}
-function fpeAgentCollides(pos){
- // NPC models are wider than the old 0.76m collision square (survivor arms
- // alone span 0.80m). Give the navigation body a conservative 1.16m footprint
- // so the visible model cannot clip through thin school walls or desk corners.
+function fpeAgentCollides(pos,nearby){
  const r=.58,p=new THREE.Box3(new THREE.Vector3(pos.x-r,.05,pos.z-r),new THREE.Vector3(pos.x+r,2.05,pos.z+r));
- for(const b of obstacles){
-  if(b.min.x>p.max.x+.5||b.max.x<p.min.x-.5||b.min.z>p.max.z+.5||b.max.z<p.min.z-.5)continue;
-  if(b.intersectsBox(p))return true;
- }
+ const entries=nearby||queryFPEGlobalObstacleMap(pos.x,pos.z,1.6);
+ for(const entry of entries){const b=entry.box;if(b&&b.intersectsBox(p))return true;}
  return false;
 }
 // Teacher ground-score navigation: 1=open, 0=desk blocked. Walls intentionally score open.
@@ -305,41 +300,37 @@ function steerGroundScores(agent,target,dt,speed){
 function groundScoreCellId(x,z){const ix=Math.floor((x-schoolScoreMinX)/SCHOOL_SCORE_CELL),iz=Math.floor((z-schoolScoreMinZ)/SCHOOL_SCORE_CELL);return ix<0||iz<0||ix>=schoolScoreCols||iz>=schoolScoreRows?-1:iz*schoolScoreCols+ix}
 function chooseTeacherTrailGoal(t){const p=t.root.position,a=Math.random()*Math.PI*2,d=8+Math.random()*18;return new THREE.Vector3(p.x+Math.cos(a)*d,0,p.z+Math.sin(a)*d);}
 function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
- const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1;
+ const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1,baseX=dirX/len,baseZ=dirZ/len;
  const startingOverlapped=fpeAgentCollides(new THREE.Vector3(p.x,0,p.z));
  const stepLimit=startingOverlapped?Math.max(maxStep,.72):maxStep;
- const baseX=dirX/len,baseZ=dirZ/len;
- const clearSegment=(sx,sz,ex,ez)=>{
-  const span=Math.hypot(ex-sx,ez-sz),samples=Math.max(1,Math.ceil(span/.04));
-  let exitedInitialOverlap=!fpeAgentCollides(new THREE.Vector3(sx,0,sz));
-  for(let i=1;i<=samples;i++){
-   const q=i/samples,blocked=fpeAgentCollides(new THREE.Vector3(sx+(ex-sx)*q,0,sz+(ez-sz)*q));
-   if(blocked&&exitedInitialOverlap)return false;
-   if(!blocked)exitedInitialOverlap=true;
-  }
-  return exitedInitialOverlap;
+ // Query the spatial obstacle index once; reuse the small nearby set for every sweep sample.
+ const nearby=queryFPEGlobalObstacleMap(p.x,p.z,stepLimit+1.7);
+ const collides=(x,z)=>{
+  const r=.58,minX=x-r,maxX=x+r,minZ=z-r,maxZ=z+r;
+  for(const entry of nearby){const b=entry.box;if(b&&b.min.x<=maxX&&b.max.x>=minX&&b.min.z<=maxZ&&b.max.z>=minZ&&b.min.y<=2.05&&b.max.y>=.05)return true;}
+  return false;
  };
- // Try the requested heading first, then progressively wider detours. This
- // handles corners where both full-axis slides are blocked but a diagonal
- // tangent step is open. Every candidate is swept against physical colliders.
+ const clearSegment=(x,z,dx,dz)=>{
+  const samples=Math.max(1,Math.ceil(stepLimit/.09));let exited=!collides(x,z);
+  for(let i=1;i<=samples;i++){const q=i/samples,blocked=collides(x+dx*q,z+dz*q);if(blocked&&exited)return false;if(!blocked)exited=true;}
+  return exited;
+ };
+ // A compact steering fan avoids multiplying dozens of sweeps inside every fallback heading.
  const candidates=[{x:baseX,z:baseZ,angle:0}];
- for(const degrees of [12,24,36,48,60,72,84,90,108,126,144]){
-  const a=THREE.MathUtils.degToRad(degrees),c=Math.cos(a),s=Math.sin(a);
-  candidates.push({x:baseX*c-baseZ*s,z:baseX*s+baseZ*c,angle:degrees});
-  if(degrees!==90)candidates.push({x:baseX*c+baseZ*s,z:-baseX*s+baseZ*c,angle:-degrees});
+ for(const degrees of [22,45,68,90,120]){
+  const a=THREE.MathUtils.degToRad(degrees),c=Math.cos(a),sn=Math.sin(a);
+  candidates.push({x:baseX*c-baseZ*sn,z:baseX*sn+baseZ*c,angle:degrees});
+  candidates.push({x:baseX*c+baseZ*sn,z:-baseX*sn+baseZ*c,angle:-degrees});
  }
- let best=null,bestScore=-Infinity;
- const previous=agent.root.userData?.fpeCollisionDetour;
+ let best=null,bestScore=-Infinity;const previous=agent.root.userData?.fpeCollisionDetour;
  for(const candidate of candidates){
-  const ex=p.x+candidate.x*stepLimit,ez=p.z+candidate.z*stepLimit;
-  if(!clearSegment(p.x,p.z,ex,ez))continue;
+  const dx=candidate.x*stepLimit,dz=candidate.z*stepLimit;
+  if(!clearSegment(p.x,p.z,dx,dz))continue;
   const forward=candidate.x*baseX+candidate.z*baseZ;
   if(!startingOverlapped&&forward<-.25)continue;
-  // Prefer progress toward the requested screen-space gap, but retain a
-  // small preference for the previous recovery side to avoid corner jitter.
-  const persistence=previous?(candidate.x*previous.x+candidate.z*previous.z)*.22:0;
+  const persistence=previous?(candidate.x*previous.x+candidate.z*previous.z)*.18:0;
   const score=forward+persistence-Math.abs(candidate.angle)*.00002;
-  if(score>bestScore){bestScore=score;best={x:candidate.x*stepLimit,z:candidate.z*stepLimit};}
+  if(score>bestScore){bestScore=score;best={x:dx,z:dz};}
  }
  if(best&&Math.hypot(best.x,best.z)>.0001){const l=Math.hypot(best.x,best.z);agent.root.userData.fpeCollisionDetour={x:best.x/l,z:best.z/l,at:elapsed};return {moved:true,x:best.x,z:best.z,escaped:startingOverlapped};}
  return {moved:false,x:0,z:0,escaped:false};
@@ -353,64 +344,57 @@ function fpeGetMergedScreenGaps(agent,target){
  camera.position.set(p.x,p.y+1.35,p.z);camera.rotation.set(-.12,heading+Math.PI,0,'YXZ');
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const horizontalHalf=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
- const targetYaw=Math.atan2(target.x-p.x,target.z-p.z);
- const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
+ const targetYaw=Math.atan2(target.x-p.x,target.z-p.z),targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
  const targetScreen=THREE.MathUtils.clamp(Math.tan(THREE.MathUtils.clamp(targetDelta,-1.42,1.42))/Math.tan(horizontalHalf),-1.5,1.5);
- const projected=[];
- for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,40)){
+ const entries=queryFPEGlobalObstacleMap(p.x,p.z,18),projected=[];
+ const corners=[[-1,-1,-1],[-1,-1,1],[-1,1,-1],[-1,1,1],[1,-1,-1],[1,-1,1],[1,1,-1],[1,1,1]];
+ for(const entry of entries){
   const b=entry.box;if(!b?.min||!b?.max)continue;
   let left=Infinity,right=-Infinity,nearDepth=Infinity,farDepth=-Infinity;
-  for(const x of [b.min.x,b.max.x])for(const y of [b.min.y,b.max.y])for(const z of [b.min.z,b.max.z]){
-   const corner=camera.worldToLocal(new THREE.Vector3(x,y,z)),depth=-corner.z;
-   if(depth<=.1)continue;
+  for(const [sx,sy,sz] of corners){
+   const corner=camera.worldToLocal(new THREE.Vector3(sx<0?b.min.x:b.max.x,sy<0?b.min.y:b.max.y,sz<0?b.min.z:b.max.z));
+   const depth=-corner.z;if(depth<=.1)continue;
    const screen=corner.x/(depth*Math.tan(horizontalHalf));
-   // Clamp the projected footprint instead of discarding off-edge corners:
-   // a large wall crossing the viewport must retain its full visible span.
-   if(screen>=-1.25&&screen<=1.25){left=Math.min(left,screen);right=Math.max(right,screen);}
-   nearDepth=Math.min(nearDepth,depth);farDepth=Math.max(farDepth,depth);
+   left=Math.min(left,screen);right=Math.max(right,screen);nearDepth=Math.min(nearDepth,depth);farDepth=Math.max(farDepth,depth);
   }
-  if(Number.isFinite(left)&&Number.isFinite(right)&&right>=-1&&left<=1&&nearDepth<=40){
-   projected.push({min:THREE.MathUtils.clamp(left,-1,1),max:THREE.MathUtils.clamp(right,-1,1),nearDepth,farDepth});
-  }
+  if(Number.isFinite(left)&&right>=-1&&left<=1&&nearDepth<=18)projected.push({min:THREE.MathUtils.clamp(left,-1,1),max:THREE.MathUtils.clamp(right,-1,1),nearDepth,farDepth});
  }
  projected.sort((a,b)=>a.nearDepth-b.nearDepth);
- const distance=Math.hypot(target.x-p.x,target.z-p.z),probeDistance=Math.min(1.35,Math.max(.45,distance));
- let best=null,bestScore=Infinity,bestIntervals=[],bestGaps=[],bestLayer=null;
- const minDepth=projected.length?projected[0].nearDepth:0;
- const layerStarts=[];
- if(projected.length){for(let d=minDepth;d<Math.min(40,minDepth+24);d+=.75)layerStarts.push(d);}
- else layerStarts.push(0);
- // Thin overlapping depth slices prevent separate foreground/background
- // objects from being fused into one enormous screen-space wall.
+ const distance=Math.hypot(target.x-p.x,target.z-p.z),probeDistance=Math.min(1.2,Math.max(.45,distance));
+ const minDepth=projected.length?projected[0].nearDepth:0,layerStarts=[];
+ if(projected.length){for(let d=minDepth;d<Math.min(18,minDepth+12);d+=1.5)layerStarts.push(d);}else layerStarts.push(0);
+ const ranked=[];
  for(const layerStart of layerStarts){
-  const layerEnd=layerStart+1.25;
-  const layer=projected.filter(v=>v.nearDepth<layerEnd&&v.farDepth>=layerStart);
-  const sorted=layer.slice().sort((a,b)=>a.min-b.min),merged=[];
-  for(const interval of sorted){
+  const layerEnd=layerStart+2,merged=[];
+  // Projected objects are depth-sorted; build only this slice's merged screen intervals.
+  for(const interval of projected){
+   if(interval.nearDepth>=layerEnd||interval.farDepth<layerStart)continue;
    const last=merged[merged.length-1];
    if(last&&interval.min<=last.max+.012)last.max=Math.max(last.max,interval.max);
    else merged.push({min:interval.min,max:interval.max});
   }
+  merged.sort((a,b)=>a.min-b.min);
   const gaps=[];let cursor=-1;
-  for(const interval of merged){if(interval.min-cursor>.035)gaps.push({min:cursor,max:interval.min});cursor=Math.max(cursor,interval.max);}
-  if(1-cursor>.035)gaps.push({min:cursor,max:1});
+  for(const interval of merged){if(interval.min-cursor>.045)gaps.push({min:cursor,max:interval.min});cursor=Math.max(cursor,interval.max);}
+  if(1-cursor>.045)gaps.push({min:cursor,max:1});
   for(const gap of gaps){
-   const lo=gap.min+.012,hi=gap.max-.012;if(hi<=lo)continue;
-   const screenX=THREE.MathUtils.clamp(THREE.MathUtils.clamp(targetScreen,lo,hi),lo,hi);
-   const yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf)),dirX=Math.sin(yaw),dirZ=Math.cos(yaw);
-   const probe=fpeCollisionSafeStep(agent,dirX,dirZ,probeDistance);
-   if(!probe.moved)continue;
-   const len=Math.hypot(probe.x,probe.z)||1,alignment=(probe.x/len)*dirX+(probe.z/len)*dirZ;
-   if(alignment<-.1||len<probeDistance*.2)continue;
-   const width=gap.max-gap.min;
-   const score=Math.abs(screenX-THREE.MathUtils.clamp(targetScreen,-.95,.95))-width*.10+layerStart*.004+Math.abs(screenX)*.015;
-   if(score<bestScore){
-    bestScore=score;best={x:dirX,z:dirZ,heading:yaw,screenX,width,score,probeDistance,depthLayer:[layerStart,layerEnd]};
-    bestIntervals=merged;bestGaps=gaps;bestLayer=[layerStart,layerEnd];
-   }
+   const lo=gap.min+.018,hi=gap.max-.018;if(hi<=lo)continue;
+   const screenX=THREE.MathUtils.clamp(targetScreen,lo,hi),yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf));
+   const width=gap.max-gap.min,score=Math.abs(screenX-THREE.MathUtils.clamp(targetScreen,-.95,.95))-width*.10+layerStart*.004+Math.abs(screenX)*.015;
+   ranked.push({x:Math.sin(yaw),z:Math.cos(yaw),heading:yaw,screenX,width,score,probeDistance,depthLayer:[layerStart,layerEnd]});
   }
  }
- ud.screenProjectedObstacles=projected.length;ud.screenMergedObstacleIntervals=bestIntervals;ud.screenOpenGaps=bestGaps;ud.screenChosenGap=best;ud.screenTargetPosition=targetScreen;ud.screenDepthLayer=bestLayer;
+ ranked.sort((a,b)=>a.score-b.score);
+ // Only physically sweep the two best screen gaps; avoid a full collision fan for every visible gap.
+ let best=null;
+ for(let i=0;i<Math.min(2,ranked.length);i++){
+  const candidate=ranked[i],probe=fpeCollisionSafeStep(agent,candidate.x,candidate.z,probeDistance);
+  if(!probe.moved)continue;
+  const len=Math.hypot(probe.x,probe.z)||1,alignment=(probe.x/len)*candidate.x+(probe.z/len)*candidate.z;
+  if(alignment<-.1||len<probeDistance*.2)continue;
+  best=candidate;break;
+ }
+ ud.screenProjectedObstacles=projected.length;ud.screenMergedObstacleIntervals=[];ud.screenOpenGaps=ranked.slice(0,8);ud.screenChosenGap=best;ud.screenTargetPosition=targetScreen;ud.screenDepthLayer=best?.depthLayer||null;
  return best?[best]:[];
 }
 
@@ -440,7 +424,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // broad fan. This is continuous recovery, not a one-frame stop/retry state.
  if(!result){
   let best=null,bestScore=-Infinity;
-  for(const degrees of [0,15,-15,30,-30,45,-45,60,-60,75,-75,90,-90,105,-105,120,-120,135,-135,150,-150,165,-165,180]){
+  for(const degrees of [0,25,-25,50,-50,75,-75,100,-100,130,-130,160,-160]){
    const yaw=targetYaw+THREE.MathUtils.degToRad(degrees),candidate=tryHeading(yaw);
    if(!candidate)continue;
    const previous=ud.gapTravelDirection;

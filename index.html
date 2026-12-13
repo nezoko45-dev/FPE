@@ -391,21 +391,30 @@ function fpeGetMergedScreenGaps(agent,target){
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
  const probeDistance=Math.min(1.05,Math.max(.42,distance));
  const ranked=[];
- for(const gap of gaps){
-  const usableMin=gap.min+.012,usableMax=gap.max-.012;
+ for(let gapIndex=0;gapIndex<gaps.length;gapIndex++){
+  const gap=gaps[gapIndex],usableMin=gap.min+.018,usableMax=gap.max-.018;
   if(usableMax<=usableMin)continue;
-  // Aim through the target's screen position when it lies in this opening;
-  // otherwise aim through the nearest edge/interior of the closest opening.
-  const screenX=THREE.MathUtils.clamp(targetScreen,usableMin,usableMax);
-  const yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf));
   const width=gap.max-gap.min;
-  const angularError=Math.abs(screenX-targetScreen);
-  const score=angularError*3.2-width*.28+Math.abs(screenX)*.025;
-  ranked.push({x:Math.sin(yaw),z:Math.cos(yaw),heading:yaw,screenX,width,score,probeDistance,gap:{min:gap.min,max:gap.max}});
+  // Generate several steering candidates INSIDE every detected gap:
+  // target-aligned point, center, and quarter points. Clamp the target point
+  // to the opening so a candidate can never be aimed through a blocked interval.
+  const targetPoint=THREE.MathUtils.clamp(targetScreen,usableMin,usableMax);
+  const center=(usableMin+usableMax)*.5,span=usableMax-usableMin;
+  const points=[targetPoint,center,usableMin+span*.25,usableMin+span*.75];
+  const unique=[];
+  for(const screenX of points)if(!unique.some(v=>Math.abs(v-screenX)<.012))unique.push(screenX);
+  for(let candidateIndex=0;candidateIndex<unique.length;candidateIndex++){
+   const screenX=unique[candidateIndex];
+   const yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf));
+   const angularError=Math.abs(screenX-targetScreen);
+   // Closest to target wins; wider gaps break near-ties in favor of clearance.
+   const score=angularError*4-width*.12+Math.abs(screenX)*.008;
+   ranked.push({x:Math.sin(yaw),z:Math.cos(yaw),heading:yaw,screenX,width,score,angularError,probeDistance,gapIndex,candidateIndex,gap:{min:gap.min,max:gap.max}});
+  }
  }
  ranked.sort((a,b)=>a.score-b.score);
- // Physical collision checks validate each screen gap before it can be selected.
- // Check all plausible gaps, not just the first one or two.
+ // Validate candidates in target-proximity order using the real map collision sweep.
+ // A candidate is selectable only when its full probe is physically traversable.
  let best=null;
  for(const candidate of ranked){
   const probe=fpeCollisionSafeStep(agent,candidate.x,candidate.z,probeDistance);
@@ -416,11 +425,12 @@ function fpeGetMergedScreenGaps(agent,target){
   const actualX=probe.x/len,actualZ=probe.z/len;
   const progress=actualX*Math.sin(targetYaw)+actualZ*Math.cos(targetYaw);
   const validated={...candidate,validatedDirection:{x:actualX,z:actualZ},validatedDistance:len,progress};
-  if(!best||validated.score-progress*.16<best.score-best.progress*.16)best=validated;
+  const validatedScore=candidate.angularError-progress*.045-candidate.width*.012;
+  if(!best||validatedScore<best.validatedScore)best={...validated,validatedScore};
  }
  ud.screenProjectedObstacles=blocked.length;
  ud.screenMergedObstacleIntervals=merged.map(v=>({min:v.min,max:v.max}));
- ud.screenOpenGaps=ranked.map(v=>({min:v.gap.min,max:v.gap.max,screenX:v.screenX,width:v.width,score:v.score}));
+ ud.screenOpenGaps=ranked.map(v=>({gapIndex:v.gapIndex,candidateIndex:v.candidateIndex,min:v.gap.min,max:v.gap.max,screenX:v.screenX,width:v.width,score:v.score,angularError:v.angularError}));
  ud.screenChosenGap=best;ud.screenTargetPosition=targetScreen;
  ud.screenDepthLayer=null;
  return best?[best]:[];

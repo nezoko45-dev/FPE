@@ -320,10 +320,10 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep,radius=agent.isSurvivor?.3
  const nearby=queryFPEGlobalObstacleMap(p.x,p.z,stepLimit+1.9).filter(entry=>{
   const b=entry.box;return b&&b.min.y<=2.05&&b.max.y>=.05;
  });
- const radius=agent.isSurvivor?.38:radius;
+ const collisionRadius=radius;
  const penetration=(box,x,z)=>{
-  const px=box.max.x+radius-x, nx=x-(box.min.x-radius);
-  const pz=box.max.z+radius-z, nz=z-(box.min.z-radius);
+  const px=box.max.x+collisionRadius-x, nx=x-(box.min.x-collisionRadius);
+  const pz=box.max.z+collisionRadius-z, nz=z-(box.min.z-collisionRadius);
   if(px<=0||nx<=0||pz<=0||nz<=0)return 0;
   return Math.min(px,nx,pz,nz);
  };

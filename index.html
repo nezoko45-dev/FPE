@@ -316,21 +316,44 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1,baseX=dirX/len,baseZ=dirZ/len;
  const startingOverlapped=fpeAgentCollides(new THREE.Vector3(p.x,0,p.z));
  const stepLimit=startingOverlapped?Math.max(maxStep,.72):maxStep;
- // Query the spatial obstacle index once; reuse the small nearby set for every sweep sample.
- const nearby=queryFPEGlobalObstacleMap(p.x,p.z,stepLimit+1.7);
- const collides=(x,z)=>{
-  const r=.58,minX=x-r,maxX=x+r,minZ=z-r,maxZ=z+r;
-  for(const entry of nearby){const b=entry.box;if(b&&b.min.x<=maxX&&b.max.x>=minX&&b.min.z<=maxZ&&b.max.z>=minZ&&b.min.y<=2.05&&b.max.y>=.05)return true;}
-  return false;
+ // Reuse nearby obstacle bounds for the whole sweep.
+ const nearby=queryFPEGlobalObstacleMap(p.x,p.z,stepLimit+1.9).filter(entry=>{
+  const b=entry.box;return b&&b.min.y<=2.05&&b.max.y>=.05;
+ });
+ const radius=.58;
+ const penetration=(box,x,z)=>{
+  const px=box.max.x+radius-x, nx=x-(box.min.x-radius);
+  const pz=box.max.z+radius-z, nz=z-(box.min.z-radius);
+  if(px<=0||nx<=0||pz<=0||nz<=0)return 0;
+  return Math.min(px,nx,pz,nz);
  };
- const clearSegment=(x,z,dx,dz)=>{
-  const samples=Math.max(1,Math.ceil(stepLimit/.09));let exited=!collides(x,z);
-  for(let i=1;i<=samples;i++){const q=i/samples,blocked=collides(x+dx*q,z+dz*q);if(blocked&&exited)return false;if(!blocked)exited=true;}
-  return exited;
+ const initial=new Map();
+ for(const entry of nearby){const depth=penetration(entry.box,p.x,p.z);if(depth>0)initial.set(entry,depth);}
+ const initialTotal=[...initial.values()].reduce((sum,v)=>sum+v,0);
+ const clearSegment=(dx,dz)=>{
+  const samples=Math.max(2,Math.ceil(stepLimit/.08));
+  let previousTotal=initialTotal,improved=initialTotal===0;
+  for(let i=1;i<=samples;i++){
+   const t=i/samples,x=p.x+dx*t,z=p.z+dz*t;
+   let total=0;
+   for(const entry of nearby){
+    const depth=penetration(entry.box,x,z);
+    if(depth<=0)continue;
+    const startDepth=initial.get(entry);
+    // Never enter a new collider or push farther into an existing one.
+    if(startDepth===undefined||depth>startDepth+.012)return false;
+    total+=depth;
+   }
+   if(total<previousTotal-.001)improved=true;
+   if(total>previousTotal+.012)return false;
+   previousTotal=total;
+  }
+  // Allow incremental escape over several frames: each accepted step must
+  // make measurable progress, even if the actor has not cleared the wall yet.
+  return initialTotal===0||improved&&previousTotal<initialTotal-.001;
  };
- // A compact steering fan avoids multiplying dozens of sweeps inside every fallback heading.
  const candidates=[{x:baseX,z:baseZ,angle:0}];
- for(const degrees of [22,45,68,90,120]){
+ for(const degrees of [22,45,68,90,120,145,165]){
   const a=THREE.MathUtils.degToRad(degrees),c=Math.cos(a),sn=Math.sin(a);
   candidates.push({x:baseX*c-baseZ*sn,z:baseX*sn+baseZ*c,angle:degrees});
   candidates.push({x:baseX*c+baseZ*sn,z:-baseX*sn+baseZ*c,angle:-degrees});
@@ -338,7 +361,7 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  let best=null,bestScore=-Infinity;const previous=agent.root.userData?.fpeCollisionDetour;
  for(const candidate of candidates){
   const dx=candidate.x*stepLimit,dz=candidate.z*stepLimit;
-  if(!clearSegment(p.x,p.z,dx,dz))continue;
+  if(!clearSegment(dx,dz))continue;
   const forward=candidate.x*baseX+candidate.z*baseZ;
   if(!startingOverlapped&&forward<-.25)continue;
   const persistence=previous?(candidate.x*previous.x+candidate.z*previous.z)*.18:0;

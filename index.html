@@ -540,7 +540,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
    const distance=corner.distanceTo(camera.position);
    nearest=Math.min(nearest,distance);
    corner.project(camera);
-   if(corner.z>=-1&&corner.z<=1&&corner.x>=-1.5&&corner.x<=1.5&&corner.y>=-1.5&&corner.y<=1.5){
+   if(corner.z>=-1&&corner.z<=1){
     visibleCorners++;
     left=Math.min(left,corner.x);right=Math.max(right,corner.x);
     top=Math.min(top,corner.y);bottom=Math.max(bottom,corner.y);
@@ -621,37 +621,21 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // collision footprint is actually overlapping an obstacle's bounds.
  const insideObjectBounds=collides(new THREE.Vector3(p.x,0,p.z));
  const stuckSample=ud.fpeStuckSample||(ud.fpeStuckSample={x:p.x,z:p.z,time:0});
- const recovery=ud.fpeCollisionBypassRecovery;
- if(recovery){
-  const reverseStep=Math.min(recovery.remaining,Math.max(.01,speed)*frameDt);
-  p.x+=recovery.dirX*reverseStep;p.z+=recovery.dirZ*reverseStep;
-  agent.root.position.x=p.x;agent.root.position.z=p.z;
-  recovery.remaining-=reverseStep;
-  if(recovery.remaining<=.001){
-   ud.fpeCollisionBypassRecovery=null;
-   ud.fpeStuckSample={x:p.x,z:p.z,time:0};
-  }
-  ud.navigationMode='stuck-recovery-backup';
-  return true;
- }
  const actualMovement=Math.hypot(p.x-stuckSample.x,p.z-stuckSample.z);
  if(!insideObjectBounds){stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.time=0;}
  else if(actualMovement>.08){stuckSample.x=p.x;stuckSample.z=p.z;stuckSample.time=0;}
  else stuckSample.time+=frameDt;
  stuckSample.x=p.x;stuckSample.z=p.z;
  if(insideObjectBounds&&stuckSample.time>=.5){
-  const currentHeading=Number.isFinite(agent.root.rotation.y)?agent.root.rotation.y:0;
-  ud.fpeCollisionBypassRecovery={dirX:-Math.sin(currentHeading),dirZ:-Math.cos(currentHeading),remaining:1.35};
-  ud.screenFovDirectionLock=null;ud.fpeFovSteeringHold=null;
-  const reverseStep=Math.min(ud.fpeCollisionBypassRecovery.remaining,Math.max(.01,speed)*frameDt);
-  p.x+=ud.fpeCollisionBypassRecovery.dirX*reverseStep;p.z+=ud.fpeCollisionBypassRecovery.dirZ*reverseStep;
-  agent.root.position.x=p.x;agent.root.position.z=p.z;
-  ud.fpeCollisionBypassRecovery.remaining-=reverseStep;
-  if(ud.fpeCollisionBypassRecovery.remaining<=.001){
-   ud.fpeCollisionBypassRecovery=null;ud.fpeStuckSample={x:p.x,z:p.z,time:0};
-  }
-  ud.navigationMode='stuck-recovery-backup';
-  return true;
+  // Never bypass collision during recovery. Clear stale heading locks and let
+  // the collision-checked direction fan find a physically open exit.
+  ud.screenSteeringSector=-1;
+  ud.screenSteeringHeading=null;
+  ud.screenSteeringLock=null;
+  ud.screenObstacleCandidateLock=null;
+  ud.navigationRecoveryUntil=elapsed+1.25;
+  ud.navigationRecoverySide=ud.navigationRecoverySide===0?2:0;
+  stuckSample.time=0;
  }
  const distance=Math.hypot(target.x-p.x,target.z-p.z);
  if(distance<.14){ud.steeringVector=null;ud.fpeSelectedCandidate=null;ud.fpeCandidateSequence=null;ud.screenSteeringHeading=null;ud.screenSteeringSector=-1;ud.screenSteeringLock=null;ud.screenObstacleCandidateLock=null;ud.navigationRecoverySide=-1;ud.navigationRecoveryUntil=0;ud.navigationProgressSample=null;return false}
@@ -704,8 +688,12 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  }else if(!visibleBoxes.length)ud.fpeFovSteeringHold=null;
  const tryOptions=list=>{
   for(const option of list){
-   // Camera occupancy only ranks directions; actual geometry collision
-   // checks decide whether this individual movement step is safe.
+   // Reject a lane that is only clear for this frame but runs straight into
+   // a desk or wall immediately afterward. Check a short forward corridor
+   // against real world bounds before accepting its screen-space gap.
+   const optionLength=Math.hypot(option.x,option.z)||1;
+   const lookAhead=Math.max(1.15,Math.min(2.1,speed*frameDt+1.0));
+   if(!fpeMapSegmentClear(p.x,p.z,p.x+option.x/optionLength*lookAhead,p.z+option.z/optionLength*lookAhead,.46))continue;
    const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,speed*frameDt);
    if(!candidateStep.moved)continue;
    const requestedLen=Math.hypot(option.x,option.z)||1;
@@ -745,12 +733,19 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
     alternatives.push({x:option.x,z:option.z,angle:Math.atan2(option.x*direct.z-option.z*direct.x,option.x*direct.x+option.z*direct.z),cameraClear:true});
    }
   }
-  // Do not orbit/circle obstacles. Re-evaluate the projected screen gaps;
-  // direct pursuit remains the final collision-checked fallback.
+  // If every visible gap is physically blocked, search a full 360-degree
+  // set of short escape headings. This is recovery only; normal steering
+  // continues to prefer the projected screen-space gaps above.
   alternatives.push({...direct,angle:0,directTarget:true});
+  for(let i=0;i<32;i++){
+   const angle=i*Math.PI*2/32,worldAngle=Math.atan2(direct.x,direct.z)+angle;
+   alternatives.push({x:Math.sin(worldAngle),z:Math.cos(worldAngle),angle,directionFan:true});
+  }
   let fallback=null,best=-Infinity;
   const requestedStep=Math.max(.035,speed*frameDt);
   for(const candidate of alternatives){
+   const lengthToCheck=Math.max(1.05,Math.min(1.8,requestedStep+1.0));
+   if(!fpeMapSegmentClear(p.x,p.z,p.x+candidate.x*lengthToCheck,p.z+candidate.z*lengthToCheck,.44))continue;
    const result=fpeCollisionSafeStep(agent,candidate.x,candidate.z,requestedStep);
    if(!result.moved)continue;
    const length=Math.hypot(result.x,result.z)||1;

@@ -457,14 +457,16 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // Fixed per-frame movement: do not wait for or scale by wall-clock dt.
  // One movement tick is applied immediately on every rendered frame (60 Hz reference).
  const frameDt=1/60;
- speed=(Number.isFinite(speed)&&speed>0?speed:1.5)*5;
+ const movementDt=Number.isFinite(dt)?THREE.MathUtils.clamp(dt,0,.05):frameDt;
+ const isSurvivor=!!agent.isSurvivor;
+ speed=(Number.isFinite(speed)&&speed>0?speed:1.5)*(isSurvivor?1:5);
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;
  const options=fpeGetMergedScreenGaps(agent,target),chosen=options[0];
  // Match the strong recovery stride during ordinary travel too; the swept
  // collision validator still rejects any step that crosses a solid obstacle.
- const maxStep=Math.min(agent.isSurvivor?speed*frameDt:Math.max(speed*frameDt,.72),distance);
+ const maxStep=Math.min(isSurvivor?speed*movementDt:Math.max(speed*frameDt,.72),distance);
  const targetYaw=Math.atan2(dx,dz);
  // Gap candidates are the normal steering system. Do not switch to
  // recovery just because this frame has no accepted candidate; first confirm
@@ -580,17 +582,18 @@ function moveSurvivorTrail(s,target,dt,speed){
  // teachers' 0.72-unit minimum step onto survivors.
  return moveTrailAgent(s,target,dt,speed);
 }
-function animateSurvivorMovement(s,fromX,fromZ){
+function animateSurvivorMovement(s,fromX,fromZ,dt){
  const p=s.root.position,distance=Math.hypot(p.x-fromX,p.z-fromZ);
- if(distance>.0001){
-  s.walkDistance=(s.walkDistance||0)+distance;
-  const gait=Math.sin(s.walkDistance*7)*.68;
-  s.legs[0].rotation.x=gait;s.legs[1].rotation.x=-gait;
-  s.arms[0].rotation.x=-gait*.55;s.arms[1].rotation.x=gait*.55;
-  return true;
- }
- s.legs[0].rotation.x=0;s.legs[1].rotation.x=0;s.arms[0].rotation.x=0;s.arms[1].rotation.x=0;
- return false;
+ const moving=distance>0.00001;
+ const frameDt=THREE.MathUtils.clamp(Number.isFinite(dt)?dt:1/60,0,.05);
+ if(moving)s.walkDistance=(s.walkDistance||0)+distance;
+ const phase=s.walkDistance*5.8;
+ const gait=moving?Math.sin(phase)*.72:0;
+ const blend=1-Math.exp(-frameDt*14);
+ const approach=(part,value)=>{part.rotation.x+=(value-part.rotation.x)*blend};
+ approach(s.legs[0],gait);approach(s.legs[1],-gait);
+ approach(s.arms[0],-gait*.52);approach(s.arms[1],gait*.52);
+ return moving;
 }
 function findSurvivorItemApproach(s,item){return {x:item.mesh.position.x,y:0,z:item.mesh.position.z};}
 function collectSurvivorItem(s,item){
@@ -626,7 +629,7 @@ function updateSurvivorCollecting(s,dt){
  if(reachedApproach()||Math.hypot(p.x-ip.x,p.z-ip.z)<2.45)return collectSurvivorItem(s,collectItem);
  if(moved){
   s.collectFailedAt=0;
-  animateSurvivorMovement(s,beforeX,beforeZ);
+  animateSurvivorMovement(s,beforeX,beforeZ,dt);
   return true;
  }
  s.collectApproach=findSurvivorItemApproach(s,collectItem);s.collectRepathAt=elapsed+.35;

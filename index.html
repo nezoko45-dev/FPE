@@ -403,21 +403,47 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  speed=Number.isFinite(speed)&&speed>0?speed:1.5;
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.14)return false;
+ const step=Math.min(speed*frameDt,distance,.22),targetYaw=Math.atan2(dx,dz);
  const options=fpeGetMergedScreenGaps(agent,target);
- if(!options.length){ud.navigationMode='no-open-screen-gap';ud.screenChosenGap=null;return false;}
- const chosen=options[0],yaw=chosen.heading,delta=Math.atan2(Math.sin(yaw-(ud.gapHeading??root.rotation.y)),Math.cos(yaw-(ud.gapHeading??root.rotation.y)));
- const turnRate=4.5,nextHeading=(ud.gapHeading??root.rotation.y)+THREE.MathUtils.clamp(delta,-turnRate*frameDt,turnRate*frameDt);
- const dirX=Math.sin(nextHeading),dirZ=Math.cos(nextHeading),step=Math.min(speed*frameDt,distance,.22);
- const result=fpeCollisionSafeStep(agent,dirX,dirZ,step),length=Math.hypot(result.x,result.z)||1;
- const alignment=result.moved?(result.x/length)*dirX+(result.z/length)*dirZ:-1;
- // A clear side-step is still a valid move through the selected screen gap.
- // Rejecting anything beyond 44 degrees made every wall-side escape freeze.
- if(!result.moved||alignment<.05){ud.navigationMode='selected-gap-step-blocked';ud.lastCollisionAlignment=alignment;return false;}
- root.position.x+=result.x;root.position.z+=result.z;
- const actualHeading=Math.atan2(result.x,result.z),actualX=result.x/length,actualZ=result.z/length;
+ // Screen gaps are the primary steering choice. If projection produces no
+ // usable gap, do not terminate movement: keep searching collision-safe
+ // directions around the target bearing until a physically clear step exists.
+ let chosen=options[0]||null,desiredYaw=chosen?chosen.heading:targetYaw;
+ let result=null,moveX=0,moveZ=0;
+ const tryHeading=(yaw)=>{
+  const x=Math.sin(yaw),z=Math.cos(yaw),candidate=fpeCollisionSafeStep(agent,x,z,step);
+  if(!candidate.moved)return null;
+  const length=Math.hypot(candidate.x,candidate.z)||1;
+  return {candidate,x:candidate.x/length,z:candidate.z/length,length,progress:(candidate.x/length)*Math.sin(targetYaw)+(candidate.z/length)*Math.cos(targetYaw)};
+ };
+ const currentHeading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
+ const turnRate=7.5,nextHeading=currentHeading+THREE.MathUtils.clamp(Math.atan2(Math.sin(desiredYaw-currentHeading),Math.cos(desiredYaw-currentHeading)),-turnRate*frameDt,turnRate*frameDt);
+ let attempt=tryHeading(nextHeading);
+ if(attempt&&attempt.progress>-.15)result=attempt;
+ // If the selected screen gap is blocked, test alternate headings in a
+ // broad fan. This is continuous recovery, not a one-frame stop/retry state.
+ if(!result){
+  let best=null,bestScore=-Infinity;
+  for(const degrees of [0,15,-15,30,-30,45,-45,60,-60,75,-75,90,-90,105,-105,120,-120,135,-135,150,-150,165,-165,180]){
+   const yaw=targetYaw+THREE.MathUtils.degToRad(degrees),candidate=tryHeading(yaw);
+   if(!candidate)continue;
+   const previous=ud.gapTravelDirection;
+   const persistence=previous?(candidate.x*previous.x+candidate.z*previous.z)*.12:0;
+   const score=candidate.progress+persistence-Math.abs(degrees)*.0001;
+   if(score>bestScore){bestScore=score;best=candidate;}
+  }
+  result=best;
+ }
+ if(!result){ud.navigationMode='physically-enclosed';ud.lastCollisionAlignment=-1;return false;}
+ moveX=result.candidate.x;moveZ=result.candidate.z;
+ const length=Math.hypot(moveX,moveZ)||1,actualX=moveX/length,actualZ=moveZ/length;
+ root.position.x+=moveX;root.position.z+=moveZ;
+ const actualHeading=Math.atan2(actualX,actualZ);
  ud.gapHeading=actualHeading;ud.gapTravelDirection={x:actualX,z:actualZ};
  root.rotation.y=actualHeading;if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
- ud.fpeVectorSteering={x:actualX,z:actualZ};ud.lastCollisionAlignment=alignment;ud.navigationMode='merged-screen-gap-steering';ud.lastScreenGap=chosen;
+ ud.fpeVectorSteering={x:actualX,z:actualZ};ud.lastCollisionAlignment=result.progress;
+ ud.navigationMode=chosen?'merged-screen-gap-steering':'collision-safe-gap-recovery';
+ ud.screenChosenGap=chosen;ud.lastScreenGap=chosen;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}

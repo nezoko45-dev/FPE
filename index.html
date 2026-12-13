@@ -129,7 +129,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){fpeToggleRayGizmos();const msg=document.querySelector('#msg');if(msg)msg.textContent='NPC RAY GIZMOS · '+(fpeRayGizmosVisible?'ON':'OFF');}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -304,183 +304,6 @@ function steerGroundScores(agent,target,dt,speed){
 }
 function groundScoreCellId(x,z){const ix=Math.floor((x-schoolScoreMinX)/SCHOOL_SCORE_CELL),iz=Math.floor((z-schoolScoreMinZ)/SCHOOL_SCORE_CELL);return ix<0||iz<0||ix>=schoolScoreCols||iz>=schoolScoreRows?-1:iz*schoolScoreCols+ix}
 function chooseTeacherTrailGoal(t){const p=t.root.position,a=Math.random()*Math.PI*2,d=8+Math.random()*18;return new THREE.Vector3(p.x+Math.cos(a)*d,0,p.z+Math.sin(a)*d);}
-let fpeSteerObjectSerial=0;
-function fpeSteerSegmentEntry(ax,az,bx,bz,box,pad=.18){
- const minX=box.min.x-pad,maxX=box.max.x+pad,minZ=box.min.z-pad,maxZ=box.max.z+pad;
- let lo=0,hi=1;
- for(const [origin,delta,min,max] of [[ax,bx-ax,minX,maxX],[az,bz-az,minZ,maxZ]]){
-  if(Math.abs(delta)<1e-9){if(origin<min||origin>max)return null}
-  else{let a=(min-origin)/delta,q=(max-origin)/delta;if(a>q){const t=a;a=q;q=t}lo=Math.max(lo,a);hi=Math.min(hi,q);if(hi<lo)return null}
- }
- return hi>=lo&&hi>=0&&lo<=1?Math.max(0,lo):null;
-}
-function fpeGetSteerEncounters(ax,az,bx,bz){
- const mx=(ax+bx)*.5,mz=(az+bz)*.5,r=Math.hypot(bx-ax,bz-az)*.5+1.2;
- return queryFPEGlobalObstacleMap(mx,mz,r)
-  .map(entry=>({entry,t:fpeSteerSegmentEntry(ax,az,bx,bz,entry.box,.2)}))
-  .filter(hit=>hit.t!==null).sort((a,b)=>a.t-b.t);
-}
-function fpeObjectSteerAdjustment(box){
- // Each obstacle owns a duration based on its footprint. Large objects add
- // steering time; small objects explicitly subtract time to keep turns tight.
- if(!Number.isFinite(box.fpeSteerDuration)){
-  const w=Math.max(0,box.max.x-box.min.x),d=Math.max(0,box.max.z-box.min.z),size=Math.max(w,d);
-  box.fpeSteerDuration=size<1.45
-   ?-Math.min(.55,.12+(1.45-size)*.48)
-   :Math.min(2.4,.22+size*.24);
- }
- return box.fpeSteerDuration;
-}
-function fpeRayCandidateClear(x,z,entries,pad=.12){
- for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
- return true;
-}
-let fpeRayGizmosVisible=false;
-const fpeRayGizmoAgents=new Set();
-function fpeRayGizmoFor(agent){
- const root=agent.root;if(root.userData.fpeRayGizmo)return root.userData.fpeRayGizmo;
- const group=new THREE.Group();group.name='FPE candidate-ray gizmos';group.visible=fpeRayGizmosVisible;scene.add(group);
- const rays=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.82,depthTest:false}));
- const chosen=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffc247,transparent:true,opacity:1,depthTest:false}));
- rays.renderOrder=901;chosen.renderOrder=902;group.add(rays,chosen);
- const data={group,rays,chosen};root.userData.fpeRayGizmo=data;fpeRayGizmoAgents.add(data);return data;
-}
-function fpeSetRayGizmoGeometry(object,values,colors=null){
- object.geometry.dispose();const geometry=new THREE.BufferGeometry();
- if(values.length)geometry.setAttribute('position',new THREE.Float32BufferAttribute(values,3));
- if(colors?.length)geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
- object.geometry=geometry;
-}
-function fpeToggleRayGizmos(){
- fpeRayGizmosVisible=!fpeRayGizmosVisible;
- for(const g of fpeRayGizmoAgents)g.group.visible=fpeRayGizmosVisible;
-}
-function fpeRayFirstBlocker(ax,az,bx,bz,pad=.2){
- const mx=(ax+bx)*.5,mz=(az+bz)*.5,r=Math.hypot(bx-ax,bz-az)*.5+1.2;
- return queryFPEGlobalObstacleMap(mx,mz,r)
-  .map(entry=>({entry,t:fpeSteerSegmentEntry(ax,az,bx,bz,entry.box,pad)}))
-  .filter(hit=>hit.t!==null).sort((a,b)=>a.t-b.t)[0]||null;
-}
-function fpeRayPointClear(x,z,entries,pad=.18){
- for(const entry of entries){const b=entry.contour;if(x>=b.minX-pad&&x<=b.maxX+pad&&z>=b.minZ-pad&&z<=b.maxZ+pad)return false}
- return true;
-}
-function fpeRayDetectTargetBlocker(agent,target){
- const p=agent.root.position;
- if(Math.hypot(target.x-p.x,target.z-p.z)<.2)return null;
- return fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
-}
-function fpeCandidateSegmentWalkable(ax,az,bx,bz){
- const span=Math.hypot(bx-ax,bz-az),samples=Math.max(1,Math.ceil(span/.12));
- let exitedOverlap=!collides(new THREE.Vector3(ax,0,az));
- for(let i=1;i<=samples;i++){
-  const q=i/samples,blocked=collides(new THREE.Vector3(ax+(bx-ax)*q,0,az+(bz-az)*q));
-  if(blocked&&exitedOverlap)return false;
-  if(!blocked)exitedOverlap=true;
- }
- return exitedOverlap;
-}
-function fpeCandidateCanStartMoving(agent,candidate,speed=.16){
- const p=agent.root.position,dx=candidate.x-p.x,dz=candidate.z-p.z,len=Math.hypot(dx,dz)||1;
- const overlapped=collides(new THREE.Vector3(p.x,0,p.z)),step=overlapped?Math.max(speed,.72):speed;
- const clear=(ax,az,bx,bz)=>{
-  const span=Math.hypot(bx-ax,bz-az),samples=Math.max(1,Math.ceil(span/.06));
-  let exited=!collides(new THREE.Vector3(ax,0,az));
-  for(let i=1;i<=samples;i++){
-   const q=i/samples,blocked=collides(new THREE.Vector3(ax+(bx-ax)*q,0,az+(bz-az)*q));
-   if(blocked&&exited)return false;
-   if(!blocked)exited=true;
-  }
-  return exited;
- };
- const x=dx/len*step,z=dz/len*step;
- return clear(p.x,p.z,p.x+x,p.z+z)||
-  (Math.abs(x)>.0001&&clear(p.x,p.z,p.x+x,p.z))||
-  (Math.abs(z)>.0001&&clear(p.x,p.z,p.x,p.z+z));
-}
-function fpeBuildNearestClearCandidate(agent,target,drawGizmo=true){
- const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- // Scan every nearby obstacle, not only the first object intersecting the target ray.
- const entries=queryFPEGlobalObstacleMap(p.x,p.z,22);
- const rayPositions=[],rayColors=[];
- const addRay=(c,clear)=>{rayPositions.push(p.x,.24,p.z,c.x,.24,c.z);const color=clear?[.18,.95,.48]:[1,.24,.2];rayColors.push(...color,...color)};
- const direct={x:target.x,z:target.z,direct:true};
- const directBlocker=fpeRayFirstBlocker(p.x,p.z,target.x,target.z,.42);
- const directClear=!directBlocker&&fpeRayPointClear(direct.x,direct.z,entries,.22)&&fpeCandidateSegmentWalkable(p.x,p.z,direct.x,direct.z)&&fpeCandidateCanStartMoving(agent,direct);
- addRay(direct,directClear);
- if(directClear){if(drawGizmo)fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,direct);return direct}
- let best=null,bestScore=Infinity;
- const rings=[.62,1.05,1.55,2.2];
- for(const entry of entries){
-  const obstacle=entry.contour;
-  const objectX=(obstacle.minX+obstacle.maxX)*.5,objectZ=(obstacle.minZ+obstacle.maxZ)*.5;
-  // Ignore objects outside the local navigation neighborhood.
-  if(Math.hypot(objectX-p.x,objectZ-p.z)>22)continue;
-  for(const pad of rings){
-   const minX=obstacle.minX-pad,maxX=obstacle.maxX+pad,minZ=obstacle.minZ-pad,maxZ=obstacle.maxZ+pad;
-   const mx=(minX+maxX)*.5,mz=(minZ+maxZ)*.5;
-   const candidates=[
-    {x:mx,z:minZ},{x:maxX,z:mz},{x:mx,z:maxZ},{x:minX,z:mz},
-    {x:minX,z:minZ},{x:maxX,z:minZ},{x:maxX,z:maxZ},{x:minX,z:maxZ}
-   ];
-   for(const c of candidates){
-    c.obstacle=entry.box;c.objectId=entry.box.fpeSteerId||0;
-    const mapClear=fpeRayPointClear(c.x,c.z,entries,.04)&&fpeMapSegmentClear(p.x,p.z,c.x,c.z,.12);
-    const clear=mapClear&&fpeCandidateSegmentWalkable(p.x,p.z,c.x,c.z)&&fpeCandidateCanStartMoving(agent,c);
-    addRay(c,clear);if(!clear)continue;
-    const remaining=Math.hypot(target.x-c.x,target.z-c.z),travel=Math.hypot(c.x-p.x,c.z-p.z);
-    const progress=(dx*(c.x-p.x)+dz*(c.z-p.z))/(distance||1);
-    const score=remaining+travel*.035-progress*.08;
-    if(score<bestScore){bestScore=score;best=c}
-   }
-  }
- }
- if(drawGizmo)fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,best);return best;
-}
-function fpeBuildCandidateSequence(agent,target){
- const p=agent.root.position,route=[],visited=[];
- let current={x:p.x,z:p.z},remaining=Math.hypot(target.x-current.x,target.z-current.z);
- const virtualAgent={root:{position:new THREE.Vector3(current.x,p.y,current.z),userData:{}}};
- for(let hop=0;hop<10;hop++){
-  virtualAgent.root.position.set(current.x,p.y,current.z);
-  const next=fpeBuildNearestClearCandidate(hop===0?agent:virtualAgent,target,hop===0);
-  if(!next)break;
-  const toTarget=Math.hypot(target.x-current.x,target.z-current.z);
-  if(next.direct||Math.hypot(target.x-next.x,target.z-next.z)<.35){route.push({x:target.x,z:target.z,direct:true});return route}
-  const nextRemaining=Math.hypot(target.x-next.x,target.z-next.z);
-  if(nextRemaining>=toTarget-.12||visited.some(v=>Math.hypot(v.x-next.x,v.z-next.z)<.55))break;
-  route.push({x:next.x,z:next.z,obstacle:next.obstacle});visited.push({x:next.x,z:next.z});
-  current={x:next.x,z:next.z};remaining=nextRemaining;
- }
- // If the full route cannot yet see the target, retain the progress made and replan at that waypoint.
- return route;
-}
-function fpeUpdateCandidateRayGizmo(agent,rayPositions,rayColors,choice){
- if(!fpeRayGizmosVisible)return;
- const g=fpeRayGizmoFor(agent);fpeSetRayGizmoGeometry(g.rays,rayPositions,rayColors);
- const p=agent.root.position,values=[p.x,.28,p.z];if(choice)values.push(choice.x,.28,choice.z);
- fpeSetRayGizmoGeometry(g.chosen,values);
-}
-function fpeSmoothRoute(points,segmentClear){
- // Keep every generated obstacle candidate as an exact trail waypoint.
- // The 64-point candidate contour already defines the curved path; do not
- // interpolate between candidates and let the visible trail drift off-chain.
- return Array.isArray(points)?points.map(p=>({x:p.x,z:p.z,direct:!!p.direct})):[];
-}
-function fpeSetRouteLine(agent,points){
- const ud=agent.root.userData||(agent.root.userData={});
- // Navigation is vector-only: retain candidate coordinates, but create no trail/line geometry.
- if(ud.fpeRouteLine){scene.remove(ud.fpeRouteLine);ud.fpeRouteLine.geometry?.dispose();ud.fpeRouteLine.material?.dispose();delete ud.fpeRouteLine}
- const chain=Array.isArray(points)?points.map(p=>({x:p.x,z:p.z,direct:!!p.direct})):[];
- ud.fpeCandidateChain=chain.slice(1);
- return chain;
-}
-function fpeGetNavigationChain(agent,target){
-  const blocker=fpeRayDetectTargetBlocker(agent,target);
-  const chain=!blocker?[{x:target.x,z:target.z,direct:true}]:fpeBuildCurvedCandidateChain(agent,target,blocker);
-  return fpeSetRouteLine(agent,[{x:agent.root.position.x,z:agent.root.position.z},...chain]).slice(1);
-}
-
 function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1;
  const startingOverlapped=fpeAgentCollides(new THREE.Vector3(p.x,0,p.z));
@@ -521,6 +344,7 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  if(best&&Math.hypot(best.x,best.z)>.0001){const l=Math.hypot(best.x,best.z);agent.root.userData.fpeCollisionDetour={x:best.x/l,z:best.z/l,at:elapsed};return {moved:true,x:best.x,z:best.z,escaped:startingOverlapped};}
  return {moved:false,x:0,z:0,escaped:false};
 }
+
 function fpeGetMergedScreenGaps(agent,target){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
  let camera=ud.gapCamera;if(!camera){camera=new THREE.PerspectiveCamera(60,1.5,.1,48);ud.gapCamera=camera;}

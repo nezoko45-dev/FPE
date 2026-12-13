@@ -347,43 +347,73 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
 
 function fpeGetMergedScreenGaps(agent,target){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
- let camera=ud.gapCamera;if(!camera){camera=new THREE.PerspectiveCamera(60,1.5,.1,48);ud.gapCamera=camera;}
- camera.aspect=Math.max(.5,Math.min(3,innerWidth/Math.max(1,innerHeight)));camera.fov=60;camera.near=.1;camera.far=48;
- const prior=ud.gapTravelDirection,heading=prior&&Math.hypot(prior.x,prior.z)>.05?Math.atan2(prior.x,prior.z):root.rotation.y;
- camera.position.set(p.x,p.y+1.3,p.z);camera.rotation.set(-.12,heading+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- const halfAngle=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect),blocked=[],corner=new THREE.Vector3();
+ let camera=ud.gapCamera;if(!camera){camera=new THREE.PerspectiveCamera(60,1.5,.1,60);ud.gapCamera=camera;}
+ camera.aspect=1.5;camera.fov=60;camera.near=.1;camera.far=60;
+ const heading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
+ camera.position.set(p.x,p.y+1.35,p.z);camera.rotation.set(-.12,heading+Math.PI,0,'YXZ');
+ camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ const horizontalHalf=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
+ const targetYaw=Math.atan2(target.x-p.x,target.z-p.z);
+ const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
+ const targetScreen=THREE.MathUtils.clamp(Math.tan(THREE.MathUtils.clamp(targetDelta,-1.42,1.42))/Math.tan(horizontalHalf),-1.5,1.5);
+ const blocked=[];
  for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,40)){
   const b=entry.box;if(!b?.min||!b?.max)continue;
-  let left=Infinity,right=-Infinity,front=false,nearest=Infinity;
-  for(let xi=0;xi<2;xi++)for(let yi=0;yi<2;yi++)for(let zi=0;zi<2;zi++){
-   corner.set(xi?b.max.x:b.min.x,yi?b.max.y:b.min.y,zi?b.max.z:b.min.z);nearest=Math.min(nearest,corner.distanceTo(camera.position));
-   const local=camera.worldToLocal(corner.clone());if(local.z>=-.1)continue;front=true;
-   const x=local.x/(-local.z*Math.tan(halfAngle));left=Math.min(left,x);right=Math.max(right,x);
+  const centerY=p.y+Math.max(.35,(b.max.y-b.min.y)*.5);
+  const centerLocal=camera.worldToLocal(new THREE.Vector3((b.min.x+b.max.x)*.5,centerY,(b.min.z+b.max.z)*.5));
+  const depth=-centerLocal.z;
+  if(depth<=.15||depth>58)continue;
+  const halfX=Math.max(.05,(b.max.x-b.min.x)*.5),halfZ=Math.max(.05,(b.max.z-b.min.z)*.5);
+  let left=Infinity,right=-Infinity;
+  for(const x of [b.min.x,b.max.x])for(const z of [b.min.z,b.max.z]){
+   const corner=camera.worldToLocal(new THREE.Vector3(x,centerY,z));
+   if(corner.z>=-.15)continue;
+   const projected=corner.x/(Math.max(.15,-corner.z)*Math.tan(horizontalHalf));
+   left=Math.min(left,projected);right=Math.max(right,projected);
   }
-  if(!front||nearest>38||!Number.isFinite(left)||!Number.isFinite(right))continue;
-  left=THREE.MathUtils.clamp(left,-1,1);right=THREE.MathUtils.clamp(right,-1,1);if(right>=left)blocked.push({min:left,max:right});
+  if(Number.isFinite(left)&&Number.isFinite(right)&&right>=-1&&left<=1){
+   blocked.push({min:THREE.MathUtils.clamp(left,-1,1),max:THREE.MathUtils.clamp(right,-1,1),depth,halfX,halfZ});
+  }
  }
  blocked.sort((a,b)=>a.min-b.min);const merged=[];
  for(const interval of blocked){const last=merged[merged.length-1];if(last&&interval.min<=last.max+.025)last.max=Math.max(last.max,interval.max);else merged.push({...interval});}
- const gaps=[];let cursor=-1;for(const interval of merged){if(interval.min-cursor>.06)gaps.push({min:cursor,max:interval.min});cursor=Math.max(cursor,interval.max);}if(1-cursor>.06)gaps.push({min:cursor,max:1});
- const targetPoint=new THREE.Vector3(target.x,p.y+1,target.z).project(camera),targetScreen=Number.isFinite(targetPoint.x)&&targetPoint.z>=-1&&targetPoint.z<=1?THREE.MathUtils.clamp(targetPoint.x,-.95,.95):0;
- const options=[];for(const gap of gaps){const lo=gap.min+.035,hi=gap.max-.035;if(hi<=lo)continue;const screenX=THREE.MathUtils.clamp(targetScreen,lo,hi),yaw=heading+Math.atan(screenX*Math.tan(halfAngle)),width=gap.max-gap.min;options.push({x:Math.sin(yaw),z:Math.cos(yaw),heading:yaw,screenX,score:Math.abs(screenX-targetScreen)-width*.16+Math.abs(screenX)*.025,width});}
- options.sort((a,b)=>a.score-b.score);ud.screenMergedObstacleIntervals=merged;ud.screenOpenGaps=gaps;ud.screenChosenGap=options[0]||null;return options;
+ const gaps=[];let cursor=-1;
+ for(const interval of merged){if(interval.min-cursor>.06)gaps.push({min:cursor,max:interval.min});cursor=Math.max(cursor,interval.max);}
+ if(1-cursor>.06)gaps.push({min:cursor,max:1});
+ const distance=Math.hypot(target.x-p.x,target.z-p.z),probeDistance=Math.min(4.2,Math.max(2.5,distance));
+ let best=null,bestScore=Infinity;
+ for(const gap of gaps){
+  const lo=gap.min+.035,hi=gap.max-.035;if(hi<=lo)continue;
+  const screenX=THREE.MathUtils.clamp(THREE.MathUtils.clamp(targetScreen,lo,hi),lo,hi);
+  const yaw=heading+Math.atan(screenX*Math.tan(horizontalHalf)),dirX=Math.sin(yaw),dirZ=Math.cos(yaw);
+  const probe=fpeCollisionSafeStep(agent,dirX,dirZ,probeDistance);
+  const probeLength=Math.hypot(probe.x,probe.z)||1;
+  const alignment=probe.moved?(probe.x/probeLength)*dirX+(probe.z/probeLength)*dirZ:-1;
+  if(!probe.moved||alignment<.985||probeLength<probeDistance*.9)continue;
+  const width=gap.max-gap.min,score=Math.abs(screenX-THREE.MathUtils.clamp(targetScreen,-.95,.95))-width*.16+Math.abs(screenX)*.025;
+  if(score<bestScore){bestScore=score;best={x:dirX,z:dirZ,heading:yaw,screenX,width,score,probeDistance};}
+ }
+ ud.screenMergedObstacleIntervals=merged;ud.screenOpenGaps=gaps;ud.screenChosenGap=best;ud.screenTargetPosition=targetScreen;
+ return best?[best]:[];
 }
 
 
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.05)):0;
- speed=Number.isFinite(speed)&&speed>0?speed:1.5;if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
+ speed=Number.isFinite(speed)&&speed>0?speed:1.5;
+ if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.14)return false;
- const options=fpeGetMergedScreenGaps(agent,target);if(!options.length)options.push({x:dx/distance,z:dz/distance,heading:Math.atan2(dx,dz),score:0,direct:true});
- const requested=Math.min(speed*frameDt,distance,1.1);let chosen=null,step=null;
- for(const option of options){const result=fpeCollisionSafeStep(agent,option.x,option.z,requested);if(!result.moved)continue;chosen=option;step=result;break;}
- if(!step)return false;
- const length=Math.hypot(step.x,step.z)||1,mx=step.x/length,mz=step.z/length;root.position.x+=step.x;root.position.z+=step.z;
- ud.gapTravelDirection={x:mx,z:mz};const desired=Math.atan2(mx,mz),delta=Math.atan2(Math.sin(desired-root.rotation.y),Math.cos(desired-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(delta,-frameDt*8,frameDt*8);if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
- ud.fpeVectorSteering={x:mx,z:mz};ud.navigationMode='merged-screen-gap-steering';ud.lastScreenGap=chosen;
+ const options=fpeGetMergedScreenGaps(agent,target);
+ if(!options.length){ud.navigationMode='no-open-screen-gap';ud.screenChosenGap=null;return false;}
+ const chosen=options[0],yaw=chosen.heading,delta=Math.atan2(Math.sin(yaw-(ud.gapHeading??root.rotation.y)),Math.cos(yaw-(ud.gapHeading??root.rotation.y)));
+ const turnRate=4.5,nextHeading=(ud.gapHeading??root.rotation.y)+THREE.MathUtils.clamp(delta,-turnRate*frameDt,turnRate*frameDt);
+ const dirX=Math.sin(nextHeading),dirZ=Math.cos(nextHeading),step=Math.min(speed*frameDt,distance,1.1);
+ const result=fpeCollisionSafeStep(agent,dirX,dirZ,step),length=Math.hypot(result.x,result.z)||1;
+ const alignment=result.moved?(result.x/length)*dirX+(result.z/length)*dirZ:-1;
+ if(!result.moved||alignment<.985){ud.navigationMode='selected-gap-step-blocked';return false;}
+ root.position.x+=result.x;root.position.z+=result.z;ud.gapHeading=nextHeading;ud.gapTravelDirection={x:dirX,z:dirZ};
+ root.rotation.y=nextHeading;if(agent.moveDir?.set)agent.moveDir.set(dirX,0,dirZ);
+ ud.fpeVectorSteering={x:dirX,z:dirZ};ud.navigationMode='merged-screen-gap-steering';ud.lastScreenGap=chosen;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}

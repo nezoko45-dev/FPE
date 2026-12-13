@@ -267,35 +267,29 @@ function fpePrimaryNavMove(agent,target,dt,speed){
 }
 function brakeTeacher(t,dt){const damping=Math.exp(-10*Math.max(0,dt));t.velocity?.multiplyScalar(damping);if(t.velocity&&t.velocity.lengthSq()<.0025)t.velocity.set(0,0,0)}
 function steerGroundScores(agent,target,dt,speed){
- const root=agent.root,p=root.position,ud=root.userData,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.12)return false;
- const desired=Math.atan2(dx,dz),old=ud.groundScoreDirection||{x:agent.moveDir?.x||Math.sin(root.rotation.y),z:agent.moveDir?.z||Math.cos(root.rotation.y)};
- const step=Math.min(speed*Math.max(0,dt),.2),look=Math.max(1.8,Math.min(3.6,1.15+speed*.48)),samples=Math.ceil(look/.16);
- const segmentClear=(ax,az,bx,bz)=>{const n=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.07));for(let k=1;k<=n;k++){const q=k/n;if(teacherGroundScore(ax+(bx-ax)*q,az+(bz-az)*q)!==1)return false}return true};
+ const root=agent.root,p=root.position,ud=root.userData,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.12)return false;
+ const step=Math.min(speed*Math.max(0,dt),.2),look=Math.max(1.8,Math.min(3.6,1.15+speed*.48));
+ const options=fpeGetNineSectionScreenSteering(agent,target)||[];
  let best=null,bestScore=-Infinity;
- // Score complete corridors, but reject any direction whose immediate movement segment clips a carved desk corner.
- for(let i=0;i<72;i++){
-  const angle=i*Math.PI*2/72,vx=Math.sin(angle),vz=Math.cos(angle),nx=p.x+vx*step,nz=p.z+vz*step;
-  if(!segmentClear(p.x,p.z,nx,nz))continue;
-  let clear=0,blocked=false;
-  for(let k=1;k<=samples;k++){const d=k*.16;if(teacherGroundScore(p.x+vx*d,p.z+vz*d)!==1){blocked=true;break}clear++}
-  if(!clear)continue;
-  const progress=dist-Math.hypot(target.x-(p.x+vx*look),target.z-(p.z+vz*look));
-  const turn=Math.abs(Math.atan2(Math.sin(angle-desired),Math.cos(angle-desired)));
-  const momentum=Math.max(-1,Math.min(1,vx*old.x+vz*old.z)),clearance=clear/samples;
-  // Relax turn resistance near a desk so the actor can make a full corner instead of stalling.
-  const turnWeight=blocked?.045:.11;
-  const score=progress*3.2+Math.cos(angle-desired)*1.05+clearance*.72+momentum*.2-turn*turnWeight;
-  if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
+ // Rank open screen-space gaps first; physical map checks validate each proposed corridor.
+ for(const option of options){
+  if(option.blocked)continue;
+  const vx=option.x,vz=option.z,len=Math.hypot(vx,vz)||1,nx=p.x+vx/len*step,nz=p.z+vz/len*step;
+  if(!fpeMapSegmentClear(p.x,p.z,p.x+vx/len*look,p.z+vz/len*look,.42))continue;
+  if(!fpeMapSegmentClear(p.x,p.z,nx,nz,.42))continue;
+  const progress=(vx*dx+vz*dz)/(len*dist),screenFit=1-Math.min(2,Math.abs(option.screenX??0));
+  const score=progress*2.8+screenFit*.35+(option.gapWidth||0)*.8;
+  if(score>bestScore){bestScore=score;best={x:vx/len,z:vz/len}}
  }
  if(!best)return false;
- // Turn toward the selected safe corridor without smoothing through the inside of a sharp corner.
- let dirX=best.x,dirZ=best.z;
- const blend=1-Math.exp(-Math.max(0,dt)*8),sx=old.x+(best.x-old.x)*blend,sz=old.z+(best.z-old.z)*blend,sl=Math.hypot(sx,sz)||1;
- if(segmentClear(p.x,p.z,p.x+sx/sl*step,p.z+sz/sl*step)){dirX=sx/sl;dirZ=sz/sl}
- const nx=p.x+dirX*step,nz=p.z+dirZ*step;
- if(!segmentClear(p.x,p.z,nx,nz))return false;
- p.x=nx;p.z=nz;ud.groundScoreDirection={x:dirX,z:dirZ};agent.moveDir.set(dirX,0,dirZ);
- const angle=Math.atan2(dirX,dirZ),delta=Math.atan2(Math.sin(angle-root.rotation.y),Math.cos(angle-root.rotation.y));root.rotation.y+=Math.max(-dt*9,Math.min(dt*9,delta));return true;
+ const old=ud.groundScoreDirection||agent.moveDir||best,blend=1-Math.exp(-Math.max(0,dt)*8);
+ let dirX=old.x+(best.x-old.x)*blend,dirZ=old.z+(best.z-old.z)*blend,l=Math.hypot(dirX,dirZ)||1;dirX/=l;dirZ/=l;
+ if(!fpeMapSegmentClear(p.x,p.z,p.x+dirX*step,p.z+dirZ*step,.42)){dirX=best.x;dirZ=best.z}
+ if(!fpeMapSegmentClear(p.x,p.z,p.x+dirX*step,p.z+dirZ*step,.42))return false;
+ p.x+=dirX*step;p.z+=dirZ*step;ud.groundScoreDirection={x:dirX,z:dirZ};agent.moveDir.set(dirX,0,dirZ);
+ const yaw=Math.atan2(dirX,dirZ),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
+ root.rotation.y+=Math.max(-dt*9,Math.min(dt*9,delta));return true;
 }
 function groundScoreCellId(x,z){const ix=Math.floor((x-schoolScoreMinX)/SCHOOL_SCORE_CELL),iz=Math.floor((z-schoolScoreMinZ)/SCHOOL_SCORE_CELL);return ix<0||iz<0||ix>=schoolScoreCols||iz>=schoolScoreRows?-1:iz*schoolScoreCols+ix}
 function chooseTeacherTrailGoal(t){
@@ -798,12 +792,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
     alternatives.push({x:option.x,z:option.z,angle:Math.atan2(option.x*direct.z-option.z*direct.x,option.x*direct.x+option.z*direct.z),cameraClear:true});
    }
   }
-  for(let i=0;i<24;i++){
-   const angle=i*Math.PI/12;
-   const x=direct.x*Math.cos(angle)-direct.z*Math.sin(angle);
-   const z=direct.x*Math.sin(angle)+direct.z*Math.cos(angle);
-   alternatives.push({x,z,angle});
-  }
+  // Do not orbit/circle obstacles. Re-evaluate the projected screen gaps;
+  // direct pursuit remains the final collision-checked fallback.
+  alternatives.push({...direct,angle:0,directTarget:true});
   let fallback=null,best=-Infinity;
   const requestedStep=Math.max(.035,speed*frameDt);
   for(const candidate of alternatives){

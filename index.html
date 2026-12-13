@@ -934,7 +934,16 @@ function updateSurvivorCollecting(s,dt){
   const candidates=items.filter(it=>!s.unreachableItems.has(it))
    .map(it=>({it,d:(it.mesh.position.x-p.x)**2+(it.mesh.position.z-p.z)**2}))
    .sort((a,b)=>a.d-b.d);
-  s.collectTarget=candidates[0]?.it||null;
+  // Survivors rank pickups by their projected position: choose the nearest
+  // item visible through an open screen-space gap, not merely the nearest
+  // item through a desk or wall. Keep nearest-item fallback if none qualify.
+  if(candidates.length){
+   fpeGetNineSectionScreenSteering(s,candidates[0].it.mesh.position);
+   const inGap=candidates.filter(candidate=>fpeTargetIsInsideScreenGap(s,candidate.it.mesh.position));
+   const pool=inGap.length?inGap:candidates;
+   pool.sort((a,b)=>a.d-b.d);
+   s.collectTarget=pool[0]?.it||null;
+  }else s.collectTarget=null;
   if(s.collectTarget){s.collectApproach=findSurvivorItemApproach(s,s.collectTarget);s.collectRepathAt=elapsed+1.1;s.trailRoamGoal=null}
  }
  if(!s.collectTarget)return false;
@@ -973,7 +982,16 @@ function updateSurvivorWander(s,dt){
  const p=s.root.position;
  // Night threat response takes priority over collecting and roaming.
  let threat=null,threatD=Infinity;
- if(phaseTime>=DAY)for(const teacher of teachers){const d=Math.hypot(teacher.root.position.x-p.x,teacher.root.position.z-p.z);if(d<threatD){threatD=d;threat=teacher}}
+ if(phaseTime>=DAY){
+  const threats=teachers.map(teacher=>({teacher,d:Math.hypot(teacher.root.position.x-p.x,teacher.root.position.z-p.z)})).sort((a,b)=>a.d-b.d);
+  if(threats.length){
+   fpeGetNineSectionScreenSteering(s,threats[0].teacher.root.position);
+   const inGap=threats.filter(entry=>fpeTargetIsInsideScreenGap(s,entry.teacher.root.position));
+   const pool=inGap.length?inGap:threats;
+   pool.sort((a,b)=>a.d-b.d);
+   threat=pool[0]?.teacher||null;threatD=pool[0]?.d??Infinity;
+  }
+ }
  if(threat&&threatD<13){
   const tx=threat.root.position.x,tz=threat.root.position.z;
   if(!s.fleeTarget||s.fleeFrom!==threat.key||elapsed>=(s.fleeRepathAt||0)||Math.hypot(p.x-s.fleeTarget.x,p.z-s.fleeTarget.z)<1.8){

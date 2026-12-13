@@ -531,9 +531,16 @@ function fpeGetNineSectionScreenSteering(agent,target){
  // nearby obstacle bounds into a real 3x3 view; no scene render or raycast occurs.
  let camera=ud.navigationCamera;
  if(!camera){camera=new THREE.PerspectiveCamera(60,1.5,.05,42);ud.navigationCamera=camera;}
- camera.aspect=1.5;camera.near=.05;camera.far=42;camera.fov=60;
+ // Match the real viewport: PerspectiveCamera.fov is vertical, so its
+ // horizontal field of view changes with the screen aspect ratio.
+ camera.aspect=Math.max(.5,Math.min(3,innerWidth/Math.max(1,innerHeight)));camera.near=.05;camera.far=42;camera.fov=60;
  camera.position.set(p.x,p.y+1.25,p.z);
- camera.rotation.set(0,root.rotation.y+Math.PI,0);
+ // The sensor follows the last collision-validated travel vector, not the
+ // model's deliberately smoothed rotation. This prevents sensor lag from
+ // making the NPC steer using a view that points behind its actual movement.
+ const travel=ud.fpeVectorSteering;
+ const sensorHeading=travel&&Number.isFinite(travel.x)&&Number.isFinite(travel.z)&&Math.hypot(travel.x,travel.z)>.05?Math.atan2(travel.x,travel.z):root.rotation.y;
+ camera.rotation.set(0,sensorHeading+Math.PI,0);
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const entries=queryFPEGlobalObstacleMap(p.x,p.z,42);
  // Fixed perspective projection: obstacle detection and lane choice use screen coordinates only.
@@ -590,8 +597,11 @@ function fpeGetNineSectionScreenSteering(agent,target){
  // Navigation is horizontal, so combine the three vertical screen cells
  // into three steering lanes while retaining all nine cells as perception input.
  const targetAngle=Math.atan2(target.x-p.x,target.z-p.z);
- const relativeTarget=Math.atan2(Math.sin(targetAngle-root.rotation.y),Math.cos(targetAngle-root.rotation.y));
- const screenHalfAngle=THREE.MathUtils.degToRad(30); // fixed 60° camera; no adaptive FOV steering
+ const relativeTarget=Math.atan2(Math.sin(targetAngle-sensorHeading),Math.cos(targetAngle-sensorHeading));
+ // Convert vertical camera FOV to horizontal half-angle before mapping world
+ // bearings to normalized screen X. Using 30° here was incorrect at 1.5:1
+ // aspect and made the steering choose gaps at the wrong screen positions.
+ const screenHalfAngle=Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov*.5))*camera.aspect);
  const intervals=[...visibleBoxes.values()].map(v=>({min:v.left,max:v.right,nearest:v.nearest,area:v.area})).sort((a,b)=>a.min-b.min);
  const merged=[];
  for(const item of intervals){const last=merged[merged.length-1];if(last&&item.min<=last.max+.025){last.max=Math.max(last.max,item.max);last.nearest=Math.min(last.nearest,item.nearest);last.area=Math.max(last.area,item.area);}else merged.push({...item});}
@@ -600,7 +610,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
  if(1-cursor>.07)gaps.push({min:cursor,max:1});
  const recoveryActive=elapsed<(ud.navigationRecoveryUntil||0);
  const lanes=(gaps.length?gaps:[{min:-.12,max:.12}]).map((gap,index)=>{
-  const targetScreen=Math.tan(relativeTarget)/Math.tan(screenHalfAngle);
+  const targetScreen=THREE.MathUtils.clamp(Math.tan(relativeTarget)/Math.tan(screenHalfAngle),-1,1);
   const screenX=THREE.MathUtils.clamp(targetScreen,gap.min+.035,gap.max-.035);
   const offset=Math.atan(screenX*Math.tan(screenHalfAngle));
   const center=(gap.min+gap.max)*.5,gapWidth=gap.max-gap.min;

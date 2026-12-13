@@ -391,11 +391,18 @@ function fpeGetScreenSpaceSteering(agent,target){
  const probeDistance=Math.min(.9,Math.max(.42,targetDistance));
  const ranked=[];
 
- // Fixed screen-space steering samples; each is evaluated against the
- // individual projected obstacle silhouettes, then physically swept.
- for(let i=0;i<=32;i++){
-  const screenX=-.96+i*(1.92/32);
-  const yaw=heading+Math.atan(screenX*halfWidth);
+ // Each visible obstacle adds 5 degrees of steering arc, capped at 60.
+ // With no visible obstacles, keep a single direct-to-target candidate.
+ const arcObstacleCount=projected.length;
+ const arcDegrees=Math.min(60,arcObstacleCount*5);
+ const arcWidth=THREE.MathUtils.degToRad(arcDegrees);
+ const arcSamples=arcObstacleCount?Math.ceil(arcDegrees/5)*2+1:1;
+ ud.screenSteeringObstacleCount=arcObstacleCount;
+ ud.screenSteeringArcDegrees=arcDegrees;
+ for(let i=0;i<arcSamples;i++){
+  const t=arcSamples===1?0:(i/(arcSamples-1))*2-1;
+  const yaw=targetYaw+t*arcWidth;
+  const screenX=THREE.MathUtils.clamp(Math.tan(yaw-heading)/halfWidth,-1,1);
   const angularError=Math.abs(screenX-targetScreen);
   let obstacleCost=0,clearance=1.15;
   for(const obstacle of projected){

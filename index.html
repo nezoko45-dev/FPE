@@ -372,106 +372,32 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  return {moved:false,x:0,z:0,escaped:false};
 }
 
-function fpeGetScreenSpaceSteering(agent,target){
+function fpeCountPerspectiveCameraObjects(agent,target){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
- if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return [];
- // Use an agent-mounted perspective camera and score steering directions
- // directly in screen space. No obstacle merging or open-gap construction.
- let camera=ud.screenSteeringCamera;
- if(!camera){camera=new THREE.PerspectiveCamera(76,1.5,.1,40);ud.screenSteeringCamera=camera;}
+ if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)){ud.perspectiveObjectCount=0;return 0;}
+ let camera=ud.navigationPerspectiveCamera;
+ if(!camera){camera=new THREE.PerspectiveCamera(76,1.5,.1,40);ud.navigationPerspectiveCamera=camera;}
  camera.aspect=1.5;camera.fov=76;camera.near=.1;camera.far=40;
- const heading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
- camera.position.set(p.x,p.y+1.35,p.z);
- camera.rotation.set(-.08,heading+Math.PI,0,'YXZ');
- camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
- const tanHalf=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5));
- const halfWidth=tanHalf*camera.aspect;
  const targetYaw=Math.atan2(target.x-p.x,target.z-p.z);
- const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
- const targetScreen=THREE.MathUtils.clamp(Math.tan(THREE.MathUtils.clamp(targetDelta,-1.42,1.42))/halfWidth,-1,1);
- const projected=[];
- // Project each registered map obstacle as a single world-space center point.
- // The spatial map supplies the real wall/furniture footprints; we do not
- // construct projected rectangles, silhouettes, or merged screen-space gaps.
- for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,18)){
+ camera.position.set(p.x,p.y+1.35,p.z);
+ camera.rotation.set(-.08,targetYaw+Math.PI,0,'YXZ');
+ camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ const projectedPoint=new THREE.Vector3();
+ let count=0;
+ // The perspective camera is used only to count obstacle objects inside its
+ // view. It does not score screen positions or steer toward screen-space gaps.
+ for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,24)){
   const b=entry.box,c=entry.contour;
-  if(!b?.min||!b?.max||!c)continue;
-  const worldX=(c.minX+c.maxX)*.5,worldZ=(c.minZ+c.maxZ)*.5;
-  const worldY=Math.max(.7,Math.min(2.1,(b.min.y+b.max.y)*.5));
-  const local=camera.worldToLocal(new THREE.Vector3(worldX,worldY,worldZ));
-  const depth=-local.z;
-  if(depth<=.12||depth>18)continue;
-  const screenX=local.x/(depth*halfWidth);
-  const screenY=local.y/(depth*tanHalf);
-  if(screenX< -1.25||screenX>1.25||screenY< -1.25||screenY>1.25)continue;
-  projected.push({x:screenX,y:screenY,depth});
+  if(!b?.min||!b?.max||!c||b.min.y>2.05||b.max.y<.05)continue;
+  projectedPoint.set((c.minX+c.maxX)*.5,Math.max(.7,Math.min(2.1,(b.min.y+b.max.y)*.5)),(c.minZ+c.maxZ)*.5);
+  projectedPoint.project(camera);
+  if(projectedPoint.z< -1||projectedPoint.z>1)continue;
+  if(projectedPoint.x< -1||projectedPoint.x>1||projectedPoint.y< -1||projectedPoint.y>1)continue;
+  count++;
  }
- const targetDistance=Math.hypot(target.x-p.x,target.z-p.z);
- // Read the actual school map farther ahead than the immediate movement step.
- // Door openings are represented by missing wall segments in the obstacle map,
- // so a candidate is useful only when its projected lane is physically connected.
- const mapLookahead=Math.min(3.6,Math.max(1.6,targetDistance));
- const probeDistance=Math.min(.9,Math.max(.42,targetDistance));
- const ranked=[];
-
- // Each currently visible obstacle adds 5 degrees of steering arc, with no cap.
- // The count is rebuilt from the current screen every frame; no visible obstacles means a 0-degree arc and direct pursuit.
- const arcObstacleCount=projected.length;
- const arcDegrees=arcObstacleCount*5;
- const arcWidth=THREE.MathUtils.degToRad(arcDegrees);
- const arcSamples=arcObstacleCount?Math.ceil(arcDegrees/5)*2+1:1;
- ud.screenSteeringObstacleCount=arcObstacleCount;
- ud.screenSteeringArcDegrees=arcDegrees;
- for(let i=0;i<arcSamples;i++){
-  const t=arcSamples===1?0:(i/(arcSamples-1))*2-1;
-  const yaw=targetYaw+t*arcWidth;
-  const screenX=THREE.MathUtils.clamp(Math.tan(yaw-heading)/halfWidth,-1,1);
-  const angularError=Math.abs(screenX-targetScreen);
-  let obstacleCost=0,clearance=1.15;
-  for(const obstacle of projected){
-   // Measure the distance from the obstacle's projected point to this
-   // candidate's screen-space ray from the camera center.
-   const denom=screenX*screenX+1;
-   const t=THREE.MathUtils.clamp((obstacle.x*screenX+obstacle.y*.12)/denom,0,1);
-   const rayX=screenX*t,rayY=.12*t;
-   const screenDistance=Math.hypot(obstacle.x-rayX,obstacle.y-rayY);
-   const margin=.045+Math.min(.20,.9/Math.max(1,obstacle.depth));
-   clearance=Math.min(clearance,Math.max(0,screenDistance-margin));
-   if(screenDistance<margin){
-    const proximity=1-screenDistance/margin;
-    obstacleCost+=proximity*(obstacle.depth<5?2.8:obstacle.depth<10?1.8:1.0);
-   }
-  }
-  const score=angularError*2.2+obstacleCost-clearance*.035+Math.abs(screenX)*.002;
-  ranked.push({x:Math.sin(yaw),z:Math.cos(yaw),heading:yaw,screenX,score,angularError,obstacleCost,clearance,probeDistance});
- }
- ranked.sort((a,b)=>a.score-b.score);
- let validatedCount=0,collisionRejected=0,alignmentRejected=0,best=null;
- for(const candidate of ranked){
-  // Long-range map test distinguishes a real doorway/corridor from empty
-  // screen space. The wall map has gaps where doorways actually exist.
-  const mapClear=fpeMapSegmentClear(p.x,p.z,p.x+candidate.x*mapLookahead,p.z+candidate.z*mapLookahead,.42);
-  if(!mapClear){collisionRejected++;continue;}
-  // Separately validate a short physical step so immediate collision remains authoritative.
-  const probe=fpeCollisionSafeStep(agent,candidate.x,candidate.z,probeDistance);
-  if(!probe.moved){collisionRejected++;continue;}
-  const len=Math.hypot(probe.x,probe.z)||1;
-  const alignment=(probe.x/len)*candidate.x+(probe.z/len)*candidate.z;
-  if(alignment<.72||len<probeDistance*.28){alignmentRejected++;continue;}
-  validatedCount++;
-  const actualX=probe.x/len,actualZ=probe.z/len;
-  const progress=actualX*Math.sin(targetYaw)+actualZ*Math.cos(targetYaw);
-  const mapProgress=Math.min(1,mapLookahead/Math.max(targetDistance,.01));
-  const validated={...candidate,validatedDirection:{x:actualX,z:actualZ},validatedDistance:len,progress,mapClear:true,mapLookahead};
-  const validatedScore=candidate.score-progress*.045-mapProgress*.08;
-  if(!best||validatedScore<best.validatedScore)best={...validated,validatedScore};
- }
- ud.screenCandidateCount=ranked.length;ud.screenValidatedCandidateCount=validatedCount;ud.screenMapLookahead=mapLookahead;ud.screenMapValidatedCount=validatedCount;
- ud.screenCollisionRejected=collisionRejected;ud.screenAlignmentRejected=alignmentRejected;
- ud.screenProjectedObstacles=projected.length;ud.screenMergedObstacleIntervals=[];
- ud.screenOpenGaps=ranked.map(v=>({screenX:v.screenX,score:v.score,obstacleCost:v.obstacleCost,clearance:v.clearance}));
- ud.screenChosenGap=best;ud.screenTargetPosition=targetScreen;ud.screenDepthLayer=null;
- return best?[best]:[];
+ ud.perspectiveObjectCount=count;
+ ud.screenProjectedObstacles=count;
+ return count;
 }
 
 function fpeMainNavigationRayClear(agent,dirX,dirZ,distance,radius=.58){
@@ -500,8 +426,6 @@ function fpeMainRaycastAlternate(agent,baseYaw,maxStep){
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
- // Fixed per-frame movement: do not wait for or scale by wall-clock dt.
- // One movement tick is applied immediately on every rendered frame (60 Hz reference).
  const frameDt=1/60;
  const movementDt=Number.isFinite(dt)?THREE.MathUtils.clamp(dt,0,.05):frameDt;
  const isSurvivor=!!agent.isSurvivor;
@@ -509,83 +433,55 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;
- const options=fpeGetScreenSpaceSteering(agent,target),chosen=options[0];
- let desired=chosen?.validatedDirection|| (chosen?{x:chosen.x,z:chosen.z}:null);
- // Match the strong recovery stride during ordinary travel too; the swept
- // collision validator still rejects any step that crosses a solid obstacle.
  const maxStep=Math.min(speed*(isSurvivor?movementDt:frameDt),distance);
  const targetYaw=Math.atan2(dx,dz);
- {
-  const prefix=isSurvivor?'survivor':'main';
-  const count=ud.screenProjectedObstacles||0;
-  const timerKey=prefix+'SteeringTimer',encounterKey=prefix+'SteeringEncounter',lastCountKey=prefix+'SteeringLastCount',lockXKey=prefix+'SteeringLockedX',lockZKey=prefix+'SteeringLockedZ';
-  let timer=Math.max(0,(ud[timerKey]||0)-frameDt);
-  if(count===0){ud[encounterKey]=false;ud[lockXKey]=null;ud[lockZKey]=null;ud[lastCountKey]=0;timer=0;}
-  else if(!ud[encounterKey]){ud[encounterKey]=true;ud[lastCountKey]=count;timer=count*.24;}
-  else if(count>(ud[lastCountKey]||0)){timer+=(count-(ud[lastCountKey]||0))*.24;ud[lastCountKey]=count;}
-  ud[timerKey]=timer;
-  if(ud[encounterKey]&&timer>0&&Number.isFinite(ud[lockXKey])){
-   if(fpeMainNavigationRayClear(agent,ud[lockXKey],ud[lockZKey],Math.max(maxStep,.9))){
-    const locked=fpeCollisionSafeStep(agent,ud[lockXKey],ud[lockZKey],maxStep);
-    if(locked.moved)desired={x:locked.x,z:locked.z};else{ud[lockXKey]=null;ud[lockZKey]=null;const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);if(alternate){desired={x:alternate.x,z:alternate.z};ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}else{ud.navigationMode='locked-detour-reselect';}}
+ let desired={x:Math.sin(targetYaw),z:Math.cos(targetYaw)};
+ const count=fpeCountPerspectiveCameraObjects(agent,target);
+ const prefix=isSurvivor?'survivor':'main';
+ const timerKey=prefix+'SteeringTimer',encounterKey=prefix+'SteeringEncounter',lastCountKey=prefix+'SteeringLastCount',lockXKey=prefix+'SteeringLockedX',lockZKey=prefix+'SteeringLockedZ';
+ let timer=Math.max(0,(ud[timerKey]||0)-frameDt);
+ if(count===0){
+  ud[encounterKey]=false;ud[lockXKey]=null;ud[lockZKey]=null;ud[lastCountKey]=0;timer=0;
+ }else if(!ud[encounterKey]){
+  ud[encounterKey]=true;ud[lastCountKey]=count;timer=count*.24;
+ }else if(count>(ud[lastCountKey]||0)){
+  timer+=(count-(ud[lastCountKey]||0))*.24;ud[lastCountKey]=count;
+ }
+ ud[timerKey]=timer;
+ if(count>0&&timer>0){
+  let lockValid=Number.isFinite(ud[lockXKey])&&Number.isFinite(ud[lockZKey]);
+  if(lockValid&&!fpeMainNavigationRayClear(agent,ud[lockXKey],ud[lockZKey],Math.max(maxStep,.9)))lockValid=false;
+  if(lockValid){
+   const locked=fpeCollisionSafeStep(agent,ud[lockXKey],ud[lockZKey],maxStep);
+   if(locked.moved)desired={x:locked.x,z:locked.z};
+   else lockValid=false;
+  }
+  if(!lockValid){
+   ud[lockXKey]=null;ud[lockZKey]=null;
+   // Navigation raycasts, not screen-space steering, choose a clear alternate.
+   if(fpeMainNavigationRayClear(agent,desired.x,desired.z,Math.max(maxStep,.9))){
+    ud[lockXKey]=desired.x;ud[lockZKey]=desired.z;
    }else{
-    ud[lockXKey]=null;ud[lockZKey]=null;
     const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);
-    if(alternate){desired={x:alternate.x,z:alternate.z};ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}
+    if(alternate){desired={x:alternate.dirX,z:alternate.dirZ};ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}
    }
   }
-  if(ud[encounterKey]&&timer>0&&!Number.isFinite(ud[lockXKey])){
-   // Even when screen-space validation finds no candidate, probe from the
-   // target bearing and let the navigation rays select a real escape lane.
-   const base=desired||{x:Math.sin(targetYaw),z:Math.cos(targetYaw)};
-   const len=Math.hypot(base.x,base.z)||1,rx=base.x/len,rz=base.z/len;
-   if(fpeMainNavigationRayClear(agent,rx,rz,Math.max(maxStep,.9))){ud[lockXKey]=rx;ud[lockZKey]=rz;desired={x:rx,z:rz};}
-   else{const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);if(alternate){desired={x:alternate.x,z:alternate.z};ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}}
-  }
-  if(ud[encounterKey]&&timer<=0){
-   ud[lockXKey]=null;ud[lockZKey]=null;
-   const direct=fpeCollisionSafeStep(agent,Math.sin(targetYaw),Math.cos(targetYaw),maxStep);
-   if(direct.moved)desired={x:direct.x,z:direct.z};else desired=null;
+ }
+ if(count>0&&timer<=0){
+  ud[lockXKey]=null;ud[lockZKey]=null;
+ }
+ let probe=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep);
+ if(!probe.moved){
+  const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);
+  if(alternate){
+   desired={x:alternate.dirX,z:alternate.dirZ};
+   if(count>0&&timer>0){ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}
+   probe=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep);
   }
  }
- /* legacy main-only steering block removed */ 
- if(false){
-  let timer=Math.max(0,(ud.mainSteeringTimer||0)-frameDt);
-  if(count===0){ud.mainSteeringEncounter=false;ud.mainSteeringLockedX=null;ud.mainSteeringLockedZ=null;ud.mainSteeringLastCount=0;timer=0;}
-  else if(!ud.mainSteeringEncounter){ud.mainSteeringEncounter=true;ud.mainSteeringLastCount=count;timer=count*.24;}
-  else if(count>(ud.mainSteeringLastCount||0)&&Number.isFinite(ud.mainSteeringLockedX)){timer+=(count-(ud.mainSteeringLastCount||0))*.24;ud.mainSteeringLastCount=count;}
-  ud.mainSteeringTimer=timer;
-  if(ud.mainSteeringEncounter&&timer>0&&Number.isFinite(ud.mainSteeringLockedX)){
-   if(fpeMainNavigationRayClear(agent,ud.mainSteeringLockedX,ud.mainSteeringLockedZ,Math.max(maxStep,.9))){
-    const locked=fpeCollisionSafeStep(agent,ud.mainSteeringLockedX,ud.mainSteeringLockedZ,maxStep);
-    if(locked.moved)desired={x:locked.x,z:locked.z};else{ud.navigationMode='locked-detour-blocked';return false;}
-   }else{ud.mainSteeringLockedX=null;ud.mainSteeringLockedZ=null;ud.mainSteeringMode='ray-blocked-reselect';const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);desired=alternate?{x:alternate.x,z:alternate.z}:null;if(alternate){ud.mainSteeringLockedX=alternate.dirX;ud.mainSteeringLockedZ=alternate.dirZ;}}
-  }
-  if(ud.mainSteeringEncounter&&timer>0&&!Number.isFinite(ud.mainSteeringLockedX)&&desired){
-   const len=Math.hypot(desired.x,desired.z)||1,rx=desired.x/len,rz=desired.z/len;
-   if(fpeMainNavigationRayClear(agent,rx,rz,Math.max(maxStep,.9))){ud.mainSteeringLockedX=rx;ud.mainSteeringLockedZ=rz;ud.mainSteeringMode='locked-detour';}
-   else{ud.navigationMode='ray-blocked-reselect';const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);desired=alternate?{x:alternate.x,z:alternate.z}:null;if(alternate){ud.mainSteeringLockedX=alternate.dirX;ud.mainSteeringLockedZ=alternate.dirZ;}}
-  }else if(ud.mainSteeringEncounter&&timer<=0){
-   ud.mainSteeringLockedX=null;ud.mainSteeringLockedZ=null;
-   const direct=fpeCollisionSafeStep(agent,Math.sin(targetYaw),Math.cos(targetYaw),maxStep);
-   if(direct.moved)desired={x:direct.x,z:direct.z};else desired=null;
-   ud.mainSteeringMode='direct-chase';
-  }
- }
- // Gap candidates are the normal steering system. Do not switch to
- // recovery just because this frame has no accepted candidate; first confirm
- // that the NPC has actually stopped making progress.
- const recoveryDelay=.85;
- if(!desired){
+ if(!probe.moved){
   ud.gapStuckTime=(ud.gapStuckTime||0)+frameDt;
-  if(ud.gapStuckTime<recoveryDelay){
-   ud.navigationMode='searching-screen-space-directions';ud.lastCollisionAlignment=-1;return false;
-  }
- }else{
-  ud.gapStuckTime=0;
- }
- if(!desired){
-  // Recovery fan is permitted only after sustained lack of movement.
+  if(ud.gapStuckTime<.85){ud.navigationMode='raycast-no-clear-step';ud.lastCollisionAlignment=-1;return false;}
   let fallback=null,bestScore=-Infinity;
   for(const degrees of [0,15,-15,30,-30,45,-45,60,-60,80,-80,105,-105,135,-135,165,-165]){
    const yaw=targetYaw+THREE.MathUtils.degToRad(degrees);
@@ -598,19 +494,18 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
    const score=progress+persistence-Math.abs(degrees)*.00015;
    if(score>bestScore){bestScore=score;fallback={x:vx,z:vz};}
   }
-  desired=fallback;
- }
- if(!desired){ud.navigationMode='stuck-no-clear-step';ud.lastCollisionAlignment=-1;return false;}
+  if(!fallback){ud.navigationMode='stuck-no-clear-step';ud.lastCollisionAlignment=-1;return false;}
+  desired=fallback;probe=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep);
+  if(!probe.moved){ud.navigationMode='stuck-recovery-blocked';ud.lastCollisionAlignment=-1;return false;}
+ }else ud.gapStuckTime=0;
  const desiredYaw=Math.atan2(desired.x,desired.z);
  const currentHeading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
  const turnRate=10;
  const delta=Math.atan2(Math.sin(desiredYaw-currentHeading),Math.cos(desiredYaw-currentHeading));
  const heading=currentHeading+THREE.MathUtils.clamp(delta,-turnRate*frameDt,turnRate*frameDt);
- let probe=fpeCollisionSafeStep(agent,Math.sin(heading),Math.cos(heading),maxStep);
+ probe=fpeCollisionSafeStep(agent,Math.sin(heading),Math.cos(heading),maxStep);
  let len=Math.hypot(probe.x,probe.z)||1;
  let alignment=probe.moved?(probe.x/len)*desired.x+(probe.z/len)*desired.z:-1;
- // If turn smoothing would leave the chosen opening, use the already
- // collision-validated gap direction instead of steering toward the target.
  if(!probe.moved||alignment<.72){
   probe=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep);
   len=Math.hypot(probe.x,probe.z)||1;
@@ -618,7 +513,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  }
  if(!probe.moved||alignment<.72){
   ud.gapStuckTime=(ud.gapStuckTime||0)+frameDt;
-  ud.navigationMode=ud.gapStuckTime>=recoveryDelay?'stuck-recovery-blocked':'gap-blocked-by-collision';
+  ud.navigationMode=ud.gapStuckTime>=.85?'stuck-recovery-blocked':'raycast-blocked-by-collision';
   ud.lastCollisionAlignment=alignment;return false;
  }
  ud.gapStuckTime=0;
@@ -627,7 +522,8 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  ud.gapHeading=actualHeading;ud.gapTravelDirection={x:actualX,z:actualZ};
  root.rotation.y=actualHeading;if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
  ud.fpeVectorSteering={x:actualX,z:actualZ};ud.lastCollisionAlignment=alignment;
- ud.navigationMode=chosen?'map-aware-perspective-screen-space':'collision-validated-gap-recovery';ud.screenChosenGap=chosen||null;ud.lastScreenGap=chosen||null;
+ ud.navigationMode=count>0?'perspective-object-count-raycast-lock':'direct-raycast-chase';
+ ud.screenChosenGap=null;ud.lastScreenGap=null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
 }

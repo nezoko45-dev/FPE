@@ -442,7 +442,7 @@ function fpeGetMergedScreenGaps(agent,target){
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
  const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.1)):0;
- speed=(Number.isFinite(speed)&&speed>0?speed:1.5)*2.5;
+ speed=(Number.isFinite(speed)&&speed>0?speed:1.5)*5;
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;

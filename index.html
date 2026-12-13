@@ -389,7 +389,7 @@ function fpeGetMergedScreenGaps(agent,target){
   const probe=fpeCollisionSafeStep(agent,dirX,dirZ,probeDistance);
   const probeLength=Math.hypot(probe.x,probe.z)||1;
   const alignment=probe.moved?(probe.x/probeLength)*dirX+(probe.z/probeLength)*dirZ:-1;
-  if(!probe.moved||alignment<.72||probeLength<probeDistance*.35)continue;
+  if(!probe.moved||alignment<.05||probeLength<probeDistance*.25)continue;
   const width=gap.max-gap.min,score=Math.abs(screenX-THREE.MathUtils.clamp(targetScreen,-.95,.95))-width*.16+Math.abs(screenX)*.025;
   if(score<bestScore){bestScore=score;best={x:dirX,z:dirZ,heading:yaw,screenX,width,score,probeDistance};}
  }
@@ -410,10 +410,14 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const dirX=Math.sin(nextHeading),dirZ=Math.cos(nextHeading),step=Math.min(speed*frameDt,distance,.22);
  const result=fpeCollisionSafeStep(agent,dirX,dirZ,step),length=Math.hypot(result.x,result.z)||1;
  const alignment=result.moved?(result.x/length)*dirX+(result.z/length)*dirZ:-1;
- if(!result.moved||alignment<.72){ud.navigationMode='selected-gap-step-blocked';return false;}
- root.position.x+=result.x;root.position.z+=result.z;ud.gapHeading=nextHeading;ud.gapTravelDirection={x:dirX,z:dirZ};
- root.rotation.y=nextHeading;if(agent.moveDir?.set)agent.moveDir.set(dirX,0,dirZ);
- ud.fpeVectorSteering={x:dirX,z:dirZ};ud.navigationMode='merged-screen-gap-steering';ud.lastScreenGap=chosen;
+ // A clear side-step is still a valid move through the selected screen gap.
+ // Rejecting anything beyond 44 degrees made every wall-side escape freeze.
+ if(!result.moved||alignment<.05){ud.navigationMode='selected-gap-step-blocked';ud.lastCollisionAlignment=alignment;return false;}
+ root.position.x+=result.x;root.position.z+=result.z;
+ const actualHeading=Math.atan2(result.x,result.z),actualX=result.x/length,actualZ=result.z/length;
+ ud.gapHeading=actualHeading;ud.gapTravelDirection={x:actualX,z:actualZ};
+ root.rotation.y=actualHeading;if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
+ ud.fpeVectorSteering={x:actualX,z:actualZ};ud.lastCollisionAlignment=alignment;ud.navigationMode='merged-screen-gap-steering';ud.lastScreenGap=chosen;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}

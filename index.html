@@ -350,21 +350,29 @@ function fpeGetMergedScreenGaps(agent,target){
  const targetYaw=Math.atan2(target.x-p.x,target.z-p.z);
  const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
  const targetScreen=THREE.MathUtils.clamp(Math.tan(THREE.MathUtils.clamp(targetDelta,-1.42,1.42))/Math.tan(horizontalHalf),-1,1);
- const entries=queryFPEGlobalObstacleMap(p.x,p.z,20),blocked=[];
- const corners=[[-1,-1,-1],[-1,-1,1],[-1,1,-1],[-1,1,1],[1,-1,-1],[1,-1,1],[1,1,-1],[1,1,1]];
- for(const entry of entries){
-  const b=entry.box;if(!b?.min||!b?.max)continue;
+ // Use the generated school MAP's spatial index as the sole projection source.
+ // Each entry is a real solid map bound registered by box()/wallBox(); its
+ // contour supplies the map footprint while the Box3 supplies its vertical span.
+ const mapEntries=queryFPEGlobalObstacleMap(p.x,p.z,20),blocked=[];
+ for(const entry of mapEntries){
+  const b=entry.box,c=entry.contour;if(!b?.min||!b?.max||!c)continue;
+  const corners=[
+   [c.minX,b.min.y,c.minZ],[c.minX,b.min.y,c.maxZ],
+   [c.maxX,b.min.y,c.minZ],[c.maxX,b.min.y,c.maxZ],
+   [c.minX,b.max.y,c.minZ],[c.minX,b.max.y,c.maxZ],
+   [c.maxX,b.max.y,c.minZ],[c.maxX,b.max.y,c.maxZ]
+  ];
   let left=Infinity,right=-Infinity,nearDepth=Infinity;
-  for(const [sx,sy,sz] of corners){
-   const v=camera.worldToLocal(new THREE.Vector3(sx<0?b.min.x:b.max.x,sy<0?b.min.y:b.max.y,sz<0?b.min.z:b.max.z));
+  for(const [x,y,z] of corners){
+   const v=camera.worldToLocal(new THREE.Vector3(x,y,z));
    const depth=-v.z;if(depth<=.12)continue;
    const screen=v.x/(depth*tanHalf*camera.aspect);
    left=Math.min(left,screen);right=Math.max(right,screen);nearDepth=Math.min(nearDepth,depth);
   }
   if(Number.isFinite(left)&&right>=-1&&left<=1&&nearDepth<=20){
-   // Every visible obstacle contributes to one shared blocked silhouette,
-   // regardless of depth. Only the uncovered intervals remain as gaps.
-   blocked.push({min:THREE.MathUtils.clamp(left,-1,1),max:THREE.MathUtils.clamp(right,-1,1)});
+   // Merge every projected solid map footprint into one blocked silhouette.
+   // Doorways and corridors survive only as the uncovered screen-space gaps.
+   blocked.push({min:THREE.MathUtils.clamp(left,-1,1),max:THREE.MathUtils.clamp(right,-1,1),mapEntry:entry});
   }
  }
  blocked.sort((a,b)=>a.min-b.min);

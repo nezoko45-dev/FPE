@@ -298,7 +298,20 @@ function steerGroundScores(agent,target,dt,speed){
  root.rotation.y+=Math.max(-dt*9,Math.min(dt*9,delta));return true;
 }
 function groundScoreCellId(x,z){const ix=Math.floor((x-schoolScoreMinX)/SCHOOL_SCORE_CELL),iz=Math.floor((z-schoolScoreMinZ)/SCHOOL_SCORE_CELL);return ix<0||iz<0||ix>=schoolScoreCols||iz>=schoolScoreRows?-1:iz*schoolScoreCols+ix}
-function chooseTeacherTrailGoal(t){const p=t.root.position,a=Math.random()*Math.PI*2,d=8+Math.random()*18;return new THREE.Vector3(p.x+Math.cos(a)*d,0,p.z+Math.sin(a)*d);}
+function chooseFPEWanderPoint(agent,minDistance,maxDistance){
+ const p=agent.root.position;
+ for(let attempt=0;attempt<24;attempt++){
+  const a=Math.random()*Math.PI*2,d=minDistance+Math.random()*(maxDistance-minDistance);
+  const candidate=findOpenSchoolPoint(p.x+Math.cos(a)*d,p.z+Math.sin(a)*d,3.5);
+  const distance=Math.hypot(candidate.x-p.x,candidate.z-p.z);
+  if(distance>=minDistance*.55&&distance<=maxDistance+3&&teacherGroundScore(candidate.x,candidate.z,.48)===1)return candidate;
+ }
+ // Keep the current position as a safe last resort; never assign a roam goal
+ // inside a desk, wall, or other registered solid footprint.
+ return new THREE.Vector3(p.x,0,p.z);
+}
+function chooseTeacherTrailGoal(t){return chooseFPEWanderPoint(t,8,18);}
+
 function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1,baseX=dirX/len,baseZ=dirZ/len;
  const startingOverlapped=fpeAgentCollides(new THREE.Vector3(p.x,0,p.z));
@@ -516,10 +529,12 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){
  const p=t.root.position;let goal=t.trailRoamGoal;
- if(!goal||Math.hypot(goal.x-p.x,goal.z-p.z)<.8||elapsed>(t.trailRoamUntil||0)||elapsed-(t.trailRoamAt||0)>4&&t.trailRoamProgress&&Math.hypot(p.x-t.trailRoamProgress.x,p.z-t.trailRoamProgress.z)<.2){
+ const progress=t.trailRoamProgress;
+ const stalled=progress&&elapsed-(t.trailRoamAt||0)>1.2&&Math.hypot(p.x-progress.x,p.z-progress.z)<.16;
+ if(!goal||Math.hypot(goal.x-p.x,goal.z-p.z)<.8||elapsed>(t.trailRoamUntil||0)||stalled){
   goal=chooseTeacherTrailGoal(t);t.trailRoamGoal=goal;t.trailRoamUntil=elapsed+6+Math.random()*7;t.trailRoamAt=elapsed;t.trailRoamProgress=p.clone();
  }
- if(Math.hypot(p.x-t.trailRoamProgress.x,p.z-t.trailRoamProgress.z)>.2){t.trailRoamProgress=p.clone();t.trailRoamAt=elapsed}
+ if(!t.trailRoamProgress||Math.hypot(p.x-t.trailRoamProgress.x,p.z-t.trailRoamProgress.z)>.16){t.trailRoamProgress=p.clone();t.trailRoamAt=elapsed}
  return moveTeacherSensor(t,goal,dt,t.speed);
 }
 function stepTeacher(t,dt){
@@ -610,7 +625,7 @@ function updateSurvivorCollecting(s,dt){
  s.unreachableItems.set(collectItem,elapsed+2);s.collectFailedAt=0;s.collectTarget=null;s.collectApproach=null;
  return false;
 }
-function chooseSurvivorTrailGoal(s){const p=s.root.position,a=Math.random()*Math.PI*2,d=5+Math.random()*14;return {x:p.x+Math.cos(a)*d,y:0,z:p.z+Math.sin(a)*d};}
+function chooseSurvivorTrailGoal(s){const p=chooseFPEWanderPoint(s,5,14);return {x:p.x,y:0,z:p.z};}
 function updateSurvivorWander(s,dt){
  const p=s.root.position;
  // Night threat response takes priority over collecting and roaming.
@@ -634,9 +649,11 @@ function updateSurvivorWander(s,dt){
   return;
  }
  s.fleeTarget=null;s.fleeFrom=null; if(updateSurvivorCollecting(s,dt))return;
- if(!s.wanderTarget||Math.hypot(p.x-s.wanderTarget.x,p.z-s.wanderTarget.z)<.65||elapsed>(s.wanderUntil||0)){
-  s.wanderTarget=chooseSurvivorTrailGoal(s);s.wanderUntil=elapsed+7+Math.random()*7;
+ const wanderStalled=s.wanderProgress&&elapsed-(s.wanderProgressAt||0)>1.2&&Math.hypot(p.x-s.wanderProgress.x,p.z-s.wanderProgress.z)<.16;
+ if(!s.wanderTarget||Math.hypot(p.x-s.wanderTarget.x,p.z-s.wanderTarget.z)<.65||elapsed>(s.wanderUntil||0)||wanderStalled){
+  s.wanderTarget=chooseSurvivorTrailGoal(s);s.wanderUntil=elapsed+7+Math.random()*7;s.wanderProgress=p.clone();s.wanderProgressAt=elapsed;
  }
+ if(!s.wanderProgress||Math.hypot(p.x-s.wanderProgress.x,p.z-s.wanderProgress.z)>.16){s.wanderProgress=p.clone();s.wanderProgressAt=elapsed}
  let moved=false;
  if(s.wanderTarget)moved=moveSurvivorTrail(s,s.wanderTarget,dt,1.35);
  else{ s.wanderTarget=null; }

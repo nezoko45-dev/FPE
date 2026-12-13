@@ -449,10 +449,21 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const options=fpeGetMergedScreenGaps(agent,target),chosen=options[0];
  const maxStep=Math.min(speed*frameDt,distance,.18);
  const targetYaw=Math.atan2(dx,dz);
- // A completely occluded projection must not freeze an NPC. Treat the
- // collision-checked angular fan as a search for the next physically open gap.
+ // Gap candidates are the normal steering system. Do not switch to
+ // recovery just because this frame has no accepted candidate; first confirm
+ // that the NPC has actually stopped making progress.
  let desired=chosen?.validatedDirection|| (chosen?{x:chosen.x,z:chosen.z}:null);
+ const recoveryDelay=.85;
  if(!desired){
+  ud.gapStuckTime=(ud.gapStuckTime||0)+frameDt;
+  if(ud.gapStuckTime<recoveryDelay){
+   ud.navigationMode='searching-screen-gaps';ud.lastCollisionAlignment=-1;return false;
+  }
+ }else{
+  ud.gapStuckTime=0;
+ }
+ if(!desired){
+  // Recovery fan is permitted only after sustained lack of movement.
   let fallback=null,bestScore=-Infinity;
   for(const degrees of [0,15,-15,30,-30,45,-45,60,-60,80,-80,105,-105,135,-135,165,-165]){
    const yaw=targetYaw+THREE.MathUtils.degToRad(degrees);
@@ -467,7 +478,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   }
   desired=fallback;
  }
- if(!desired){ud.navigationMode='collision-blocked';ud.lastCollisionAlignment=-1;return false;}
+ if(!desired){ud.navigationMode='stuck-no-clear-step';ud.lastCollisionAlignment=-1;return false;}
  const desiredYaw=Math.atan2(desired.x,desired.z);
  const currentHeading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
  const turnRate=10;
@@ -483,7 +494,12 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   len=Math.hypot(probe.x,probe.z)||1;
   alignment=probe.moved?(probe.x/len)*desired.x+(probe.z/len)*desired.z:-1;
  }
- if(!probe.moved||alignment<.72){ud.navigationMode='gap-blocked-by-collision';ud.lastCollisionAlignment=alignment;return false;}
+ if(!probe.moved||alignment<.72){
+  ud.gapStuckTime=(ud.gapStuckTime||0)+frameDt;
+  ud.navigationMode=ud.gapStuckTime>=recoveryDelay?'stuck-recovery-blocked':'gap-blocked-by-collision';
+  ud.lastCollisionAlignment=alignment;return false;
+ }
+ ud.gapStuckTime=0;
  root.position.x+=probe.x;root.position.z+=probe.z;
  const actualX=probe.x/len,actualZ=probe.z/len,actualHeading=Math.atan2(actualX,actualZ);
  ud.gapHeading=actualHeading;ud.gapTravelDirection={x:actualX,z:actualZ};

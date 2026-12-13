@@ -688,20 +688,11 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  }else if(!visibleBoxes.length)ud.fpeFovSteeringHold=null;
  const tryOptions=list=>{
   for(const option of list){
-   // Reject a lane that is only clear for this frame but runs straight into
-   // a desk or wall immediately afterward. Check a short forward corridor
-   // against real world bounds before accepting its screen-space gap.
-   const optionLength=Math.hypot(option.x,option.z)||1;
-   const lookAhead=Math.max(1.15,Math.min(2.1,speed*frameDt+1.0));
-   if(!fpeMapSegmentClear(p.x,p.z,p.x+option.x/optionLength*lookAhead,p.z+option.z/optionLength*lookAhead,.46))continue;
+   // Validate the immediate displacement, not an arbitrary long corridor.
+   // Long look-ahead rejection made NPCs freeze beside every desk: a valid
+   // detour often begins with a short sideways/diagonal step.
    const candidateStep=fpeCollisionSafeStep(agent,option.x,option.z,speed*frameDt);
    if(!candidateStep.moved)continue;
-   const requestedLen=Math.hypot(option.x,option.z)||1;
-   const movedLen=Math.hypot(candidateStep.x,candidateStep.z)||1;
-   const alignment=(candidateStep.x/movedLen)*(option.x/requestedLen)+(candidateStep.z/movedLen)*(option.z/requestedLen);
-   // Axis sliding can move along a wall while the locked heading still points
-   // into it. Do not treat that scrape as a successful locked direction.
-   if(alignment<.82)continue;
    steering=option;step=candidateStep;return true;
   }
   return false;
@@ -744,14 +735,15 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   let fallback=null,best=-Infinity;
   const requestedStep=Math.max(.035,speed*frameDt);
   for(const candidate of alternatives){
-   const lengthToCheck=Math.max(1.05,Math.min(1.8,requestedStep+1.0));
-   if(!fpeMapSegmentClear(p.x,p.z,p.x+candidate.x*lengthToCheck,p.z+candidate.z*lengthToCheck,.44))continue;
    const result=fpeCollisionSafeStep(agent,candidate.x,candidate.z,requestedStep);
    if(!result.moved)continue;
    const length=Math.hypot(result.x,result.z)||1;
    const alignment=(result.x/length)*direct.x+(result.z/length)*direct.z;
-   if(alignment<.82)continue;
-   const score=alignment-Math.abs(candidate.angle)*.0001;
+   // Permit sideways progress around a blocker; only reject steps that move
+   // substantially backward from the target.
+   if(alignment<-.18)continue;
+   const screenPreference=candidate.cameraClear?0.12:0;
+   const score=alignment+screenPreference-Math.abs(candidate.angle)*.0001;
    if(score>best){best=score;fallback={option:{x:candidate.x,z:candidate.z,sector:1,blocked:false,locked:false,fallback:true},step:result}}
   }
   if(fallback){steering=fallback.option;step=fallback.step;ud.screenFovDirectionLock=null;ud.screenObstacleCandidateLock=null;ud.screenSteeringLock=null;ud.screenSteeringSector=-1;ud.screenSteeringHeading=null;ud.screenLockStuckMs=0;ud.navigationMode='camera-recovery-fallback'}

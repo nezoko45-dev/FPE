@@ -492,8 +492,39 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // collision validator still rejects any step that crosses a solid obstacle.
  const maxStep=Math.min(speed*(isSurvivor?movementDt:frameDt),distance);
  const targetYaw=Math.atan2(dx,dz);
- if(!isSurvivor){
+ {
+  const prefix=isSurvivor?'survivor':'main';
   const count=ud.screenProjectedObstacles||0;
+  const timerKey=prefix+'SteeringTimer',encounterKey=prefix+'SteeringEncounter',lastCountKey=prefix+'SteeringLastCount',lockXKey=prefix+'SteeringLockedX',lockZKey=prefix+'SteeringLockedZ';
+  let timer=Math.max(0,(ud[timerKey]||0)-frameDt);
+  if(count===0){ud[encounterKey]=false;ud[lockXKey]=null;ud[lockZKey]=null;ud[lastCountKey]=0;timer=0;}
+  else if(!ud[encounterKey]){ud[encounterKey]=true;ud[lastCountKey]=count;timer=count*.24;}
+  else if(count>(ud[lastCountKey]||0)){timer+=(count-(ud[lastCountKey]||0))*.24;ud[lastCountKey]=count;}
+  ud[timerKey]=timer;
+  if(ud[encounterKey]&&timer>0&&Number.isFinite(ud[lockXKey])){
+   if(fpeMainNavigationRayClear(agent,ud[lockXKey],ud[lockZKey],Math.max(maxStep,.9))){
+    const locked=fpeCollisionSafeStep(agent,ud[lockXKey],ud[lockZKey],maxStep);
+    if(locked.moved)desired={x:locked.x,z:locked.z};else{ud.navigationMode='locked-detour-blocked';return false;}
+   }else{
+    ud[lockXKey]=null;ud[lockZKey]=null;
+    const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);
+    desired=alternate?{x:alternate.x,z:alternate.z}:null;
+    if(alternate){ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}
+   }
+  }
+  if(ud[encounterKey]&&timer>0&&!Number.isFinite(ud[lockXKey])&&desired){
+   const len=Math.hypot(desired.x,desired.z)||1,rx=desired.x/len,rz=desired.z/len;
+   if(fpeMainNavigationRayClear(agent,rx,rz,Math.max(maxStep,.9))){ud[lockXKey]=rx;ud[lockZKey]=rz;}
+   else{const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);desired=alternate?{x:alternate.x,z:alternate.z}:null;if(alternate){ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}}
+  }
+  if(ud[encounterKey]&&timer<=0){
+   ud[lockXKey]=null;ud[lockZKey]=null;
+   const direct=fpeCollisionSafeStep(agent,Math.sin(targetYaw),Math.cos(targetYaw),maxStep);
+   if(direct.moved)desired={x:direct.x,z:direct.z};else desired=null;
+  }
+ }
+ /* legacy main-only steering block removed */ 
+ if(false){
   let timer=Math.max(0,(ud.mainSteeringTimer||0)-frameDt);
   if(count===0){ud.mainSteeringEncounter=false;ud.mainSteeringLockedX=null;ud.mainSteeringLockedZ=null;ud.mainSteeringLastCount=0;timer=0;}
   else if(!ud.mainSteeringEncounter){ud.mainSteeringEncounter=true;ud.mainSteeringLastCount=count;timer=count*.24;}

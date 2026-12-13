@@ -310,7 +310,7 @@ function chooseFPEWanderPoint(agent,minDistance,maxDistance){
  // inside a desk, wall, or other registered solid footprint.
  return new THREE.Vector3(p.x,0,p.z);
 }
-function chooseTeacherTrailGoal(t){return chooseFPEWanderPoint(t,8,18);}
+function chooseTeacherTrailGoal(t){const p=t.root.position,a=Math.random()*Math.PI*2,d=8+Math.random()*18;return new THREE.Vector3(p.x+Math.cos(a)*d,0,p.z+Math.sin(a)*d);}
 
 function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1,baseX=dirX/len,baseZ=dirZ/len;
@@ -529,12 +529,10 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){
  const p=t.root.position;let goal=t.trailRoamGoal;
- const progress=t.trailRoamProgress;
- const stalled=progress&&elapsed-(t.trailRoamAt||0)>1.2&&Math.hypot(p.x-progress.x,p.z-progress.z)<.16;
- if(!goal||Math.hypot(goal.x-p.x,goal.z-p.z)<.8||elapsed>(t.trailRoamUntil||0)||stalled){
+ if(!goal||Math.hypot(goal.x-p.x,goal.z-p.z)<.8||elapsed>(t.trailRoamUntil||0)||elapsed-(t.trailRoamAt||0)>4&&t.trailRoamProgress&&Math.hypot(p.x-t.trailRoamProgress.x,p.z-t.trailRoamProgress.z)<.2){
   goal=chooseTeacherTrailGoal(t);t.trailRoamGoal=goal;t.trailRoamUntil=elapsed+6+Math.random()*7;t.trailRoamAt=elapsed;t.trailRoamProgress=p.clone();
  }
- if(!t.trailRoamProgress||Math.hypot(p.x-t.trailRoamProgress.x,p.z-t.trailRoamProgress.z)>.16){t.trailRoamProgress=p.clone();t.trailRoamAt=elapsed}
+ if(Math.hypot(p.x-t.trailRoamProgress.x,p.z-t.trailRoamProgress.z)>.2){t.trailRoamProgress=p.clone();t.trailRoamAt=elapsed}
  return moveTeacherSensor(t,goal,dt,t.speed);
 }
 function stepTeacher(t,dt){

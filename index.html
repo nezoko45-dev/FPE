@@ -367,21 +367,21 @@ function fpeGetScreenSpaceSteering(agent,target){
  const targetDelta=Math.atan2(Math.sin(targetYaw-heading),Math.cos(targetYaw-heading));
  const targetScreen=THREE.MathUtils.clamp(Math.tan(THREE.MathUtils.clamp(targetDelta,-1.42,1.42))/halfWidth,-1,1);
  const projected=[];
+ // Project each registered map obstacle as a single world-space center point.
+ // The spatial map supplies the real wall/furniture footprints; we do not
+ // construct projected rectangles, silhouettes, or merged screen-space gaps.
  for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,18)){
-  const b=entry.box,c=entry.contour;if(!b?.min||!b?.max||!c)continue;
-  const corners=[
-   [c.minX,b.min.y,c.minZ],[c.minX,b.min.y,c.maxZ],[c.maxX,b.min.y,c.minZ],[c.maxX,b.min.y,c.maxZ],
-   [c.minX,b.max.y,c.minZ],[c.minX,b.max.y,c.maxZ],[c.maxX,b.max.y,c.minZ],[c.maxX,b.max.y,c.maxZ]
-  ];
-  let left=Infinity,right=-Infinity,nearDepth=Infinity;
-  for(const [x,y,z] of corners){
-   const v=camera.worldToLocal(new THREE.Vector3(x,y,z)),depth=-v.z;
-   if(depth<=.12)continue;
-   const sx=v.x/(depth*halfWidth);
-   left=Math.min(left,sx);right=Math.max(right,sx);nearDepth=Math.min(nearDepth,depth);
-  }
-  if(Number.isFinite(left)&&right>=-1.15&&left<=1.15&&nearDepth<=18)
-   projected.push({min:Math.max(-1.15,left),max:Math.min(1.15,right),depth:nearDepth});
+  const b=entry.box,c=entry.contour;
+  if(!b?.min||!b?.max||!c)continue;
+  const worldX=(c.minX+c.maxX)*.5,worldZ=(c.minZ+c.maxZ)*.5;
+  const worldY=Math.max(.7,Math.min(2.1,(b.min.y+b.max.y)*.5));
+  const local=camera.worldToLocal(new THREE.Vector3(worldX,worldY,worldZ));
+  const depth=-local.z;
+  if(depth<=.12||depth>18)continue;
+  const screenX=local.x/(depth*halfWidth);
+  const screenY=local.y/(depth*tanHalf);
+  if(screenX< -1.25||screenX>1.25||screenY< -1.25||screenY>1.25)continue;
+  projected.push({x:screenX,y:screenY,depth});
  }
  const probeDistance=Math.min(1.05,Math.max(.42,Math.hypot(target.x-p.x,target.z-p.z)));
  const ranked=[];
@@ -393,11 +393,16 @@ function fpeGetScreenSpaceSteering(agent,target){
   const angularError=Math.abs(screenX-targetScreen);
   let obstacleCost=0,clearance=1.15;
   for(const obstacle of projected){
-   const edgeDistance=screenX<obstacle.min?obstacle.min-screenX:screenX>obstacle.max?screenX-obstacle.max:0;
-   clearance=Math.min(clearance,edgeDistance);
-   const margin=.055+Math.min(.16,.7/Math.max(1,obstacle.depth));
-   if(edgeDistance<margin){
-    const proximity=1-edgeDistance/margin;
+   // Measure the distance from the obstacle's projected point to this
+   // candidate's screen-space ray from the camera center.
+   const denom=screenX*screenX+1;
+   const t=THREE.MathUtils.clamp((obstacle.x*screenX+obstacle.y*.12)/denom,0,1);
+   const rayX=screenX*t,rayY=.12*t;
+   const screenDistance=Math.hypot(obstacle.x-rayX,obstacle.y-rayY);
+   const margin=.045+Math.min(.20,.9/Math.max(1,obstacle.depth));
+   clearance=Math.min(clearance,Math.max(0,screenDistance-margin));
+   if(screenDistance<margin){
+    const proximity=1-screenDistance/margin;
     obstacleCost+=proximity*(obstacle.depth<5?2.8:obstacle.depth<10?1.8:1.0);
    }
   }

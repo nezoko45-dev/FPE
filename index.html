@@ -426,9 +426,27 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;
  const options=fpeGetMergedScreenGaps(agent,target),chosen=options[0];
- if(!chosen){ud.navigationMode='no-open-screen-gap';ud.lastCollisionAlignment=-1;return false;}
  const maxStep=Math.min(speed*frameDt,distance,.18);
- const desired=chosen.validatedDirection||{x:chosen.x,z:chosen.z};
+ const targetYaw=Math.atan2(dx,dz);
+ // A completely occluded projection must not freeze an NPC. Treat the
+ // collision-checked angular fan as a search for the next physically open gap.
+ let desired=chosen?.validatedDirection|| (chosen?{x:chosen.x,z:chosen.z}:null);
+ if(!desired){
+  let fallback=null,bestScore=-Infinity;
+  for(const degrees of [0,15,-15,30,-30,45,-45,60,-60,80,-80,105,-105,135,-135,165,-165]){
+   const yaw=targetYaw+THREE.MathUtils.degToRad(degrees);
+   const test=fpeCollisionSafeStep(agent,Math.sin(yaw),Math.cos(yaw),maxStep);
+   if(!test.moved)continue;
+   const l=Math.hypot(test.x,test.z)||1,vx=test.x/l,vz=test.z/l;
+   const progress=vx*Math.sin(targetYaw)+vz*Math.cos(targetYaw);
+   const previous=ud.gapTravelDirection;
+   const persistence=previous?(vx*previous.x+vz*previous.z)*.10:0;
+   const score=progress+persistence-Math.abs(degrees)*.00015;
+   if(score>bestScore){bestScore=score;fallback={x:vx,z:vz};}
+  }
+  desired=fallback;
+ }
+ if(!desired){ud.navigationMode='collision-blocked';ud.lastCollisionAlignment=-1;return false;}
  const desiredYaw=Math.atan2(desired.x,desired.z);
  const currentHeading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
  const turnRate=10;
@@ -450,7 +468,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  ud.gapHeading=actualHeading;ud.gapTravelDirection={x:actualX,z:actualZ};
  root.rotation.y=actualHeading;if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
  ud.fpeVectorSteering={x:actualX,z:actualZ};ud.lastCollisionAlignment=alignment;
- ud.navigationMode='merged-screen-gap-steering';ud.screenChosenGap=chosen;ud.lastScreenGap=chosen;
+ ud.navigationMode=chosen?'merged-screen-gap-steering':'collision-validated-gap-recovery';ud.screenChosenGap=chosen||null;ud.lastScreenGap=chosen||null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
 }

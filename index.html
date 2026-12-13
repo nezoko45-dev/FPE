@@ -441,9 +441,11 @@ function fpeGetMergedScreenGaps(agent,target){
 
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
- const frameDt=Number.isFinite(dt)?Math.max(0,Math.min(dt,.1)):0;
+ // Fixed per-frame movement: do not wait for or scale by wall-clock dt.
+ // One movement tick is applied immediately on every rendered frame (60 Hz reference).
+ const frameDt=1/60;
  speed=(Number.isFinite(speed)&&speed>0?speed:1.5)*5;
- if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z)||frameDt<=0)return false;
+ if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;
  const options=fpeGetMergedScreenGaps(agent,target),chosen=options[0];

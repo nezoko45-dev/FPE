@@ -471,6 +471,43 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(count>0&&timer<=0){
   ud[lockXKey]=null;ud[lockZKey]=null;
  }
+ // Survivors use direct swept movement checks. The shared penetration
+ // recovery can reject tiny steps around tightly packed classroom geometry.
+ if(isSurvivor){
+  let dirX=desired.x,dirZ=desired.z,look=Math.max(.9,bodyRadius+maxStep+.35);
+  const clear=(x,z)=>fpeMainNavigationRayClear(agent,x,z,look,bodyRadius)&&fpeMapSegmentClear(p.x,p.z,p.x+x*maxStep,p.z+z*maxStep,.34);
+  if(!clear(dirX,dirZ)){
+   let picked=null;
+   for(const degrees of [12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
+    const yaw=targetYaw+THREE.MathUtils.degToRad(degrees),x=Math.sin(yaw),z=Math.cos(yaw);
+    if(clear(x,z)){picked={x,z};break}
+   }
+   if(picked){dirX=picked.x;dirZ=picked.z}
+   else{
+    let stepDir=null;
+    for(const degrees of [0,12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
+     const yaw=targetYaw+THREE.MathUtils.degToRad(degrees),x=Math.sin(yaw),z=Math.cos(yaw);
+     if(fpeMapSegmentClear(p.x,p.z,p.x+x*maxStep,p.z+z*maxStep,.34)){stepDir={x,z};break}
+    }
+    if(!stepDir){ud.navigationMode='survivor-no-clear-step';ud.lastCollisionAlignment=-1;return false}
+    dirX=stepDir.x;dirZ=stepDir.z;
+   }
+   if(count>0&&timer>0){ud[lockXKey]=dirX;ud[lockZKey]=dirZ}
+  }
+  const desiredYaw=Math.atan2(dirX,dirZ),currentHeading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
+  const delta=Math.atan2(Math.sin(desiredYaw-currentHeading),Math.cos(desiredYaw-currentHeading));
+  const heading=currentHeading+THREE.MathUtils.clamp(delta,-10*movementDt,10*movementDt);
+  let moveX=Math.sin(heading),moveZ=Math.cos(heading);
+  if(!fpeMapSegmentClear(p.x,p.z,p.x+moveX*maxStep,p.z+moveZ*maxStep,.34)){moveX=dirX;moveZ=dirZ}
+  if(!fpeMapSegmentClear(p.x,p.z,p.x+moveX*maxStep,p.z+moveZ*maxStep,.34)){ud.navigationMode='survivor-step-blocked';return false}
+  p.x+=moveX*maxStep;p.z+=moveZ*maxStep;
+  const moveLen=Math.hypot(moveX,moveZ)||1;moveX/=moveLen;moveZ/=moveLen;
+  ud.gapHeading=Math.atan2(moveX,moveZ);ud.gapTravelDirection={x:moveX,z:moveZ};
+  root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(moveX,0,moveZ);
+  ud.fpeVectorSteering={x:moveX,z:moveZ};ud.navigationMode=count>0?'survivor-perspective-count-raycast-lock':'survivor-direct-raycast-chase';
+  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
+  return true;
+ }
  let probe=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep,bodyRadius);
  if(!probe.moved){
   const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);

@@ -449,7 +449,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;
  const options=fpeGetMergedScreenGaps(agent,target),chosen=options[0];
- const maxStep=Math.min(speed*frameDt,distance);
+ // Match the strong recovery stride during ordinary travel too; the swept
+ // collision validator still rejects any step that crosses a solid obstacle.
+ const maxStep=Math.min(Math.max(speed*frameDt,.72),distance);
  const targetYaw=Math.atan2(dx,dz);
  // Gap candidates are the normal steering system. Do not switch to
  // recovery just because this frame has no accepted candidate; first confirm

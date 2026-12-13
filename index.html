@@ -476,14 +476,11 @@ function fpeGetNavigationChain(agent,target){
 
 function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
  const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1;
- // If an agent was spawned/pushed partly inside a collider, a normal tiny step
- // can never leave because every sample still overlaps. Allow a short escape
- // probe that ignores only the contiguous overlapping prefix of the segment.
  const startingOverlapped=collides(new THREE.Vector3(p.x,0,p.z));
  const stepLimit=startingOverlapped?Math.max(maxStep,.72):maxStep;
- const dx=dirX/len*stepLimit,dz=dirZ/len*stepLimit;
+ const baseX=dirX/len,baseZ=dirZ/len;
  const clearSegment=(sx,sz,ex,ez)=>{
-  const span=Math.hypot(ex-sx,ez-sz),samples=Math.max(1,Math.ceil(span/.06));
+  const span=Math.hypot(ex-sx,ez-sz),samples=Math.max(1,Math.ceil(span/.04));
   let exitedInitialOverlap=!collides(new THREE.Vector3(sx,0,sz));
   for(let i=1;i<=samples;i++){
    const q=i/samples,blocked=collides(new THREE.Vector3(sx+(ex-sx)*q,0,sz+(ez-sz)*q));
@@ -492,26 +489,27 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep){
   }
   return exitedInitialOverlap;
  };
- let movedX=0,movedZ=0;
- if(clearSegment(p.x,p.z,p.x+dx,p.z+dz)){movedX=dx;movedZ=dz}
- else{
-  // Preserve requested travel distance while sliding around a blocked
-  // diagonal. Using only the surviving diagonal component shortened turns.
-  const xFirst=Math.abs(dx)>=Math.abs(dz);
-  const tryFullAxis=axis=>{
-   const ax=axis==='x'?Math.sign(dx)*stepLimit:0;
-   const az=axis==='z'?Math.sign(dz)*stepLimit:0;
-   if(Math.abs(ax)+Math.abs(az)<.0001)return false;
-   if(!clearSegment(p.x,p.z,p.x+ax,p.z+az))return false;
-   movedX=ax;movedZ=az;return true;
-  };
-  if(!(xFirst?(tryFullAxis('x')||tryFullAxis('z')):(tryFullAxis('z')||tryFullAxis('x')))){
-   movedX=0;movedZ=0;
-  }
+ // Try the requested heading first, then progressively wider detours. This
+ // handles corners where both full-axis slides are blocked but a diagonal
+ // tangent step is open. Every candidate is swept against physical colliders.
+ const candidates=[{x:baseX,z:baseZ,angle:0}];
+ for(const degrees of [12,24,36,48,60,72,84,90,108,126,144]){
+  const a=THREE.MathUtils.degToRad(degrees),c=Math.cos(a),s=Math.sin(a);
+  candidates.push({x:baseX*c-baseZ*s,z:baseX*s+baseZ*c,angle:degrees});
+  if(degrees!==90)candidates.push({x:baseX*c+baseZ*s,z:-baseX*s+baseZ*c,angle:-degrees});
  }
- // Return a proposed displacement only. The caller applies it exactly once
- // after choosing a direction; evaluating alternatives must never move the NPC.
- if(Math.hypot(movedX,movedZ)>.0001)return {moved:true,x:movedX,z:movedZ,escaped:startingOverlapped};
+ let best=null,bestScore=-Infinity;
+ for(const candidate of candidates){
+  const ex=p.x+candidate.x*stepLimit,ez=p.z+candidate.z*stepLimit;
+  if(!clearSegment(p.x,p.z,ex,ez))continue;
+  const forward=candidate.x*baseX+candidate.z*baseZ;
+  if(!startingOverlapped&&forward<-.25)continue;
+  // Prefer progress toward the requested screen-space gap, but retain a
+  // small preference for the previous recovery side to avoid corner jitter.
+  const score=forward-Math.abs(candidate.angle)*.00002;
+  if(score>bestScore){bestScore=score;best={x:candidate.x*stepLimit,z:candidate.z*stepLimit};}
+ }
+ if(best&&Math.hypot(best.x,best.z)>.0001)return {moved:true,x:best.x,z:best.z,escaped:startingOverlapped};
  return {moved:false,x:0,z:0,escaped:false};
 }
 function fpeGetNineSectionScreenSteering(agent,target){

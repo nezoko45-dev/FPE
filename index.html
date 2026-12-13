@@ -576,9 +576,10 @@ function moveTrailAgent(agent,target,dt,speed){
  return moveTeacherPersistentVector(agent,target,dt,speed);
 }
 function moveSurvivorTrail(s,target,dt,speed){
- // Pass the frame delta through unchanged; the shared mover sanitizes it and
- // applies speed * dt exactly once when calculating this frame's travel distance.
- return moveTrailAgent(s,target,dt,speed);
+ // Survivors need a larger stride than teachers. The shared mover uses a
+ // fixed 60 Hz movement tick with a 0.72-unit minimum, so scale survivor
+ // speeds here (and only here) to make their ordinary stride visibly larger.
+ return moveTrailAgent(s,target,dt,(Number.isFinite(speed)&&speed>0?speed:1.35)*8);
 }
 function findSurvivorItemApproach(s,item){return {x:item.mesh.position.x,y:0,z:item.mesh.position.z};}
 function collectSurvivorItem(s,item){

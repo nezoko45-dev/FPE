@@ -121,7 +121,7 @@ function spawnItem(kind,x,z,save=true){if(save)initialItems.push({kind,x,z});con
 for(let i=0;i<16;i++)spawnItem(Math.random()<.7?'paper':'oreo',Math.random()*56-28,Math.random()*56-28);
 function loadTeacher(key){loader.load(assets[key],g=>{
  const root=g.scene;root.scale.setScalar(key==='circle'?1.15:1);const spawn=key==='circle'?[0,-15]:key==='thavel'?[-12,-12]:[-14,-14];root.position.set(spawn[0],0,spawn[1]);scene.add(root);
- const t={key,root,mixer:g.animations.length?new THREE.AnimationMixer(root):null,clips:g.animations,home:root.position.clone(),speed:key==='circle'?3.8:3.3,attackAt:0,lastDamageAt:-999,stuck:0,previous:root.position.clone(),groundVisited:new Set(),groundScoreVersion:schoolScoreMapVersion,groundRoamGoal:null,active:null,moveDir:new THREE.Vector3(),velocity:new THREE.Vector3(),animState:'idle'};
+ const t={key,root,mixer:g.animations.length?new THREE.AnimationMixer(root):null,clips:g.animations,home:root.position.clone(),speed:7,attackAt:0,lastDamageAt:-999,stuck:0,previous:root.position.clone(),groundVisited:new Set(),groundScoreVersion:schoolScoreMapVersion,groundRoamGoal:null,active:null,moveDir:new THREE.Vector3(),velocity:new THREE.Vector3(),animState:'idle'};
  const targetLineGeometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]);const targetLine=new THREE.Line(targetLineGeometry,new THREE.LineBasicMaterial({color:key==='circle'?0xffd34e:key==='thavel'?0x62d9ff:0xff72c8,transparent:true,opacity:.9,depthTest:false}));targetLine.visible=false;targetLine.frustumCulled=false;targetLine.renderOrder=102;scene.add(targetLine);t.targetLine=targetLine;
  const wallLine=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffc45c,transparent:true,opacity:.95,depthTest:false}));wallLine.visible=false;wallLine.frustumCulled=false;wallLine.renderOrder=103;scene.add(wallLine);t.wallLine=wallLine;t.targetLine.visible=false;teachers.push(t);teacherAnim(t,'idle');console.info('Teacher ready:',key,'clips:',g.animations.map(a=>a.name))
  },undefined,e=>console.warn('Teacher model failed',key,e))}
@@ -434,14 +434,14 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const frameDt=1/60;
  const movementDt=Number.isFinite(dt)?THREE.MathUtils.clamp(dt,0,.05):frameDt;
  const isSurvivor=!!agent.isSurvivor;
- speed=(Number.isFinite(speed)&&speed>0?speed:1.5)*(isSurvivor?1:5);
+ speed=isSurvivor?(Number.isFinite(speed)&&speed>0?speed:1.5):7;
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;
  const options=fpeGetScreenSpaceSteering(agent,target),chosen=options[0];
  // Match the strong recovery stride during ordinary travel too; the swept
  // collision validator still rejects any step that crosses a solid obstacle.
- const maxStep=Math.min(isSurvivor?speed*movementDt:Math.max(speed*frameDt,.72),distance);
+ const maxStep=Math.min(speed*(isSurvivor?movementDt:frameDt),distance);
  const targetYaw=Math.atan2(dx,dz);
  // Gap candidates are the normal steering system. Do not switch to
  // recovery just because this frame has no accepted candidate; first confirm

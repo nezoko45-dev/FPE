@@ -413,7 +413,8 @@ function fpeGetMergedScreenGaps(agent,target){
   }
  }
  ranked.sort((a,b)=>a.score-b.score);
- let validatedCount=0,collisionRejected=0,alignmentRejected=0;\n // Validate candidates in target-proximity order using the real map collision sweep.
+ let validatedCount=0,collisionRejected=0,alignmentRejected=0;
+ // Validate candidates in target-proximity order using the real map collision sweep.
  // A candidate is selectable only when its full probe is physically traversable.
  let best=null;
  for(const candidate of ranked){
@@ -421,7 +422,8 @@ function fpeGetMergedScreenGaps(agent,target){
   if(!probe.moved)continue;
   const len=Math.hypot(probe.x,probe.z)||1;
   const alignment=(probe.x/len)*candidate.x+(probe.z/len)*candidate.z;
-  if(alignment<.72||len<probeDistance*.28){alignmentRejected++;continue;}\n  validatedCount++;
+  if(alignment<.72||len<probeDistance*.28){alignmentRejected++;continue;}
+  validatedCount++;
   const actualX=probe.x/len,actualZ=probe.z/len;
   const progress=actualX*Math.sin(targetYaw)+actualZ*Math.cos(targetYaw);
   const validated={...candidate,validatedDirection:{x:actualX,z:actualZ},validatedDistance:len,progress};

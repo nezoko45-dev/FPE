@@ -467,6 +467,26 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // collision validator still rejects any step that crosses a solid obstacle.
  const maxStep=Math.min(speed*(isSurvivor?movementDt:frameDt),distance);
  const targetYaw=Math.atan2(dx,dz);
+ if(!isSurvivor){
+  const count=ud.screenProjectedObstacles||0;
+  let timer=Math.max(0,(ud.mainSteeringTimer||0)-frameDt);
+  if(count===0){ud.mainSteeringEncounter=false;ud.mainSteeringLockedX=null;ud.mainSteeringLockedZ=null;ud.mainSteeringLastCount=0;timer=0;}
+  else if(!ud.mainSteeringEncounter){ud.mainSteeringEncounter=true;ud.mainSteeringLastCount=count;timer=count*.24;}
+  else if(count>(ud.mainSteeringLastCount||0)&&Number.isFinite(ud.mainSteeringLockedX)){timer+=(count-(ud.mainSteeringLastCount||0))*.24;ud.mainSteeringLastCount=count;}
+  ud.mainSteeringTimer=timer;
+  if(ud.mainSteeringEncounter&&timer>0&&Number.isFinite(ud.mainSteeringLockedX)){
+   const locked=fpeCollisionSafeStep(agent,ud.mainSteeringLockedX,ud.mainSteeringLockedZ,maxStep);
+   if(locked.moved)desired={x:locked.x,z:locked.z};
+   else{ud.navigationMode='locked-detour-blocked';return false;}
+  }else if(ud.mainSteeringEncounter&&timer>0&&desired){
+   const len=Math.hypot(desired.x,desired.z)||1;ud.mainSteeringLockedX=desired.x/len;ud.mainSteeringLockedZ=desired.z/len;ud.mainSteeringMode='locked-detour';
+  }else if(ud.mainSteeringEncounter&&timer<=0){
+   ud.mainSteeringLockedX=null;ud.mainSteeringLockedZ=null;
+   const direct=fpeCollisionSafeStep(agent,Math.sin(targetYaw),Math.cos(targetYaw),maxStep);
+   if(direct.moved)desired={x:direct.x,z:direct.z};else desired=null;
+   ud.mainSteeringMode='direct-chase';
+  }
+ }
  // Gap candidates are the normal steering system. Do not switch to
  // recovery just because this frame has no accepted candidate; first confirm
  // that the NPC has actually stopped making progress.

@@ -629,7 +629,7 @@ function fpeGetNineSectionScreenSteering(agent,target){
   const screenX=THREE.MathUtils.clamp(targetScreen,gap.min+.035,gap.max-.035);
   const offset=Math.atan(screenX*Math.tan(screenHalfAngle));
   const center=(gap.min+gap.max)*.5,gapWidth=gap.max-gap.min;
-  const heading=root.rotation.y+offset,alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
+  const heading=sensorHeading+offset,alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
   const recoveryBias=recoveryActive?(index===ud.navigationRecoverySide?-1.5:0):0;
   return {x:Math.sin(heading),z:Math.cos(heading),heading,sector:index,blocked:false,screenGap:gap,gapWidth:gap.worldWidth,score:alignment*.8-gap.worldWidth*.12+Math.abs(center)*.025-recoveryBias};
  });
@@ -647,6 +647,18 @@ function fpeGetNineSectionScreenSteering(agent,target){
  ud.navigationViewCells=cells.map(cell=>cell.blocked?1:0);
  ud.screenVisibleObstacleBoxes=[...visibleBoxes.entries()];
  return lanes;
+}
+function fpeTargetIsInsideScreenGap(agent,target){
+ const ud=agent.root.userData,camera=ud.navigationCamera;
+ if(!camera||!target)return false;
+ const point=new THREE.Vector3(target.x,1.0,target.z).project(camera);
+ if(point.z< -1||point.z>1||point.x< -1||point.x>1)return false;
+ const blocked=(ud.screenVisibleObstacleBoxes||[]).map(([,v])=>({min:v.left,max:v.right})).sort((a,b)=>a.min-b.min);
+ const merged=[];
+ for(const item of blocked){const last=merged[merged.length-1];if(last&&item.min<=last.max+.025)last.max=Math.max(last.max,item.max);else merged.push({...item});}
+ let cursor=-1;
+ for(const item of merged){if(point.x>=cursor+.035&&point.x<=item.min-.035)return true;cursor=Math.max(cursor,item.max);}
+ return point.x>=cursor+.035&&point.x<=1-.035;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
@@ -858,7 +870,18 @@ function stepTeacher(t,dt){
  const availableTargets=()=>{const list=[];if(!dead)list.push({actor:'player',pos:player.pos});for(const survivor of survivors)if(!survivor.dead)list.push({actor:survivor,pos:survivor.root.position});return list};
  const movingTargets=()=>{const list=[];if(!dead&&elapsed<playerMovedUntil)list.push({actor:'player',pos:player.pos});for(const survivor of survivors)if(!survivor.dead&&elapsed<(survivor.moveDetectedUntil||0))list.push({actor:survivor,pos:survivor.root.position});return list};
  // Scan every living target across the whole school (no distance cutoff). A moving target anywhere takes priority; when nobody is moving, pursue the nearest living target.
- const moving=movingTargets();const candidates=moving.length?moving:availableTargets();candidates.sort((a,b)=>p.distanceToSquared(a.pos)-p.distanceToSquared(b.pos));
+ const moving=movingTargets();const candidates=moving.length?moving:availableTargets();
+ // Refresh this NPC's projected obstacle gaps, then prefer the nearest living
+ // target whose actual screen position falls inside an open gap. If no target
+ // is currently visible through a gap, retain nearest-target pursuit.
+ if(candidates.length){
+  candidates.sort((a,b)=>p.distanceToSquared(a.pos)-p.distanceToSquared(b.pos));
+  fpeGetNineSectionScreenSteering(t,candidates[0].pos);
+  const inGap=candidates.filter(candidate=>fpeTargetIsInsideScreenGap(t,candidate.pos));
+  const pool=inGap.length?inGap:candidates;
+  pool.sort((a,b)=>p.distanceToSquared(a.pos)-p.distanceToSquared(b.pos));
+  candidates.splice(0,candidates.length,...pool);
+ }
  const selected=candidates[0]||null;let actor=selected?selected.actor:null;
  if(actor!==ud.chaseActor){ud.chaseActor=actor;ud.chaseStartedAt=elapsed;ud.fpeCandidateWaypoint=null;ud.fpeCandidateChain=null;ud.fpeCandidateIndex=0;ud.fpeCandidateTarget=null}
  ud.chaseTarget=selected?(actor==='player'?player.pos:actor.root.position):null;

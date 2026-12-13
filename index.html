@@ -625,13 +625,23 @@ function fpeGetNineSectionScreenSteering(agent,target){
  // Never invent a center/front gap when the view is blocked. An empty list
  // intentionally activates the collision-checked 360-degree escape fallback.
  const lanes=usableGaps.map((gap,index)=>{
-  const targetScreen=THREE.MathUtils.clamp(Math.tan(relativeTarget)/Math.tan(screenHalfAngle),-1,1);
+  // NDC tan() is only valid for targets in the camera's forward half-plane.
+  // A target directly behind has tan(PI) ~= 0, which previously made the NPC
+  // select a straight-ahead gap and repeatedly ram the obstacle in front.
+  // For rear targets, turn toward the matching screen edge first; the next
+  // frame reprojects from the newly validated travel heading.
+  const targetScreen=Math.cos(relativeTarget)>0
+   ?THREE.MathUtils.clamp(Math.tan(relativeTarget)/Math.tan(screenHalfAngle),-1,1)
+   :Math.sign(Math.sin(relativeTarget)||((ud.navigationRecoverySide===2)?-1:1));
   const screenX=THREE.MathUtils.clamp(targetScreen,gap.min+.035,gap.max-.035);
   const offset=Math.atan(screenX*Math.tan(screenHalfAngle));
-  const center=(gap.min+gap.max)*.5,gapWidth=gap.max-gap.min;
+  const center=(gap.min+gap.max)*.5;
   const heading=sensorHeading+offset,alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
   const recoveryBias=recoveryActive?(index===ud.navigationRecoverySide?-1.5:0):0;
-  return {x:Math.sin(heading),z:Math.cos(heading),heading,sector:index,blocked:false,screenGap:gap,gapWidth:gap.worldWidth,score:alignment*.8-gap.worldWidth*.12+Math.abs(center)*.025-recoveryBias};
+  // Target alignment dominates. Gap width is a small, capped preference,
+  // not a reason to abandon the target and run toward a distant wide opening.
+  const widthBonus=Math.min(gap.worldWidth,6)*.035;
+  return {x:Math.sin(heading),z:Math.cos(heading),heading,sector:index,blocked:false,screenGap:gap,gapWidth:gap.worldWidth,score:alignment*1.4-widthBonus+Math.abs(center)*.01-recoveryBias};
  });
  // No orbit candidates: the three camera lanes above provide the
  // screen-position steering input. The mover blends its chosen lane into a

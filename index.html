@@ -114,7 +114,7 @@ const loader=new GLTFLoader();const assets={circle:'fundamental_paper_education_
 function makeSurvivor(i){const g=new THREE.Group(),skin=mat(0xe0b99b),shirt=mat([0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]),pants=mat(0x303747);const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),mat(0x34251e),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.set((i-1.5)*3,0,7+Math.random()*4);scene.add(g);
  const targetLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0x8dff9a,transparent:true,opacity:.9,depthTest:false}));targetLine.visible=false;targetLine.frustumCulled=false;targetLine.renderOrder=102;scene.add(targetLine);
  const wallLine=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffc45c,transparent:true,opacity:.95,depthTest:false}));wallLine.visible=false;wallLine.frustumCulled=false;wallLine.renderOrder=103;scene.add(wallLine);
- return {root:g,arms,legs,moveDir:new THREE.Vector3(0,0,-1),targetLine,wallLine,hp:100,dead:false,respawn:0,target:null,phase:Math.random()*6}}
+ return {root:g,arms,legs,isSurvivor:true,walkDistance:0,moveDir:new THREE.Vector3(0,0,-1),targetLine,wallLine,hp:100,dead:false,respawn:0,target:null,phase:Math.random()*6}}
 for(let i=0;i<4;i++)survivors.push(makeSurvivor(i));
 const PICKUP_GEOMETRIES={paper:new THREE.BoxGeometry(.42,.025,.32),fold:new THREE.BoxGeometry(.09,.028,.09),oreo:new THREE.CylinderGeometry(.24,.24,.075,16),cream:new THREE.CylinderGeometry(.205,.205,.035,16)};
 function spawnItem(kind,x,z,save=true){if(save)initialItems.push({kind,x,z});const mesh=new THREE.Group();if(kind==='paper'){const sheet=new THREE.Mesh(PICKUP_GEOMETRIES.paper,paperMat);sheet.rotation.y=Math.random()*Math.PI;mesh.add(sheet);const fold=new THREE.Mesh(PICKUP_GEOMETRIES.fold,creamMat);fold.position.set(.15,.018,-.1);mesh.add(fold)}else{const a=new THREE.Mesh(PICKUP_GEOMETRIES.oreo,oreoMat),cream=new THREE.Mesh(PICKUP_GEOMETRIES.cream,creamMat),b=new THREE.Mesh(PICKUP_GEOMETRIES.oreo,oreoMat);a.position.y=.055;cream.position.y=0;b.position.y=-.055;mesh.add(a,cream,b)}mesh.position.set(x,.18,z);scene.add(mesh);items.push({kind,mesh})}
@@ -464,7 +464,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const options=fpeGetMergedScreenGaps(agent,target),chosen=options[0];
  // Match the strong recovery stride during ordinary travel too; the swept
  // collision validator still rejects any step that crosses a solid obstacle.
- const maxStep=Math.min(Math.max(speed*frameDt,.72),distance);
+ const maxStep=Math.min(agent.isSurvivor?speed*frameDt:Math.max(speed*frameDt,.72),distance);
  const targetYaw=Math.atan2(dx,dz);
  // Gap candidates are the normal steering system. Do not switch to
  // recovery just because this frame has no accepted candidate; first confirm
@@ -576,10 +576,21 @@ function moveTrailAgent(agent,target,dt,speed){
  return moveTeacherPersistentVector(agent,target,dt,speed);
 }
 function moveSurvivorTrail(s,target,dt,speed){
- // Survivors need a larger stride than teachers. The shared mover uses a
- // fixed 60 Hz movement tick with a 0.72-unit minimum, so scale survivor
- // speeds here (and only here) to make their ordinary stride visibly larger.
- return moveTrailAgent(s,target,dt,(Number.isFinite(speed)&&speed>0?speed:1.35)*8);
+ // Survivor translation uses speed per 60 Hz frame; do not force the
+ // teachers' 0.72-unit minimum step onto survivors.
+ return moveTrailAgent(s,target,dt,speed);
+}
+function animateSurvivorMovement(s,fromX,fromZ){
+ const p=s.root.position,distance=Math.hypot(p.x-fromX,p.z-fromZ);
+ if(distance>.0001){
+  s.walkDistance=(s.walkDistance||0)+distance;
+  const gait=Math.sin(s.walkDistance*7)*.68;
+  s.legs[0].rotation.x=gait;s.legs[1].rotation.x=-gait;
+  s.arms[0].rotation.x=-gait*.55;s.arms[1].rotation.x=gait*.55;
+  return true;
+ }
+ s.legs[0].rotation.x=0;s.legs[1].rotation.x=0;s.arms[0].rotation.x=0;s.arms[1].rotation.x=0;
+ return false;
 }
 function findSurvivorItemApproach(s,item){return {x:item.mesh.position.x,y:0,z:item.mesh.position.z};}
 function collectSurvivorItem(s,item){
@@ -610,12 +621,12 @@ function updateSurvivorCollecting(s,dt){
  if(!s.collectApproach||teacherGroundScore(s.collectApproach.x,s.collectApproach.z,.46)!==1||elapsed>=(s.collectRepathAt||0)){
   s.collectApproach=findSurvivorItemApproach(s,collectItem);s.collectRepathAt=elapsed+1.1;
  }
+ const beforeX=p.x,beforeZ=p.z;
  const moved=moveSurvivorTrail(s,s.collectApproach||ip,dt,2.0);
  if(reachedApproach()||Math.hypot(p.x-ip.x,p.z-ip.z)<2.45)return collectSurvivorItem(s,collectItem);
  if(moved){
   s.collectFailedAt=0;
-  const gait=Math.sin(elapsed*8+s.phase)*.38;
-  s.legs[0].rotation.x=gait;s.legs[1].rotation.x=-gait;s.arms[0].rotation.x=-gait*.55;s.arms[1].rotation.x=gait*.55;
+  animateSurvivorMovement(s,beforeX,beforeZ);
   return true;
  }
  s.collectApproach=findSurvivorItemApproach(s,collectItem);s.collectRepathAt=elapsed+.35;
@@ -642,9 +653,9 @@ function updateSurvivorWander(s,dt){
    s.fleeTarget={x:p.x+dx*11,z:p.z+dz*11};s.fleeFrom=threat.key;s.fleeRepathAt=elapsed+.55;
    s.wanderTarget=null;s.collectTarget=null;s.trailRoamGoal=null;
   }
-  const fleeing=moveSurvivorTrail(s,s.fleeTarget,dt,2.6);
-  const gait=Math.sin(elapsed*11+s.phase)*.48;
-  s.legs[0].rotation.x=fleeing?gait:0;s.legs[1].rotation.x=fleeing?-gait:0;s.arms[0].rotation.x=fleeing?-gait*.7:0;s.arms[1].rotation.x=fleeing?gait*.7:0;
+  const beforeX=p.x,beforeZ=p.z;
+  moveSurvivorTrail(s,s.fleeTarget,dt,2.6);
+  animateSurvivorMovement(s,beforeX,beforeZ);
   return;
  }
  s.fleeTarget=null;s.fleeFrom=null; if(updateSurvivorCollecting(s,dt))return;
@@ -653,11 +664,10 @@ function updateSurvivorWander(s,dt){
   s.wanderTarget=chooseSurvivorTrailGoal(s);s.wanderUntil=elapsed+7+Math.random()*7;s.wanderProgress=p.clone();s.wanderProgressAt=elapsed;
  }
  if(!s.wanderProgress||Math.hypot(p.x-s.wanderProgress.x,p.z-s.wanderProgress.z)>.16){s.wanderProgress=p.clone();s.wanderProgressAt=elapsed}
- let moved=false;
- if(s.wanderTarget)moved=moveSurvivorTrail(s,s.wanderTarget,dt,1.35);
- else{ s.wanderTarget=null; }
- const gait=Math.sin(elapsed*8+s.phase)*.38;
- s.legs[0].rotation.x=moved?gait:0;s.legs[1].rotation.x=moved?-gait:0;s.arms[0].rotation.x=moved?-gait*.55:0;s.arms[1].rotation.x=moved?gait*.55:0;
+ const beforeX=p.x,beforeZ=p.z;
+ if(s.wanderTarget)moveSurvivorTrail(s,s.wanderTarget,dt,1.35);
+ else s.wanderTarget=null;
+ animateSurvivorMovement(s,beforeX,beforeZ);
 }
 
 function updateGapSteeringDebug(){

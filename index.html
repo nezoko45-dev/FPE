@@ -511,10 +511,13 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
     if(alternate){desired={x:alternate.x,z:alternate.z};ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}
    }
   }
-  if(ud[encounterKey]&&timer>0&&!Number.isFinite(ud[lockXKey])&&desired){
-   const len=Math.hypot(desired.x,desired.z)||1,rx=desired.x/len,rz=desired.z/len;
-   if(fpeMainNavigationRayClear(agent,rx,rz,Math.max(maxStep,.9))){ud[lockXKey]=rx;ud[lockZKey]=rz;}
-   else{const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);desired=alternate?{x:alternate.x,z:alternate.z}:null;if(alternate){ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}}
+  if(ud[encounterKey]&&timer>0&&!Number.isFinite(ud[lockXKey])){
+   // Even when screen-space validation finds no candidate, probe from the
+   // target bearing and let the navigation rays select a real escape lane.
+   const base=desired||{x:Math.sin(targetYaw),z:Math.cos(targetYaw)};
+   const len=Math.hypot(base.x,base.z)||1,rx=base.x/len,rz=base.z/len;
+   if(fpeMainNavigationRayClear(agent,rx,rz,Math.max(maxStep,.9))){ud[lockXKey]=rx;ud[lockZKey]=rz;desired={x:rx,z:rz};}
+   else{const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);if(alternate){desired={x:alternate.x,z:alternate.z};ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}}
   }
   if(ud[encounterKey]&&timer<=0){
    ud[lockXKey]=null;ud[lockZKey]=null;

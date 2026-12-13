@@ -605,18 +605,33 @@ function fpeGetNineSectionScreenSteering(agent,target){
  const intervals=[...visibleBoxes.values()].map(v=>({min:v.left,max:v.right,nearest:v.nearest,area:v.area})).sort((a,b)=>a.min-b.min);
  const merged=[];
  for(const item of intervals){const last=merged[merged.length-1];if(last&&item.min<=last.max+.025){last.max=Math.max(last.max,item.max);last.nearest=Math.min(last.nearest,item.nearest);last.area=Math.max(last.area,item.area);}else merged.push({...item});}
- const gaps=[];let cursor=-1;
- for(const item of merged){if(item.min-cursor>.07)gaps.push({min:cursor,max:item.min});cursor=Math.max(cursor,item.max);}
- if(1-cursor>.07)gaps.push({min:cursor,max:1});
+ const gaps=[];let cursor=-1,leftDepth=Infinity;
+ for(const item of merged){
+  if(item.min-cursor>.07)gaps.push({min:cursor,max:item.min,depth:Math.min(leftDepth,item.nearest)});
+  cursor=Math.max(cursor,item.max);leftDepth=item.nearest;
+ }
+ if(1-cursor>.07)gaps.push({min:cursor,max:1,depth:leftDepth});
+ // A screen-space opening is not automatically wide enough for a body.
+ // Convert its projected width back into an approximate world-space width
+ // at the nearest bounding obstacle and reject openings narrower than 1.4m.
+ const minimumGapWidth=1.4;
+ const usableGaps=gaps.filter(gap=>{
+  const depth=Number.isFinite(gap.depth)?gap.depth:42;
+  const worldWidth=(gap.max-gap.min)*depth*Math.tan(screenHalfAngle);
+  gap.worldWidth=worldWidth;
+  return worldWidth>=minimumGapWidth;
+ });
  const recoveryActive=elapsed<(ud.navigationRecoveryUntil||0);
- const lanes=(gaps.length?gaps:[{min:-.12,max:.12}]).map((gap,index)=>{
+ // Never invent a center/front gap when the view is blocked. An empty list
+ // intentionally activates the collision-checked 360-degree escape fallback.
+ const lanes=usableGaps.map((gap,index)=>{
   const targetScreen=THREE.MathUtils.clamp(Math.tan(relativeTarget)/Math.tan(screenHalfAngle),-1,1);
   const screenX=THREE.MathUtils.clamp(targetScreen,gap.min+.035,gap.max-.035);
   const offset=Math.atan(screenX*Math.tan(screenHalfAngle));
   const center=(gap.min+gap.max)*.5,gapWidth=gap.max-gap.min;
   const heading=root.rotation.y+offset,alignment=Math.abs(Math.atan2(Math.sin(relativeTarget-offset),Math.cos(relativeTarget-offset)));
   const recoveryBias=recoveryActive?(index===ud.navigationRecoverySide?-1.5:0):0;
-  return {x:Math.sin(heading),z:Math.cos(heading),heading,sector:index,blocked:false,screenGap:gap,score:alignment*.8-gapWidth*.65+Math.abs(center)*.025-recoveryBias};
+  return {x:Math.sin(heading),z:Math.cos(heading),heading,sector:index,blocked:false,screenGap:gap,gapWidth:gap.worldWidth,score:alignment*.8-gap.worldWidth*.12+Math.abs(center)*.025-recoveryBias};
  });
  // No orbit candidates: the three camera lanes above provide the
  // screen-position steering input. The mover blends its chosen lane into a

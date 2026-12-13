@@ -451,6 +451,21 @@ function fpeGetScreenSpaceSteering(agent,target){
  return best?[best]:[];
 }
 
+function fpeMainNavigationRayClear(agent,dirX,dirZ,distance,radius=.58){
+ const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1,dx=dirX/len,dz=dirZ/len;
+ const entries=queryFPEGlobalObstacleMap(p.x,p.z,distance+radius+1.2);
+ for(const entry of entries){
+  const b=entry.box;if(!b||b.min.y>2.05||b.max.y<.05)continue;
+  const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
+  let lo=0,hi=distance;
+  for(const [origin,delta,min,max] of [[p.x,dx,minX,maxX],[p.z,dz,minZ,maxZ]]){
+   if(Math.abs(delta)<1e-9){if(origin<min||origin>max){lo=Infinity;break;}}
+   else{let a=(min-origin)/delta,c=(max-origin)/delta;if(a>c)[a,c]=[c,a];lo=Math.max(lo,a);hi=Math.min(hi,c);}
+  }
+  if(lo<=hi&&hi>=0&&lo<distance-.04)return false;
+ }
+ return true;
+}
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
  // Fixed per-frame movement: do not wait for or scale by wall-clock dt.
@@ -475,11 +490,15 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   else if(count>(ud.mainSteeringLastCount||0)&&Number.isFinite(ud.mainSteeringLockedX)){timer+=(count-(ud.mainSteeringLastCount||0))*.24;ud.mainSteeringLastCount=count;}
   ud.mainSteeringTimer=timer;
   if(ud.mainSteeringEncounter&&timer>0&&Number.isFinite(ud.mainSteeringLockedX)){
-   const locked=fpeCollisionSafeStep(agent,ud.mainSteeringLockedX,ud.mainSteeringLockedZ,maxStep);
-   if(locked.moved)desired={x:locked.x,z:locked.z};
-   else{ud.navigationMode='locked-detour-blocked';return false;}
-  }else if(ud.mainSteeringEncounter&&timer>0&&desired){
-   const len=Math.hypot(desired.x,desired.z)||1;ud.mainSteeringLockedX=desired.x/len;ud.mainSteeringLockedZ=desired.z/len;ud.mainSteeringMode='locked-detour';
+   if(fpeMainNavigationRayClear(agent,ud.mainSteeringLockedX,ud.mainSteeringLockedZ,Math.max(maxStep,.9))){
+    const locked=fpeCollisionSafeStep(agent,ud.mainSteeringLockedX,ud.mainSteeringLockedZ,maxStep);
+    if(locked.moved)desired={x:locked.x,z:locked.z};else{ud.navigationMode='locked-detour-blocked';return false;}
+   }else{ud.mainSteeringLockedX=null;ud.mainSteeringLockedZ=null;ud.mainSteeringMode='ray-blocked-reselect';}
+  }
+  if(ud.mainSteeringEncounter&&timer>0&&!Number.isFinite(ud.mainSteeringLockedX)&&desired){
+   const len=Math.hypot(desired.x,desired.z)||1,rx=desired.x/len,rz=desired.z/len;
+   if(fpeMainNavigationRayClear(agent,rx,rz,Math.max(maxStep,.9))){ud.mainSteeringLockedX=rx;ud.mainSteeringLockedZ=rz;ud.mainSteeringMode='locked-detour';}
+   else{ud.navigationMode='ray-blocked-reselect';}
   }else if(ud.mainSteeringEncounter&&timer<=0){
    ud.mainSteeringLockedX=null;ud.mainSteeringLockedZ=null;
    const direct=fpeCollisionSafeStep(agent,Math.sin(targetYaw),Math.cos(targetYaw),maxStep);

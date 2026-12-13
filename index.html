@@ -504,7 +504,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(ud[encounterKey]&&timer>0&&Number.isFinite(ud[lockXKey])){
    if(fpeMainNavigationRayClear(agent,ud[lockXKey],ud[lockZKey],Math.max(maxStep,.9))){
     const locked=fpeCollisionSafeStep(agent,ud[lockXKey],ud[lockZKey],maxStep);
-    if(locked.moved)desired={x:locked.x,z:locked.z};else{ud.navigationMode='locked-detour-blocked';return false;}
+    if(locked.moved)desired={x:locked.x,z:locked.z};else{ud[lockXKey]=null;ud[lockZKey]=null;const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);if(alternate){desired={x:alternate.x,z:alternate.z};ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}else{ud.navigationMode='locked-detour-reselect';}}
    }else{
     ud[lockXKey]=null;ud[lockZKey]=null;
     const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);

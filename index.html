@@ -383,8 +383,14 @@ function fpeGetScreenSpaceSteering(agent,target){
   if(screenX< -1.25||screenX>1.25||screenY< -1.25||screenY>1.25)continue;
   projected.push({x:screenX,y:screenY,depth});
  }
- const probeDistance=Math.min(1.05,Math.max(.42,Math.hypot(target.x-p.x,target.z-p.z)));
+ const targetDistance=Math.hypot(target.x-p.x,target.z-p.z);
+ // Read the actual school map farther ahead than the immediate movement step.
+ // Door openings are represented by missing wall segments in the obstacle map,
+ // so a candidate is useful only when its projected lane is physically connected.
+ const mapLookahead=Math.min(3.6,Math.max(1.6,targetDistance));
+ const probeDistance=Math.min(.9,Math.max(.42,targetDistance));
  const ranked=[];
+
  // Fixed screen-space steering samples; each is evaluated against the
  // individual projected obstacle silhouettes, then physically swept.
  for(let i=0;i<=32;i++){
@@ -412,6 +418,11 @@ function fpeGetScreenSpaceSteering(agent,target){
  ranked.sort((a,b)=>a.score-b.score);
  let validatedCount=0,collisionRejected=0,alignmentRejected=0,best=null;
  for(const candidate of ranked){
+  // Long-range map test distinguishes a real doorway/corridor from empty
+  // screen space. The wall map has gaps where doorways actually exist.
+  const mapClear=fpeMapSegmentClear(p.x,p.z,p.x+candidate.x*mapLookahead,p.z+candidate.z*mapLookahead,.42);
+  if(!mapClear){collisionRejected++;continue;}
+  // Separately validate a short physical step so immediate collision remains authoritative.
   const probe=fpeCollisionSafeStep(agent,candidate.x,candidate.z,probeDistance);
   if(!probe.moved){collisionRejected++;continue;}
   const len=Math.hypot(probe.x,probe.z)||1;
@@ -420,11 +431,12 @@ function fpeGetScreenSpaceSteering(agent,target){
   validatedCount++;
   const actualX=probe.x/len,actualZ=probe.z/len;
   const progress=actualX*Math.sin(targetYaw)+actualZ*Math.cos(targetYaw);
-  const validated={...candidate,validatedDirection:{x:actualX,z:actualZ},validatedDistance:len,progress};
-  const validatedScore=candidate.score-progress*.045;
+  const mapProgress=Math.min(1,mapLookahead/Math.max(targetDistance,.01));
+  const validated={...candidate,validatedDirection:{x:actualX,z:actualZ},validatedDistance:len,progress,mapClear:true,mapLookahead};
+  const validatedScore=candidate.score-progress*.045-mapProgress*.08;
   if(!best||validatedScore<best.validatedScore)best={...validated,validatedScore};
  }
- ud.screenCandidateCount=ranked.length;ud.screenValidatedCandidateCount=validatedCount;
+ ud.screenCandidateCount=ranked.length;ud.screenValidatedCandidateCount=validatedCount;ud.screenMapLookahead=mapLookahead;ud.screenMapValidatedCount=validatedCount;
  ud.screenCollisionRejected=collisionRejected;ud.screenAlignmentRejected=alignmentRejected;
  ud.screenProjectedObstacles=projected.length;ud.screenMergedObstacleIntervals=[];
  ud.screenOpenGaps=ranked.map(v=>({screenX:v.screenX,score:v.score,obstacleCost:v.obstacleCost,clearance:v.clearance}));
@@ -504,7 +516,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  ud.gapHeading=actualHeading;ud.gapTravelDirection={x:actualX,z:actualZ};
  root.rotation.y=actualHeading;if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
  ud.fpeVectorSteering={x:actualX,z:actualZ};ud.lastCollisionAlignment=alignment;
- ud.navigationMode=chosen?'perspective-screen-space-steering':'collision-validated-gap-recovery';ud.screenChosenGap=chosen||null;ud.lastScreenGap=chosen||null;
+ ud.navigationMode=chosen?'map-aware-perspective-screen-space':'collision-validated-gap-recovery';ud.screenChosenGap=chosen||null;ud.lastScreenGap=chosen||null;
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
 }
@@ -662,7 +674,7 @@ function updateGapSteeringDebug(){
  const ud=chosen.agent.root.userData||{},g=ud.screenChosenGap,all=ud.screenOpenGaps||[];
  const status=g?'CANDIDATE SELECTED':ud.navigationMode==='collision-validated-gap-recovery'?'USING COLLISION RECOVERY':ud.navigationMode||'WAITING FOR UPDATE';
  const fmt=v=>Number.isFinite(v)?v.toFixed(3):'—';
- el.innerHTML='<b>PERSPECTIVE SCREEN-SPACE STEERING</b>\\n'+chosen.kind+' · '+status+
+ el.innerHTML='<b>MAP-AWARE PERSPECTIVE SCREEN-SPACE</b>\\n'+chosen.kind+' · '+status+
   '\\nProjected obstacles: '+(ud.screenProjectedObstacles??0)+
   '\\nScreen samples / candidates: '+(ud.screenMergedObstacleIntervals?Math.max(0,ud.screenMergedObstacleIntervals.length+1):0)+' / '+all.length+
   '\\nCollision accepted: '+(ud.screenValidatedCandidateCount??0)+

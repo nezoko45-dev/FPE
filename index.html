@@ -487,60 +487,25 @@ function bestEffortTeacherStep(agent,x,z,maxStep,radius){
  return step&&step.moved?step:null;
 }
 function moveTeacherPersistentVector(agent,target,dt,speed){
- const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
- const movementDt=Number.isFinite(dt)?THREE.MathUtils.clamp(dt,0,.05):1/60;
- const isSurvivor=!!agent.isSurvivor;
+ const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),movementDt=Number.isFinite(dt)?THREE.MathUtils.clamp(dt,0,.05):1/60,isSurvivor=!!agent.isSurvivor;
  speed=isSurvivor?(Number.isFinite(speed)&&speed>0?speed:1.5):7;
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return false;
- const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- if(distance<.14)return false;
- const bodyRadius=isSurvivor?.38:.58,maxStep=Math.min(speed*movementDt,distance);
- const options=fpeVisibleObstacleRingCandidates(agent,target);
- const ranked=[];
- for(const option of options){
-  const len=Math.hypot(option.x,option.z)||1,dirX=option.x/len,dirZ=option.z/len;
-  const progress=(dirX*dx+dirZ*dz)/distance;
-  const targetDistance=Math.hypot(target.x-(p.x+dirX*maxStep),target.z-(p.z+dirZ*maxStep));
-  const previous=ud.fpeCandidateHeading;
-  const persistence=previous?(dirX*previous.x+dirZ*previous.z)*.12:0;
-  ranked.push({dirX,dirZ,score:progress*2.5-targetDistance*.025+persistence});
- }
- const goalLen=distance||1,goalX=dx/goalLen,goalZ=dz/goalLen;
- ranked.sort((a,b)=>b.score-a.score);
- // Try the camera-generated object-ring candidates first, then direct chase,
- // then nearby headings. A rejected candidate must never freeze the NPC.
- const attempts=[];
- for(const item of ranked)attempts.push({x:item.dirX,z:item.dirZ});
- attempts.push({x:goalX,z:goalZ});
- // Cover the full circle so an NPC can sidestep or back out when the
- // direct chase and visible-object candidates are blocked.
- for(let i=0;i<32;i++){
-  const angle=i*Math.PI*2/32,c=Math.cos(angle),sn=Math.sin(angle);
-  attempts.push({x:goalX*c-goalZ*sn,z:goalX*sn+goalZ*c});
- }
- let moved=null;
- // Try normal speed first, then shorter collision-safe steps to avoid freezing
- // at tight doorway edges or when only a small opening is available.
- for(const dir of attempts){
-  for(const fraction of [1,.75,.5,.25,.125]){
-   const result=fpeCollisionSafeStep(agent,dir.x,dir.z,maxStep*fraction,bodyRadius);
-   if(result?.moved&&Math.hypot(result.x,result.z)>.00001){
-    moved=result;break;
-   }
-  }
-  if(moved)break;
- }
- if(!moved){ud.navigationMode='waiting-for-clear-step';return false}
- const actualLen=Math.hypot(moved.x,moved.z)||1,actualX=moved.x/actualLen,actualZ=moved.z/actualLen;
- p.x+=moved.x;p.z+=moved.z;
- const yaw=Math.atan2(actualX,actualZ),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
- root.rotation.y+=THREE.MathUtils.clamp(delta,-movementDt*9,movementDt*9);
- if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
- ud.fpeCandidateHeading={x:actualX,z:actualZ};
- ud.fpeVectorSteering={x:actualX,z:actualZ};
- ud.navigationMode='following-camera-obstacle-candidates';
- if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
- return true;
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.14)return false;
+ const bodyRadius=isSurvivor?.38:.58,maxStep=Math.min(speed*movementDt,distance),desired=Math.atan2(dx,dz),look=Math.min(3.2,Math.max(1.8,distance));
+ const camera=ud.clearSpaceLookCamera||(ud.clearSpaceLookCamera=new THREE.PerspectiveCamera(105,1.5,.08,48));
+ camera.aspect=1.5;camera.fov=105;camera.near=.08;camera.far=48;camera.position.set(p.x,p.y+1.25,p.z);
+ const clearAt=yaw=>fpeMapSegmentClear(p.x,p.z,p.x+Math.sin(yaw)*look,p.z+Math.cos(yaw)*look,bodyRadius);
+ let scanYaw=Number.isFinite(ud.clearSpaceScanYaw)?ud.clearSpaceScanYaw:desired;
+ if(clearAt(desired)){scanYaw=desired;ud.clearSpaceScanning=false;}
+ else if(!clearAt(scanYaw)){ud.clearSpaceScanning=true;scanYaw+=movementDt*5.2;if(scanYaw-desired>Math.PI*2)scanYaw=desired;for(let i=0;i<3&&!clearAt(scanYaw);i++)scanYaw+=movementDt*5.2;}
+ camera.rotation.set(-.025,scanYaw+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);ud.clearSpaceScanYaw=scanYaw;
+ if(!clearAt(scanYaw)){ud.navigationMode='camera-looking-for-clear-space';return false;}
+ const moved=fpeCollisionSafeStep(agent,Math.sin(scanYaw),Math.cos(scanYaw),maxStep,bodyRadius);
+ if(!moved?.moved||Math.hypot(moved.x,moved.z)<.00001){ud.clearSpaceScanning=true;ud.clearSpaceScanYaw=scanYaw+movementDt*5.2;ud.navigationMode='camera-looking-for-clear-space';return false;}
+ const len=Math.hypot(moved.x,moved.z)||1,actualX=moved.x/len,actualZ=moved.z/len;p.x+=moved.x;p.z+=moved.z;
+ const yaw=Math.atan2(actualX,actualZ),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-movementDt*9,movementDt*9);
+ if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);ud.fpeVectorSteering={x:actualX,z:actualZ};ud.navigationMode=ud.clearSpaceScanning?'perspective-camera-clear-space-scan':'direct-camera-chase';
+ if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){

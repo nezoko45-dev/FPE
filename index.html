@@ -451,7 +451,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   timer+=(count-(ud[lastCountKey]||0));ud[lastCountKey]=count;
  }
  ud[timerKey]=timer;
- if(count>0&&timer>0){
+ if(!isSurvivor&&count>0&&timer>0){
   let lockValid=Number.isFinite(ud[lockXKey])&&Number.isFinite(ud[lockZKey]);
   if(lockValid&&isSurvivor){
    if(fpeMapSegmentClear(p.x,p.z,p.x+ud[lockXKey]*maxStep,p.z+ud[lockZKey]*maxStep,.34))desired={x:ud[lockXKey],z:ud[lockZKey]};
@@ -484,7 +484,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   let dirX=desired.x,dirZ=desired.z;
   const immediate=(x,z)=>fpeMapSegmentClear(p.x,p.z,p.x+x*maxStep,p.z+z*maxStep,.34);
   const lockedX=ud[lockXKey],lockedZ=ud[lockZKey];
-  const hasLock=count>0&&timer>0&&Number.isFinite(lockedX)&&Number.isFinite(lockedZ);
+  const hasLock=count>0&&timer>0&&Number.isFinite(lockedX)&&Number.isFinite(lockedZ)&&fpeMainNavigationRayClear(agent,lockedX,lockedZ,navigationRayDistance,bodyRadius);
   if(hasLock&&immediate(lockedX,lockedZ)){dirX=lockedX;dirZ=lockedZ}
   // Start detouring as soon as the long navigation ray sees an obstruction,
   // not only when the survivor is already close enough to collide with it.

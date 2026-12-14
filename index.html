@@ -706,9 +706,12 @@ function updateSurvivorWander(s,dt){
   return;
  }
  s.fleeTarget=null;s.fleeFrom=null; if(updateSurvivorCollecting(s,dt))return;
- const wanderStalled=s.wanderProgress&&elapsed-(s.wanderProgressAt||0)>1.2&&Math.hypot(p.x-s.wanderProgress.x,p.z-s.wanderProgress.z)<.16;
- if(!s.wanderTarget||Math.hypot(p.x-s.wanderTarget.x,p.z-s.wanderTarget.z)<.65||elapsed>(s.wanderUntil||0)||wanderStalled){
-  s.wanderTarget=chooseSurvivorTrailGoal(s);s.wanderUntil=elapsed+7+Math.random()*7;s.wanderProgress=p.clone();s.wanderProgressAt=elapsed;
+ // Keep each roam destination until it is actually reached. A short timeout
+ // was making survivors abandon valid destinations and reverse direction,
+ // producing a visible back-and-forth pacing loop.
+ const wanderStalled=s.wanderProgress&&elapsed-(s.wanderProgressAt||0)>3.8&&Math.hypot(p.x-s.wanderProgress.x,p.z-s.wanderProgress.z)<.2;
+ if(!s.wanderTarget||Math.hypot(p.x-s.wanderTarget.x,p.z-s.wanderTarget.z)<.75||wanderStalled){
+  s.wanderTarget=chooseSurvivorTrailGoal(s);s.wanderProgress=p.clone();s.wanderProgressAt=elapsed;
  }
  if(!s.wanderProgress||Math.hypot(p.x-s.wanderProgress.x,p.z-s.wanderProgress.z)>.16){s.wanderProgress=p.clone();s.wanderProgressAt=elapsed}
  const beforeX=p.x,beforeZ=p.z;

@@ -472,40 +472,55 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // and progress, then validate only the next movement segment. A blocked
  // long ray is a steering hint, never a reason to stop or reject a doorway.
  if(isSurvivor){
-  let dirX=desired.x,dirZ=desired.z;
   const immediate=(x,z)=>fpeMapSegmentClear(p.x,p.z,p.x+x*maxStep,p.z+z*maxStep,bodyRadius);
-  const previous=ud.survivorDetourDirection;
-  const candidates=[0,10,-10,20,-20,32,-32,45,-45,60,-60,78,-78,100,-100,125,-125,150,-150,180];
-  let best=null,bestScore=-Infinity,preferred=null,preferredScore=-Infinity;
-  for(const degrees of candidates){
-   const yaw=targetYaw+THREE.MathUtils.degToRad(degrees),x=Math.sin(yaw),z=Math.cos(yaw);
-   if(!immediate(x,z))continue;
-   const clearance=fpeMainNavigationRayClearance(agent,x,z,navigationRayDistance,bodyRadius);
-   const progress=(x*dx+z*dz)/(distance||1);
-   const persistence=previous?(x*previous.x+z*previous.z)*.34:0;
-   const score=(clearance/navigationRayDistance)*.72+progress*.48+persistence-Math.abs(degrees)*.0001;
-   if(score>bestScore){bestScore=score;best={x,z,clearance};}
-   if(previous&&(x*previous.x+z*previous.z)>.94&&score>preferredScore){preferredScore=score;preferred={x,z,clearance};}
+  const hasLock=Number.isFinite(ud[lockXKey])&&Number.isFinite(ud[lockZKey])&&timer>0;
+  let dirX=hasLock?ud[lockXKey]:desired.x,dirZ=hasLock?ud[lockZKey]:desired.z;
+  if(!hasLock){
+   const previous=ud.survivorDetourDirection;
+   const candidates=[0,10,-10,20,-20,32,-32,45,-45,60,-60,78,-78,100,-100,125,-125,150,-150,180];
+   let best=null,bestScore=-Infinity,preferred=null,preferredScore=-Infinity;
+   for(const degrees of candidates){
+    const yaw=targetYaw+THREE.MathUtils.degToRad(degrees),x=Math.sin(yaw),z=Math.cos(yaw);
+    if(!immediate(x,z))continue;
+    const clearance=fpeMainNavigationRayClearance(agent,x,z,navigationRayDistance,bodyRadius);
+    const progress=(x*dx+z*dz)/(distance||1);
+    const persistence=previous?(x*previous.x+z*previous.z)*.34:0;
+    const score=(clearance/navigationRayDistance)*.72+progress*.48+persistence-Math.abs(degrees)*.0001;
+    if(score>bestScore){bestScore=score;best={x,z,clearance,degrees};}
+    if(previous&&(x*previous.x+z*previous.z)>.94&&score>preferredScore){preferredScore=score;preferred={x,z,clearance,degrees};}
+   }
+   if(preferred&&best&&preferredScore>=bestScore-.16)best=preferred;
+   if(best){
+    dirX=best.x;dirZ=best.z;
+    ud.survivorDetourDirection={x:dirX,z:dirZ};
+    ud.survivorRayClearance=best.clearance;
+    ud.survivorLockedObjectCount=count;
+    ud.survivorLockedAngle=best.degrees;
+    // Lock an alternate direction for one second per visible projected object.
+    timer=count>0?count:0;
+    if(timer>0){ud[lockXKey]=dirX;ud[lockZKey]=dirZ;}
+    ud.navigationMode=best.clearance>=navigationRayDistance-.05?'survivor-ray-clear':'survivor-ray-detour';
+   }else{
+    const escape=fpeCollisionSafeStep(agent,desired.x,desired.z,Math.max(maxStep,.12),bodyRadius);
+    if(!escape.moved){ud.navigationMode='survivor-ray-escape-blocked';ud.lastCollisionAlignment=-1;return false;}
+    p.x+=escape.x;p.z+=escape.z;
+    const len=Math.hypot(escape.x,escape.z)||1,moveX=escape.x/len,moveZ=escape.z/len;
+    ud.gapHeading=Math.atan2(moveX,moveZ);ud.gapTravelDirection={x:moveX,z:moveZ};
+    root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(moveX,0,moveZ);
+    ud.fpeVectorSteering={x:moveX,z:moveZ};ud.navigationMode='survivor-ray-collision-escape';
+    return true;
+   }
   }
-  // Keep a detour stable while it remains physically open and is not
-  // substantially worse than the best available ray.
-  if(preferred&&best&&preferredScore>=bestScore-.16)best=preferred;
-  if(best){
-   dirX=best.x;dirZ=best.z;
-   ud.survivorDetourDirection={x:dirX,z:dirZ};
-   ud.survivorRayClearance=best.clearance;
-   ud.navigationMode=best.clearance>=navigationRayDistance-.05?'survivor-ray-clear':'survivor-ray-detour';
-  }else{
-   // If already touching/overlapping geometry, let the collision solver
-   // find a small safe escape step rather than freezing the survivor.
-   const escape=fpeCollisionSafeStep(agent,desired.x,desired.z,Math.max(maxStep,.12),bodyRadius);
-   if(!escape.moved){ud.navigationMode='survivor-ray-escape-blocked';ud.lastCollisionAlignment=-1;return false;}
+  // Retain the selected direction until the object-count lock expires.
+  if(!immediate(dirX,dirZ)){
+   const escape=fpeCollisionSafeStep(agent,dirX,dirZ,Math.max(maxStep,.12),bodyRadius);
+   if(!escape.moved){ud[lockXKey]=null;ud[lockZKey]=null;ud[timerKey]=0;ud.navigationMode='survivor-ray-lock-blocked';return false;}
    p.x+=escape.x;p.z+=escape.z;
    const len=Math.hypot(escape.x,escape.z)||1,moveX=escape.x/len,moveZ=escape.z/len;
    ud.gapHeading=Math.atan2(moveX,moveZ);ud.gapTravelDirection={x:moveX,z:moveZ};
    root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(moveX,0,moveZ);
    ud.fpeVectorSteering={x:moveX,z:moveZ};ud.navigationMode='survivor-ray-collision-escape';
-   return true;
+   ud[timerKey]=timer;return true;
   }
   const desiredYaw=Math.atan2(dirX,dirZ),currentHeading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
   const delta=Math.atan2(Math.sin(desiredYaw-currentHeading),Math.cos(desiredYaw-currentHeading));
@@ -522,57 +537,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   ud.gapHeading=Math.atan2(moveX,moveZ);ud.gapTravelDirection={x:moveX,z:moveZ};
   root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(moveX,0,moveZ);
   ud.fpeVectorSteering={x:moveX,z:moveZ};
-  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
-  return true;
- }
- // Teacher steering: screen object count determines how long the chosen
- // clear route stays locked. Pick the least-deviated clear ray toward the target.
- if(!isSurvivor){
-  const rayDistance=24,angles=[0,6,-6,12,-12,18,-18,25,-25,33,-33,42,-42,52,-52,64,-64,78,-78,94,-94,112,-112,132,-132,154,-154,180];
-  const hasLock=Number.isFinite(ud[lockXKey])&&Number.isFinite(ud[lockZKey])&&timer>0;
-  let dirX=hasLock?ud[lockXKey]:0,dirZ=hasLock?ud[lockZKey]:1;
-  if(!hasLock){
-   let bestClear=null,bestClearAngle=Infinity,bestFallback=null,bestFallbackScore=-Infinity;
-   for(const degrees of angles){
-    const yaw=targetYaw+THREE.MathUtils.degToRad(degrees),x=Math.sin(yaw),z=Math.cos(yaw);
-    if(!fpeMapSegmentClear(p.x,p.z,p.x+x*maxStep,p.z+z*maxStep,bodyRadius))continue;
-    const clearance=fpeMainNavigationRayClearance(agent,x,z,rayDistance,bodyRadius);
-    const progress=x*(dx/(distance||1))+z*(dz/(distance||1));
-    const score=(clearance/rayDistance)*.8+progress*.2-Math.abs(degrees)*.00001;
-    if(clearance>=rayDistance-.05&&Math.abs(degrees)<bestClearAngle){bestClear={x,z,clearance,degrees};bestClearAngle=Math.abs(degrees);}
-    if(score>bestFallbackScore){bestFallbackScore=score;bestFallback={x,z,clearance,degrees};}
-   }
-   const chosen=bestClear||bestFallback;
-   if(!chosen){
-    const escape=fpeCollisionSafeStep(agent,Math.sin(targetYaw),Math.cos(targetYaw),Math.max(maxStep,.12),bodyRadius);
-    if(!escape.moved){ud.navigationMode='teacher-ray-no-clear-step';ud.lastCollisionAlignment=-1;return false;}
-    p.x+=escape.x;p.z+=escape.z;
-    const length=Math.hypot(escape.x,escape.z)||1,ax=escape.x/length,az=escape.z/length;
-    ud.gapHeading=Math.atan2(ax,az);ud.gapTravelDirection={x:ax,z:az};root.rotation.y=ud.gapHeading;
-    if(agent.moveDir?.set)agent.moveDir.set(ax,0,az);
-    ud.fpeVectorSteering={x:ax,z:az};ud.navigationMode='teacher-ray-escape';return true;
-   }
-   dirX=chosen.x;dirZ=chosen.z;
-   // One second per visible projected obstacle; more objects mean a longer lock.
-   timer=Math.max(1,count);
-   ud[lockXKey]=dirX;ud[lockZKey]=dirZ;
-   ud.teacherLockedObjectCount=count;ud.teacherLockedAngle=chosen.degrees;
-   ud.teacherRayClearance=chosen.clearance;
-  }
-  // Keep the selected direction until its count-based timer expires.
-  // Collision checks remain authoritative on every movement step.
-  let teacherStep=fpeCollisionSafeStep(agent,dirX,dirZ,maxStep,bodyRadius);
-  if(!teacherStep.moved){
-   ud[lockXKey]=null;ud[lockZKey]=null;ud[timerKey]=0;
-   ud.navigationMode='teacher-ray-lock-blocked';ud.lastCollisionAlignment=-1;return false;
-  }
-  const length=Math.hypot(teacherStep.x,teacherStep.z)||1,moveX=teacherStep.x/length,moveZ=teacherStep.z/length;
-  p.x+=teacherStep.x;p.z+=teacherStep.z;
-  ud.gapHeading=Math.atan2(moveX,moveZ);ud.gapTravelDirection={x:moveX,z:moveZ};
-  root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(moveX,0,moveZ);
-  ud.fpeVectorSteering={x:moveX,z:moveZ};
-  ud.navigationMode=count>0?'teacher-screen-count-raycast-lock':'teacher-direct-raycast-chase';
-  ud.teacherDirectionLockRemaining=timer;ud[timerKey]=timer;
+  ud.survivorDirectionLockRemaining=timer;ud[timerKey]=timer;
   if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
   return true;
  }

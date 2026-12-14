@@ -384,26 +384,24 @@ function fpeCountPerspectiveCameraObjects(agent,target){
  camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const projectedPoint=new THREE.Vector3();
  let count=0;
- const candidates=[0],seen=new Set(['0']);
- const addCandidate=degrees=>{
-  const value=Math.round(THREE.MathUtils.clamp(degrees,-170,170));
-  if(!seen.has(String(value))){seen.add(String(value));candidates.push(value);}
- };
- // Generate fresh detour directions from each obstacle's projected screen X.
- // No selected direction is retained between frames.
+ const candidates=[];
+ const vx=target.x-p.x,vz=target.z-p.z,vlen=Math.hypot(vx,vz)||1;
+ const fx=vx/vlen,fz=vz/vlen,sideX=fz,sideZ=-fx;
+ // Camera visibility selects obstacles; candidate destinations use world coordinates.
  for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,24)){
   const b=entry.box,c=entry.contour;
   if(!b?.min||!b?.max||!c||b.min.y>2.05||b.max.y<.05)continue;
-  projectedPoint.set((c.minX+c.maxX)*.5,Math.max(.7,Math.min(2.1,(b.min.y+b.max.y)*.5)),(c.minZ+c.maxZ)*.5);
+  const centerX=(c.minX+c.maxX)*.5,centerZ=(c.minZ+c.maxZ)*.5;
+  projectedPoint.set(centerX,Math.max(.7,Math.min(2.1,(b.min.y+b.max.y)*.5)),centerZ);
   projectedPoint.project(camera);
   if(projectedPoint.z< -1||projectedPoint.z>1||projectedPoint.x< -1||projectedPoint.x>1||projectedPoint.y< -1||projectedPoint.y>1)continue;
   count++;
-  const away=Math.sign(projectedPoint.x||1);
-  const offset=THREE.MathUtils.clamp(12+Math.abs(projectedPoint.x)*28,12,42);
-  addCandidate(away*offset);
-  addCandidate(-away*offset);
-  addCandidate(away*(offset+18));
-  addCandidate(-away*(offset+18));
+  const halfX=(b.max.x-b.min.x)*.5,halfZ=(b.max.z-b.min.z)*.5;
+  const sideExtent=Math.abs(sideX)*halfX+Math.abs(sideZ)*halfZ;
+  const forwardExtent=Math.abs(fx)*halfX+Math.abs(fz)*halfZ;
+  const sideOffset=sideExtent+.58+1.15,forwardOffset=forwardExtent+.9;
+  candidates.push({x:centerX+sideX*sideOffset+fx*forwardOffset,z:centerZ+sideZ*sideOffset+fz*forwardOffset,side:1});
+  candidates.push({x:centerX-sideX*sideOffset+fx*forwardOffset,z:centerZ-sideZ*sideOffset+fz*forwardOffset,side:-1});
  }
  ud.perspectiveObjectCount=count;
  ud.screenProjectedObstacles=count;
@@ -471,66 +469,45 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const targetYaw=Math.atan2(dx,dz);
  let desired={x:Math.sin(targetYaw),z:Math.cos(targetYaw)};
  const count=fpeCountPerspectiveCameraObjects(agent,target);
- const screenCandidates=Array.isArray(ud.screenNavigationCandidates)?ud.screenNavigationCandidates:[0];
- const candidateDirections=(screenCandidates.length?screenCandidates:[0]).map(degrees=>{
-  const yaw=targetYaw+THREE.MathUtils.degToRad(degrees);
-  return {x:Math.sin(yaw),z:Math.cos(yaw),degrees};
- });
- // Re-evaluate camera-generated candidates every frame. No direction locks.
- if(isSurvivor){
-  let best=null,bestScore=-Infinity;
-  for(const candidate of candidateDirections){
-   if(!fpeMapSegmentClear(p.x,p.z,p.x+candidate.x*maxStep,p.z+candidate.z*maxStep,bodyRadius))continue;
-   const clearance=fpeMainNavigationRayClearance(agent,candidate.x,candidate.z,24,bodyRadius);
-   const progress=(candidate.x*dx+candidate.z*dz)/(distance||1);
-   const previous=ud.survivorDetourDirection;
-   const persistence=previous?(candidate.x*previous.x+candidate.z*previous.z)*.08:0;
-   const score=clearance/24*.72+progress*.48+persistence-Math.abs(candidate.degrees)*.0001;
-   if(score>bestScore){bestScore=score;best={...candidate,clearance};}
-  }
-  if(!best){
-   const escape=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep,bodyRadius);
-   if(!escape.moved){ud.navigationMode='survivor-camera-candidates-blocked';return false;}
-   p.x+=escape.x;p.z+=escape.z;
-   const len=Math.hypot(escape.x,escape.z)||1,mx=escape.x/len,mz=escape.z/len;
-   ud.gapHeading=Math.atan2(mx,mz);ud.gapTravelDirection={x:mx,z:mz};
-   root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
-   ud.fpeVectorSteering={x:mx,z:mz};ud.navigationMode='survivor-collision-safe-escape';
-   return true;
-  }
-  desired={x:best.x,z:best.z};
-  ud.survivorDetourDirection={x:best.x,z:best.z};
-  ud.survivorRayClearance=best.clearance;ud.survivorCandidateAngle=best.degrees;
-  ud.navigationMode=best.clearance>=23.95?'survivor-camera-candidate-clear':'survivor-camera-candidate-detour';
- }else{
-  let best=null,bestScore=-Infinity;
-  for(const candidate of candidateDirections){
-   if(!fpeMapSegmentClear(p.x,p.z,p.x+candidate.x*maxStep,p.z+candidate.z*maxStep,bodyRadius))continue;
-   const clearance=fpeMainNavigationRayClearance(agent,candidate.x,candidate.z,24,bodyRadius);
-   const progress=(candidate.x*dx+candidate.z*dz)/(distance||1);
-   const score=clearance/24*.8+progress*.2-Math.abs(candidate.degrees)*.0001;
-   if(score>bestScore){bestScore=score;best={...candidate,clearance};}
-  }
-  if(best){
-   desired={x:best.x,z:best.z};ud.teacherCandidateAngle=best.degrees;ud.teacherRayClearance=best.clearance;
-   ud.navigationMode=best.clearance>=23.95?'teacher-camera-candidate-clear':'teacher-camera-candidate-detour';
-  }else{
-   const escape=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep,bodyRadius);
-   if(!escape.moved){ud.navigationMode='teacher-camera-candidates-blocked';return false;}
-   p.x+=escape.x;p.z+=escape.z;
-   const len=Math.hypot(escape.x,escape.z)||1,mx=escape.x/len,mz=escape.z/len;
-   ud.gapHeading=Math.atan2(mx,mz);ud.gapTravelDirection={x:mx,z:mz};
-   root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
-   ud.fpeVectorSteering={x:mx,z:mz};ud.navigationMode='teacher-collision-safe-escape';
-   return true;
-  }
+ const worldCandidates=Array.isArray(ud.screenNavigationCandidates)?ud.screenNavigationCandidates:[];
+ const candidateDirections=[{x:desired.x,z:desired.z,world:false}];
+ for(const point of worldCandidates){
+  const vx=point.x-p.x,vz=point.z-p.z,len=Math.hypot(vx,vz);
+  if(len>.05)candidateDirections.push({x:vx/len,z:vz/len,world:true,waypointX:point.x,waypointZ:point.z,side:point.side});
  }
+ // Re-evaluate world-coordinate detour points every frame. No route is locked.
+ let best=null,bestScore=-Infinity;
+ for(const candidate of candidateDirections){
+  if(!fpeMapSegmentClear(p.x,p.z,p.x+candidate.x*maxStep,p.z+candidate.z*maxStep,bodyRadius))continue;
+  const clearance=fpeMainNavigationRayClearance(agent,candidate.x,candidate.z,24,bodyRadius);
+  const progress=(candidate.x*dx+candidate.z*dz)/(distance||1);
+  const waypointBonus=candidate.world?Math.max(-.12,Math.min(.12,(distance-Math.hypot(candidate.waypointX-target.x,candidate.waypointZ-target.z))*.004)):0;
+  const previous=isSurvivor?ud.survivorDetourDirection:ud.teacherDetourDirection;
+  const persistence=previous?(candidate.x*previous.x+candidate.z*previous.z)*.08:0;
+  const score=clearance/24*.72+progress*.42+persistence+waypointBonus;
+  if(score>bestScore){bestScore=score;best={...candidate,clearance};}
+ }
+ if(!best){
+  const escape=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep,bodyRadius);
+  if(!escape.moved){ud.navigationMode='camera-world-candidates-blocked';return false;}
+  p.x+=escape.x;p.z+=escape.z;
+  const len=Math.hypot(escape.x,escape.z)||1,mx=escape.x/len,mz=escape.z/len;
+  ud.gapHeading=Math.atan2(mx,mz);ud.gapTravelDirection={x:mx,z:mz};
+  root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
+  ud.fpeVectorSteering={x:mx,z:mz};ud.navigationMode='collision-safe-world-candidate-escape';
+  return true;
+ }
+ desired={x:best.x,z:best.z};
+ const directionKey=isSurvivor?'survivorDetourDirection':'teacherDetourDirection';
+ ud[directionKey]={x:best.x,z:best.z};
+ ud.cameraWorldCandidate=best.world?{x:best.waypointX,z:best.waypointZ,side:best.side}:null;
+ ud.cameraCandidateRayClearance=best.clearance;
+ ud.navigationMode=best.world?'perspective-world-waypoint-raycast':'direct-raycast-chase';
  let probe=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep,bodyRadius);
  if(!probe.moved){
   const alternate=fpeMainRaycastAlternate(agent,targetYaw,maxStep);
   if(alternate){
    desired={x:alternate.dirX,z:alternate.dirZ};
-   if(count>0&&timer>0){ud[lockXKey]=alternate.dirX;ud[lockZKey]=alternate.dirZ;}
    probe=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep);
   }
  }

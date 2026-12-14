@@ -415,7 +415,7 @@ function fpeMainNavigationRayClear(agent,dirX,dirZ,distance,radius=.58){
  }
  return true;
 }
-function fpeMainRaycastAlternate(agent,baseYaw,maxStep,radius=agent.isSurvivor?.38:.58,rayDistance=agent.isSurvivor?10:Math.max(maxStep,.9)){
+function fpeMainRaycastAlternate(agent,baseYaw,maxStep,radius=agent.isSurvivor?.38:.58,rayDistance=agent.isSurvivor?24:Math.max(maxStep,.9)){
  for(const degrees of [12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
   const yaw=baseYaw+THREE.MathUtils.degToRad(degrees),x=Math.sin(yaw),z=Math.cos(yaw);
   if(!fpeMainNavigationRayClear(agent,x,z,Math.max(maxStep,rayDistance),radius))continue;
@@ -436,7 +436,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const bodyRadius=isSurvivor?.38:.58;
  const maxStep=Math.min(speed*movementDt,distance);
  // Survivors scan a full 10 units ahead when choosing or validating a route.
- const navigationRayDistance=isSurvivor?10:Math.max(maxStep,.9);
+ const navigationRayDistance=isSurvivor?24:Math.max(maxStep,.9);
  const targetYaw=Math.atan2(dx,dz);
  let desired={x:Math.sin(targetYaw),z:Math.cos(targetYaw)};
  const count=fpeCountPerspectiveCameraObjects(agent,target);

@@ -3,7 +3,10 @@
 <style>
 *{box-sizing:border-box}body{margin:0;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:3;top:12px;left:12px;background:#101722dd;border:1px solid #ffffff35;border-radius:10px;padding:12px 16px;min-width:220px;line-height:1.65}#hud b{color:#ffe36a}#msg{color:#ff8c8c}#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#10131beF}#panel{max-width:560px;padding:32px;background:#202635;border:1px solid #ffffff35;border-radius:16px;text-align:center}button{font:inherit;font-weight:700;padding:12px 24px;border:0;border-radius:9px;background:#f0d65a;color:#181818;cursor:pointer}#hint{opacity:.75;font-size:13px}#gapDebug{position:fixed;right:12px;top:12px;z-index:4;max-width:300px;background:#101722eF;color:#e8f1ff;border:1px solid #70d8ff99;border-radius:10px;padding:10px 12px;font:12px/1.5 monospace;pointer-events:none;white-space:pre-line}#gapDebug b{color:#7ee7ff} #navMonitor{position:fixed;right:12px;bottom:12px;width:300px;height:220px;z-index:2;border:2px solid #70d8ff;background:#10172255;pointer-events:none;box-shadow:0 0 18px #0009}#navMonitorLabel{position:absolute;left:0;right:0;top:0;padding:5px 8px;background:#101722dd;color:#7ee7ff;font:11px/1.3 monospace;letter-spacing:.08em}
 </style></head><body>
-<div id="navMonitor"><div id="navMonitorLabel">NPC TOP-DOWN CAMERA · WAITING</div></div>\n<div id="gapDebug">GAP STEERING\nWaiting for NPC data…</div>\n<div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
+<div id="navMonitor"><div id="navMonitorLabel">NPC TOP-DOWN CAMERA · WAITING</div></div>
+<div id="gapDebug">CAMERA CANDIDATES
+Waiting for NPC data…</div>
+<div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
 <div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · Esc release mouse</p></div></div>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}
@@ -489,16 +492,23 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const attempts=[];
  for(const item of ranked)attempts.push({x:item.dirX,z:item.dirZ});
  attempts.push({x:goalX,z:goalZ});
- for(let i=0;i<24;i++){
-  const angle=(i-11.5)*Math.PI/24,c=Math.cos(angle),sn=Math.sin(angle);
+ // Cover the full circle so an NPC can sidestep or back out when the
+ // direct chase and visible-object candidates are blocked.
+ for(let i=0;i<32;i++){
+  const angle=i*Math.PI*2/32,c=Math.cos(angle),sn=Math.sin(angle);
   attempts.push({x:goalX*c-goalZ*sn,z:goalX*sn+goalZ*c});
  }
  let moved=null;
+ // Try normal speed first, then shorter collision-safe steps to avoid freezing
+ // at tight doorway edges or when only a small opening is available.
  for(const dir of attempts){
-  const result=fpeCollisionSafeStep(agent,dir.x,dir.z,maxStep,bodyRadius);
-  if(result?.moved&&Math.hypot(result.x,result.z)>.00001){
-   moved=result;break;
+  for(const fraction of [1,.75,.5,.25,.125]){
+   const result=fpeCollisionSafeStep(agent,dir.x,dir.z,maxStep*fraction,bodyRadius);
+   if(result?.moved&&Math.hypot(result.x,result.z)>.00001){
+    moved=result;break;
+   }
   }
+  if(moved)break;
  }
  if(!moved){ud.navigationMode='waiting-for-clear-step';return false}
  const actualLen=Math.hypot(moved.x,moved.z)||1,actualX=moved.x/actualLen,actualZ=moved.z/actualLen;

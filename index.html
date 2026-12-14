@@ -472,58 +472,46 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;
  const bodyRadius=isSurvivor?.38:.58,maxStep=Math.min(speed*movementDt,distance);
- // A trail belongs to the selected target identity, not its changing position.
- // Keep the detour and move only its endpoint as that same target travels.
- const targetRef=target, newTarget=ud.cameraTrailTargetRef!==targetRef;
- if(!Array.isArray(ud.cameraTrail)||ud.cameraTrail.length<2||newTarget){
-  buildCameraTrail(agent,target,bodyRadius);
-  ud.cameraTrailGoal={x:target.x,z:target.z};ud.cameraTrailTargetRef=targetRef;
-  ud.cameraTrailRefreshAt=elapsed+.22;ud.cameraTrailDrawn=false;ud.cameraTrailReadyAt=0;
+ const options=fpeVisibleObstacleRingCandidates(agent,target);
+ const ranked=[];
+ for(const option of options){
+  const len=Math.hypot(option.x,option.z)||1,dirX=option.x/len,dirZ=option.z/len;
+  const progress=(dirX*dx+dirZ*dz)/distance;
+  const targetDistance=Math.hypot(target.x-(p.x+dirX*maxStep),target.z-(p.z+dirZ*maxStep));
+  const previous=ud.fpeCandidateHeading;
+  const persistence=previous?(dirX*previous.x+dirZ*previous.z)*.12:0;
+  ranked.push({dirX,dirZ,score:progress*2.5-targetDistance*.025+persistence});
  }
- if(ud.cameraTrail?.length)ud.cameraTrail[ud.cameraTrail.length-1]={x:target.x,z:target.z};
- const trail=ud.cameraTrail;
-  if(!ud.cameraTrailDrawn){updateNavigationMonitorCamera(agent);ud.cameraTrailReadyAt=ud.cameraTrailReadyAt||performance.now()+700;if(performance.now()<ud.cameraTrailReadyAt){ud.navigationMode='drawing-camera-trail';return false;}ud.cameraTrailDrawn=true;}
- while(trail.length>1&&Math.hypot(trail[1].x-p.x,trail[1].z-p.z)<.58)trail.splice(1,1);
- if(!trail.length||Math.hypot(trail[trail.length-1].x-target.x,trail[trail.length-1].z-target.z)>.1)trail.push({x:target.x,z:target.z});
- const waypoint=trail[1]||target;
- const vx=waypoint.x-p.x,vz=waypoint.z-p.z,len=Math.hypot(vx,vz)||1;
- const desiredX=vx/len,desiredZ=vz/len;
- ud.cameraTrailWaypoint={x:waypoint.x,z:waypoint.z};
- ud.cameraTrail=trail;
- // Follow the exact next segment drawn by the overhead camera.
- // Do not let a generic collision detour silently replace the trail with a
- // different direction. Validate the swept segment, then move on that segment.
- let stepX=desiredX*maxStep,stepZ=desiredZ*maxStep;
- let nextX=p.x+stepX,nextZ=p.z+stepZ;
- let stepClear=fpeMapSegmentClear(p.x,p.z,nextX,nextZ,bodyRadius)&&
-   !fpeAgentCollides(new THREE.Vector3(nextX,0,nextZ),undefined,bodyRadius);
- if(!stepClear){
-  // Rebuild from the NPC's current position immediately when the displayed
-  // trail segment is blocked, instead of standing still on a stale waypoint.
-  buildCameraTrail(agent,target,bodyRadius);
-  ud.cameraTrailGoal={x:target.x,z:target.z};
-  ud.cameraTrailRefreshAt=elapsed+.12;
-  const refreshed=ud.cameraTrail;
-  const refreshedWaypoint=refreshed?.[1]||target;
-  const rx=refreshedWaypoint.x-p.x,rz=refreshedWaypoint.z-p.z,rl=Math.hypot(rx,rz)||1;
-  const rdx=rx/rl,rdz=rz/rl;
-  stepX=rdx*maxStep;stepZ=rdz*maxStep;nextX=p.x+stepX;nextZ=p.z+stepZ;
-  stepClear=fpeMapSegmentClear(p.x,p.z,nextX,nextZ,bodyRadius)&&
-    !fpeAgentCollides(new THREE.Vector3(nextX,0,nextZ),undefined,bodyRadius);
-  if(!stepClear){ud.navigationMode='trail-step-blocked';ud.cameraTrailWaypoint={x:refreshedWaypoint.x,z:refreshedWaypoint.z};return false;}
-  ud.cameraTrailWaypoint={x:refreshedWaypoint.x,z:refreshedWaypoint.z};
+ const goalLen=distance||1,goalX=dx/goalLen,goalZ=dz/goalLen;
+ ranked.sort((a,b)=>b.score-a.score);
+ // Try the camera-generated object-ring candidates first, then direct chase,
+ // then nearby headings. A rejected candidate must never freeze the NPC.
+ const attempts=[];
+ for(const item of ranked)attempts.push({x:item.dirX,z:item.dirZ});
+ attempts.push({x:goalX,z:goalZ});
+ for(let i=0;i<24;i++){
+  const angle=(i-11.5)*Math.PI/24,c=Math.cos(angle),sn=Math.sin(angle);
+  attempts.push({x:goalX*c-goalZ*sn,z:goalX*sn+goalZ*c});
  }
- p.x=nextX;p.z=nextZ;
- const actualLen=Math.hypot(stepX,stepZ)||1,actualX=stepX/actualLen,actualZ=stepZ/actualLen;
- const desiredYaw=Math.atan2(actualX,actualZ);
- ud.gapHeading=desiredYaw;ud.gapTravelDirection={x:actualX,z:actualZ};
- root.rotation.y=desiredYaw;if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
+ let moved=null;
+ for(const dir of attempts){
+  const result=fpeCollisionSafeStep(agent,dir.x,dir.z,maxStep,bodyRadius);
+  if(result?.moved&&Math.hypot(result.x,result.z)>.00001){
+   moved=result;break;
+  }
+ }
+ if(!moved){ud.navigationMode='waiting-for-clear-step';return false}
+ const actualLen=Math.hypot(moved.x,moved.z)||1,actualX=moved.x/actualLen,actualZ=moved.z/actualLen;
+ p.x+=moved.x;p.z+=moved.z;
+ const yaw=Math.atan2(actualX,actualZ),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));
+ root.rotation.y+=THREE.MathUtils.clamp(delta,-movementDt*9,movementDt*9);
+ if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
+ ud.fpeCandidateHeading={x:actualX,z:actualZ};
  ud.fpeVectorSteering={x:actualX,z:actualZ};
- ud.navigationMode='following-camera-trail';
+ ud.navigationMode='following-camera-obstacle-candidates';
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
 }
-
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
 function updateTeacherTrailRoam(t,dt){
  const p=t.root.position;let goal=t.trailRoamGoal;

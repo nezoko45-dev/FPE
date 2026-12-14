@@ -278,21 +278,41 @@ function fpePrimaryNavMove(agent,target,dt,speed){
 function brakeTeacher(t,dt){const damping=Math.exp(-10*Math.max(0,dt));t.velocity?.multiplyScalar(damping);if(t.velocity&&t.velocity.lengthSq()<.0025)t.velocity.set(0,0,0)}
 function fpeVisibleObstacleRingCandidates(agent,target){
  const root=agent.root,p=root.position,dx=target.x-p.x,dz=target.z-p.z,goalYaw=Math.atan2(dx,dz);
- const cam=root.userData.candidateCamera||(root.userData.candidateCamera=new THREE.PerspectiveCamera(92,1.5,.1,34));
- cam.aspect=1.5;cam.fov=92;cam.near=.1;cam.far=34;cam.position.set(p.x,p.y+1.25,p.z);cam.rotation.set(-.08,goalYaw+Math.PI,0,'YXZ');cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ const cam=root.userData.candidateCamera||(root.userData.candidateCamera=new THREE.PerspectiveCamera(105,1.5,.08,48));
+ cam.aspect=1.5;cam.fov=105;cam.near=.08;cam.far=48;
+ cam.position.set(p.x,p.y+1.25,p.z);cam.rotation.set(-.025,goalYaw+Math.PI,0,'YXZ');
+ cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
  const projected=new THREE.Vector3(),out=[];
- for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,30)){
+ const entries=queryFPEGlobalObstacleMap(p.x,p.z,42);
+ for(const entry of entries){
   const b=entry.box;if(!b||b.max.y<=.05)continue;
-  projected.set((b.min.x+b.max.x)*.5,(b.min.y+b.max.y)*.5,(b.min.z+b.max.z)*.5).project(cam);
-  if(projected.z < -1 || projected.z > 1 || Math.abs(projected.x)>1 || Math.abs(projected.y)>1)continue;
-  const cx=(b.min.x+b.max.x)*.5,cz=(b.min.z+b.max.z)*.5,rx=(b.max.x-b.min.x)*.5+.72,rz=(b.max.z-b.min.z)*.5+.72;
-  for(let i=0;i<16;i++){const a=i*Math.PI/8,x=cx+Math.cos(a)*rx,z=cz+Math.sin(a)*rz;
-   if(!fpeMapSegmentClear(p.x,p.z,x,z,.42))continue;
-   const vx=x-p.x,vz=z-p.z,len=Math.hypot(vx,vz)||1,tail=Math.hypot(target.x-x,target.z-z),progress=(vx*dx+vz*dz)/(len*(Math.hypot(dx,dz)||1));
-   out.push({x:vx,z:vz,screenX:projected.x,gapWidth:1,blocked:false,score:len+tail*1.08-progress*.2});
+  // Test all eight world-space corners: an obstacle is camera-visible when
+  // any part of its bounds enters the actual perspective frustum.
+  let visible=false,screenX=0,screenY=0;
+  for(let mask=0;mask<8;mask++){
+   projected.set(mask&1?b.max.x:b.min.x,mask&2?b.max.y:b.min.y,mask&4?b.max.z:b.min.z).project(cam);
+   if(projected.z>=-1&&projected.z<=1&&Math.abs(projected.x)<=1.08&&Math.abs(projected.y)<=1.08){
+    visible=true;screenX=projected.x;screenY=projected.y;break;
+   }
+  }
+  if(!visible)continue;
+  const cx=(b.min.x+b.max.x)*.5,cz=(b.min.z+b.max.z)*.5;
+  const rx=(b.max.x-b.min.x)*.5+.82,rz=(b.max.z-b.min.z)*.5+.82;
+  for(let i=0;i<16;i++){
+   const a=i*Math.PI/8,x=cx+Math.cos(a)*rx,z=cz+Math.sin(a)*rz;
+   const vx=x-p.x,vz=z-p.z,len=Math.hypot(vx,vz)||1;
+   const clear=fpeMapSegmentClear(p.x,p.z,x,z,.42);
+   const tail=Math.hypot(target.x-x,target.z-z);
+   const progress=(vx*dx+vz*dz)/(len*(Math.hypot(dx,dz)||1));
+   // Keep blocked candidates too: they are still valid camera detections and
+   // are rejected later by the movement collision check, not by generation.
+   out.push({x:vx,z:vz,screenX,screenY,gapWidth:1,blocked:!clear,score:len+tail*1.08-progress*.2});
   }
  }
- out.sort((a,b)=>a.score-b.score);return out;
+ out.sort((a,b)=>a.score-b.score);
+ root.userData.fpeVisibleObstacleCount=entries.length;
+ root.userData.fpeVisibleCandidateCount=out.length;
+ return out;
 }
 function steerGroundScores(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
@@ -572,9 +592,9 @@ function moveTrailAgent(agent,target,dt,speed){
  return moveTeacherPersistentVector(agent,target,dt,speed);
 }
 function moveSurvivorTrail(s,target,dt,speed){
- // Survivor translation uses speed per 60 Hz frame; do not force the
- // teachers' 0.72-unit minimum step onto survivors.
- return moveTrailAgent(s,target,dt,speed);
+ // Survivors use the same per-NPC perspective camera and object-ring
+ // candidates as teachers; do not route them through the legacy trail system.
+ return moveTeacherPersistentVector(s,target,dt,speed);
 }
 function animateSurvivorMovement(s,fromX,fromZ,dt){
  const p=s.root.position,distance=Math.hypot(p.x-fromX,p.z-fromZ);

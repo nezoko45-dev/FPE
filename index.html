@@ -402,7 +402,8 @@ function buildCameraTrail(agent,target,radius){
   for(const entry of remaining){
    const c=entry.contour;
    if(!fpeTrailSegmentHitsContour(from.x,from.z,goal.x,goal.z,c,radius))continue;
-   const d=Math.hypot(from.x-c.maxX,from.z-c.maxZ);
+   const nearestX=Math.max(c.minX,Math.min(from.x,c.maxX)),nearestZ=Math.max(c.minZ,Math.min(from.z,c.maxZ));
+   const d=Math.hypot(from.x-nearestX,from.z-nearestZ);
    if(d<blockDistance){blocker=entry;blockDistance=d;}
   }
   if(!blocker)break;
@@ -425,6 +426,7 @@ function buildCameraTrail(agent,target,radius){
    // pass will route around the following visible obstruction.
    for(const corner of corners){
     if(fpeTrailSegmentHitsContour(from.x,from.z,corner.x,corner.z,c,radius))continue;
+    if(fpeTrailSegmentHitsContour(corner.x,corner.z,goal.x,goal.z,c,radius))continue;
     if(!fpeMapSegmentClear(from.x,from.z,corner.x,corner.z,radius))continue;
     const progress=(corner.x-from.x)*(goal.x-from.x)+(corner.z-from.z)*(goal.z-from.z);
     const score=Math.hypot(corner.x-from.x,corner.z-from.z)-Math.max(0,progress)*.0005;

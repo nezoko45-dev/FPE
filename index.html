@@ -440,6 +440,10 @@ function fpeMainRaycastAlternate(agent,baseYaw,maxStep,radius=agent.isSurvivor?.
  }
  return null;
 }
+function bestEffortTeacherStep(agent,x,z,maxStep,radius){
+ const step=fpeCollisionSafeStep(agent,x,z,maxStep,radius);
+ return step&&step.moved?step:null;
+}
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={});
  const frameDt=1/60;
@@ -464,10 +468,64 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  }else if(!ud[encounterKey]){
   ud[encounterKey]=true;ud[lastCountKey]=count;
  }else if(count>(ud[lastCountKey]||0)){
-  if(isSurvivor)timer+=(count-(ud[lastCountKey]||0));
+  timer+=(count-(ud[lastCountKey]||0));
   ud[lastCountKey]=count;
  }
  ud[timerKey]=timer;
+ // Teacher navigation: lock the selected alternate for one second per
+ // projected object. Additional objects appearing extend the active lock.
+ if(!isSurvivor){
+  const rayDistance=24,angles=[0,6,-6,12,-12,18,-18,25,-25,33,-33,42,-42,52,-52,64,-64,78,-78,94,-94,112,-112,132,-132,154,-154,180];
+  const hasLock=Number.isFinite(ud[lockXKey])&&Number.isFinite(ud[lockZKey])&&timer>0;
+  let dirX=hasLock?ud[lockXKey]:desired.x,dirZ=hasLock?ud[lockZKey]:desired.z;
+  if(!hasLock){
+   let best=null,bestDeviation=Infinity,bestScore=-Infinity;
+   for(const degrees of angles){
+    const yaw=targetYaw+THREE.MathUtils.degToRad(degrees),x=Math.sin(yaw),z=Math.cos(yaw);
+    if(!fpeMapSegmentClear(p.x,p.z,p.x+x*maxStep,p.z+z*maxStep,bodyRadius))continue;
+    const clearance=fpeMainNavigationRayClearance(agent,x,z,rayDistance,bodyRadius);
+    const progress=(x*dx+z*dz)/(distance||1);
+    const score=clearance/rayDistance*.8+progress*.2;
+    if(clearance>=rayDistance-.05&&Math.abs(degrees)<bestDeviation){best={x,z,clearance,degrees};bestDeviation=Math.abs(degrees);}
+    if(!best&&score>bestScore){best={x,z,clearance,degrees};bestScore=score;}
+   }
+   if(best){
+    dirX=best.x;dirZ=best.z;timer=Math.max(timer,count);
+    ud[lockXKey]=dirX;ud[lockZKey]=dirZ;
+    ud.teacherLockedAngle=best.degrees;ud.teacherLockedObjectCount=count;ud.teacherRayClearance=best.clearance;
+   }
+  }
+  // If the locked route becomes blocked, immediately replace it with a
+  // collision-safe alternate instead of making the teacher wait in place.
+  let step=bestEffortTeacherStep(agent,dirX,dirZ,maxStep,bodyRadius);
+  if(!step){
+   let replacement=null,replacementDeviation=Infinity;
+   for(const degrees of angles){
+    const yaw=targetYaw+THREE.MathUtils.degToRad(degrees),x=Math.sin(yaw),z=Math.cos(yaw);
+    const candidate=bestEffortTeacherStep(agent,x,z,maxStep,bodyRadius);
+    if(candidate&&Math.abs(degrees)<replacementDeviation){
+     replacement={x,z,step:candidate,degrees};replacementDeviation=Math.abs(degrees);
+    }
+   }
+   if(replacement){
+    dirX=replacement.x;dirZ=replacement.z;step=replacement.step;
+    ud[lockXKey]=dirX;ud[lockZKey]=dirZ;ud.teacherLockedAngle=replacement.degrees;
+    if(timer<=0)timer=Math.max(1,count);
+   }else step=bestEffortTeacherStep(agent,desired.x,desired.z,maxStep,bodyRadius);
+  }
+  if(step){
+   const length=Math.hypot(step.x,step.z)||1,mx=step.x/length,mz=step.z/length;
+   p.x+=step.x;p.z+=step.z;
+   ud.gapHeading=Math.atan2(mx,mz);ud.gapTravelDirection={x:mx,z:mz};
+   root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(mx,0,mz);
+   ud.fpeVectorSteering={x:mx,z:mz};
+   ud.navigationMode=count>0?'teacher-screen-count-raycast-lock':'teacher-direct-raycast-chase';
+   ud.teacherDirectionLockRemaining=timer;ud[timerKey]=timer;
+   if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
+   return true;
+  }
+  ud.navigationMode='teacher-no-safe-step';ud[timerKey]=timer;return false;
+ }
  // Survivor navigation: cast a 24-unit fan, rank every ray by real clearance
  // and progress, then validate only the next movement segment. A blocked
  // long ray is a steering hint, never a reason to stop or reject a doorway.

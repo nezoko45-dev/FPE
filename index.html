@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{margin:0;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:3;top:12px;left:12px;background:#101722dd;border:1px solid #ffffff35;border-radius:10px;padding:12px 16px;min-width:220px;line-height:1.65}#hud b{color:#ffe36a}#msg{color:#ff8c8c}#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#10131beF}#panel{max-width:560px;padding:32px;background:#202635;border:1px solid #ffffff35;border-radius:16px;text-align:center}button{font:inherit;font-weight:700;padding:12px 24px;border:0;border-radius:9px;background:#f0d65a;color:#181818;cursor:pointer}#hint{opacity:.75;font-size:13px}#gapDebug{position:fixed;right:12px;top:12px;z-index:4;max-width:300px;background:#101722eF;color:#e8f1ff;border:1px solid #70d8ff99;border-radius:10px;padding:10px 12px;font:12px/1.5 monospace;pointer-events:none;white-space:pre-line}#gapDebug b{color:#7ee7ff} #navMonitor{position:fixed;right:12px;bottom:12px;width:300px;height:220px;z-index:2;border:2px solid #70d8ff;background:#10172255;pointer-events:none;box-shadow:0 0 18px #0009}#navMonitorLabel{position:absolute;left:0;right:0;top:0;padding:5px 8px;background:#101722dd;color:#7ee7ff;font:11px/1.3 monospace;letter-spacing:.08em}
 </style></head><body>
 <div id="navMonitor"><div id="navMonitorLabel">NPC TOP-DOWN CAMERA · WAITING</div></div>
-<div id="gapDebug">CAMERA CANDIDATES
+<div id="gapDebug">CAMERA CLEAR-SPACE SCAN
 Waiting for NPC data…</div>
 <div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
 <div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · Esc release mouse</p></div></div>
@@ -494,17 +494,18 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const bodyRadius=isSurvivor?.38:.58,maxStep=Math.min(speed*movementDt,distance),desired=Math.atan2(dx,dz),look=Math.min(3.2,Math.max(1.8,distance));
  const camera=ud.clearSpaceLookCamera||(ud.clearSpaceLookCamera=new THREE.PerspectiveCamera(105,1.5,.08,48));
  camera.aspect=1.5;camera.fov=105;camera.near=.08;camera.far=48;camera.position.set(p.x,p.y+1.25,p.z);
- const clearAt=yaw=>fpeMapSegmentClear(p.x,p.z,p.x+Math.sin(yaw)*look,p.z+Math.cos(yaw)*look,bodyRadius);
+ const clearAt=(yaw,range=look)=>fpeMapSegmentClear(p.x,p.z,p.x+Math.sin(yaw)*range,p.z+Math.cos(yaw)*range,bodyRadius);
  let scanYaw=Number.isFinite(ud.clearSpaceScanYaw)?ud.clearSpaceScanYaw:desired;
  if(clearAt(desired)){scanYaw=desired;ud.clearSpaceScanning=false;}
  else if(!clearAt(scanYaw)){ud.clearSpaceScanning=true;scanYaw+=movementDt*5.2;if(scanYaw-desired>Math.PI*2)scanYaw=desired;for(let i=0;i<3&&!clearAt(scanYaw);i++)scanYaw+=movementDt*5.2;}
  camera.rotation.set(-.025,scanYaw+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);ud.clearSpaceScanYaw=scanYaw;
  if(!clearAt(scanYaw)){ud.navigationMode='camera-looking-for-clear-space';return false;}
- const moved=fpeCollisionSafeStep(agent,Math.sin(scanYaw),Math.cos(scanYaw),maxStep,bodyRadius);
- if(!moved?.moved||Math.hypot(moved.x,moved.z)<.00001){ud.clearSpaceScanning=true;ud.clearSpaceScanYaw=scanYaw+movementDt*5.2;ud.navigationMode='camera-looking-for-clear-space';return false;}
- const len=Math.hypot(moved.x,moved.z)||1,actualX=moved.x/len,actualZ=moved.z/len;p.x+=moved.x;p.z+=moved.z;
- const yaw=Math.atan2(actualX,actualZ),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-movementDt*9,movementDt*9);
- if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);ud.fpeVectorSteering={x:actualX,z:actualZ};ud.navigationMode=ud.clearSpaceScanning?'perspective-camera-clear-space-scan':'direct-camera-chase';
+ let moveStep=maxStep,nx=p.x+Math.sin(scanYaw)*moveStep,nz=p.z+Math.cos(scanYaw)*moveStep;
+ if(!fpeMapSegmentClear(p.x,p.z,nx,nz,bodyRadius)){ud.clearSpaceScanning=true;ud.clearSpaceScanYaw=scanYaw+movementDt*5.2;ud.navigationMode='camera-looking-for-clear-space';return false;}
+ p.x=nx;p.z=nz;
+ const yaw=Math.atan2(Math.sin(scanYaw),Math.cos(scanYaw)),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-movementDt*9,movementDt*9);
+ if(agent.moveDir?.set)agent.moveDir.set(Math.sin(scanYaw),0,Math.cos(scanYaw));ud.fpeVectorSteering={x:Math.sin(scanYaw),z:Math.cos(scanYaw)};
+ ud.navigationMode=ud.clearSpaceScanning?'perspective-camera-clear-space-scan':'direct-camera-chase';
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}
@@ -676,9 +677,9 @@ function updateGapSteeringDebug(){
  if(!chosen){el.textContent='TOP-DOWN CAMERA TRAIL\\nNo active NPC';updateNavigationMonitorCamera(null);return}
  updateNavigationMonitorCamera(chosen.agent);
  const ud=chosen.agent.root.userData||{};
- el.innerHTML='<b>PERSPECTIVE CAMERA CANDIDATES</b>\\n'+chosen.kind+' · '+(ud.navigationMode||'WAITING FOR UPDATE')+
+ el.innerHTML='<b>PERSPECTIVE CAMERA CLEAR-SPACE SCAN</b>\\n'+chosen.kind+' · '+(ud.navigationMode||'WAITING FOR UPDATE')+
   '\\nVisible obstacles: '+(ud.fpeVisibleObstacleCount??'—')+
-  '\\nGenerated candidates: '+(ud.fpeVisibleCandidateCount??'—')+
+  '\\nScan: '+(ud.clearSpaceScanning?'LOOKING AROUND':'CLEAR VIEW')+
   '\\nMovement: '+(ud.navigationMode||'WAITING');
 }
 function update(dt){if(!started)return;elapsed+=dt;phaseTime=(phaseTime+dt)%(DAY+NIGHT);const soundtrack=phaseTime<DAY?'dayOst':'nightOst';for(const id of ['dayOst','nightOst']){const audio=document.getElementById(id);if(id===soundtrack){if(audio.paused){audio.volume=0.65;audio.play().catch(()=>{})}}else if(!audio.paused){audio.pause();audio.currentTime=0}}const blend=phaseTime<DAY?0:1;let trans=0;if(phaseTime<TRANS)trans=.5-phaseTime/(TRANS*2);else if(phaseTime>DAY-TRANS&&phaseTime<DAY+TRANS)trans=(phaseTime-(DAY-TRANS))/(TRANS*2);else if(phaseTime>DAY+NIGHT-TRANS)trans=1-(phaseTime-(DAY+NIGHT-TRANS))/(TRANS*2);nightMix=THREE.MathUtils.smoothstep(trans,0,1);sky.copy(daySky).lerp(nightSky,nightMix);scene.background.copy(sky);scene.fog.color.copy(sky);hemi.intensity=THREE.MathUtils.lerp(1.9,.85,nightMix);sun.intensity=THREE.MathUtils.lerp(2.1,.25,nightMix);sun.position.y=THREE.MathUtils.lerp(32,12,nightMix);

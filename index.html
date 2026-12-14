@@ -441,46 +441,6 @@ function buildCameraTrail(agent,target,radius){
  ud.cameraTrail=trail;
  return trail;
 }
-function fpeMainNavigationRayClear(agent,dirX,dirZ,distance,radius=.58){
- const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1,dx=dirX/len,dz=dirZ/len;
- const entries=queryFPEGlobalObstacleMap(p.x,p.z,distance+radius+1.2);
- for(const entry of entries){
-  const b=entry.box;if(!b||b.min.y>2.05||b.max.y<.05)continue;
-  const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
-  let lo=0,hi=distance;
-  for(const [origin,delta,min,max] of [[p.x,dx,minX,maxX],[p.z,dz,minZ,maxZ]]){
-   if(Math.abs(delta)<1e-9){if(origin<min||origin>max){lo=Infinity;break;}}
-   else{let a=(min-origin)/delta,c=(max-origin)/delta;if(a>c)[a,c]=[c,a];lo=Math.max(lo,a);hi=Math.min(hi,c);}
-  }
-  if(lo<=hi&&hi>=0&&lo<distance-.04)return false;
- }
- return true;
-}
-function fpeMainNavigationRayClearance(agent,dirX,dirZ,distance,radius=.58){
- const p=agent.root.position,len=Math.hypot(dirX,dirZ)||1,dx=dirX/len,dz=dirZ/len;
- const entries=queryFPEGlobalObstacleMap(p.x,p.z,distance+radius+1.2);
- let clearance=distance;
- for(const entry of entries){
-  const b=entry.box;if(!b||b.min.y>2.05||b.max.y<.05)continue;
-  const minX=b.min.x-radius,maxX=b.max.x+radius,minZ=b.min.z-radius,maxZ=b.max.z+radius;
-  let lo=0,hi=distance;
-  for(const [origin,delta,min,max] of [[p.x,dx,minX,maxX],[p.z,dz,minZ,maxZ]]){
-   if(Math.abs(delta)<1e-9){if(origin<min||origin>max){lo=Infinity;break;}}
-   else{let a=(min-origin)/delta,c=(max-origin)/delta;if(a>c)[a,c]=[c,a];lo=Math.max(lo,a);hi=Math.min(hi,c);}
-  }
-  if(lo<=hi&&hi>=0&&lo<clearance)clearance=Math.max(0,lo);
- }
- return clearance;
-}
-function fpeMainRaycastAlternate(agent,baseYaw,maxStep,radius=agent.isSurvivor?.38:.58,rayDistance=agent.isSurvivor?24:Math.max(maxStep,.9)){
- for(const degrees of [12,-12,24,-24,38,-38,55,-55,75,-75,100,-100,130,-130,160,-160]){
-  const yaw=baseYaw+THREE.MathUtils.degToRad(degrees),x=Math.sin(yaw),z=Math.cos(yaw);
-  if(!fpeMainNavigationRayClear(agent,x,z,Math.max(maxStep,rayDistance),radius))continue;
-  const step=fpeCollisionSafeStep(agent,x,z,maxStep,radius);
-  if(step.moved)return {x:step.x,z:step.z,dirX:x,dirZ:z};
- }
- return null;
-}
 function bestEffortTeacherStep(agent,x,z,maxStep,radius){
  const step=fpeCollisionSafeStep(agent,x,z,maxStep,radius);
  return step&&step.moved?step:null;

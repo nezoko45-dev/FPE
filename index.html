@@ -401,16 +401,18 @@ function fpeCountPerspectiveCameraObjects(agent,target){
   const margin=.58+1.15;
   const halfX=(b.max.x-b.min.x)*.5,halfZ=(b.max.z-b.min.z)*.5;
   const offsetX=halfX+margin,offsetZ=halfZ+margin;
-  const diagonalX=offsetX*.70710678,diagonalZ=offsetZ*.70710678;
+  // Place corner candidates beyond BOTH expanded obstacle edges.
+  // The previous 0.707 diagonal scaled each axis inward, leaving these
+  // destinations inside the obstacle's expanded corner envelope.
   candidates.push(
    {x:centerX+offsetX,z:centerZ,side:1},
    {x:centerX-offsetX,z:centerZ,side:-1},
    {x:centerX,z:centerZ+offsetZ,side:2},
    {x:centerX,z:centerZ-offsetZ,side:-2},
-   {x:centerX+diagonalX,z:centerZ+diagonalZ,side:3},
-   {x:centerX+diagonalX,z:centerZ-diagonalZ,side:4},
-   {x:centerX-diagonalX,z:centerZ+diagonalZ,side:-3},
-   {x:centerX-diagonalX,z:centerZ-diagonalZ,side:-4}
+   {x:centerX+offsetX,z:centerZ+offsetZ,side:3},
+   {x:centerX+offsetX,z:centerZ-offsetZ,side:4},
+   {x:centerX-offsetX,z:centerZ+offsetZ,side:-3},
+   {x:centerX-offsetX,z:centerZ-offsetZ,side:-4}
   );
  }
  ud.perspectiveObjectCount=count;

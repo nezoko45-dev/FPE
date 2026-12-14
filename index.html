@@ -458,10 +458,11 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // jump from one side of an obstacle to another on consecutive frames.
  const oldTarget=ud.cameraTrailGoal;
  const targetChanged=!oldTarget||Math.hypot(oldTarget.x-target.x,oldTarget.z-target.z)>1.1;
- if(!Array.isArray(ud.cameraTrail)||ud.cameraTrail.length<2||targetChanged||elapsed>=(ud.cameraTrailRefreshAt||0)){
+ if(!Array.isArray(ud.cameraTrail)||ud.cameraTrail.length<2||(ud.cameraTrailDrawn&&(targetChanged||elapsed>=(ud.cameraTrailRefreshAt||0)))){
+  const wasDrawn=!!ud.cameraTrailDrawn;
   buildCameraTrail(agent,target,bodyRadius);
   ud.cameraTrailGoal={x:target.x,z:target.z};
-  ud.cameraTrailRefreshAt=elapsed+.22;ud.cameraTrailDrawn=false;ud.cameraTrailReadyAt=0;
+  ud.cameraTrailRefreshAt=elapsed+.22;ud.cameraTrailDrawn=wasDrawn;ud.cameraTrailReadyAt=0;
  }
  const trail=ud.cameraTrail;
   if(!ud.cameraTrailDrawn){updateNavigationMonitorCamera(agent);ud.cameraTrailReadyAt=ud.cameraTrailReadyAt||performance.now()+700;if(performance.now()<ud.cameraTrailReadyAt){ud.navigationMode='drawing-camera-trail';return false;}ud.cameraTrailDrawn=true;}

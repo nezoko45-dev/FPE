@@ -283,7 +283,7 @@ function fpeVisibleObstacleRingCandidates(agent,target){
   projected.set((b.min.x+b.max.x)*.5,(b.min.y+b.max.y)*.5,(b.min.z+b.max.z)*.5).project(cam);
   if(projected.z < -1 || projected.z > 1 || Math.abs(projected.x)>1 || Math.abs(projected.y)>1)continue;
   const cx=(b.min.x+b.max.x)*.5,cz=(b.min.z+b.max.z)*.5,rx=(b.max.x-b.min.x)*.5+.72,rz=(b.max.z-b.min.z)*.5+.72;
-  for(let i=0;i<8;i++){const a=i*Math.PI/4,x=cx+Math.cos(a)*rx,z=cz+Math.sin(a)*rz;
+  for(let i=0;i<16;i++){const a=i*Math.PI/8,x=cx+Math.cos(a)*rx,z=cz+Math.sin(a)*rz;
    if(!fpeMapSegmentClear(p.x,p.z,x,z,.42))continue;
    const vx=x-p.x,vz=z-p.z,len=Math.hypot(vx,vz)||1,tail=Math.hypot(target.x-x,target.z-z),progress=(vx*dx+vz*dz)/(len*(Math.hypot(dx,dz)||1));
    out.push({x:vx,z:vz,screenX:projected.x,gapWidth:1,blocked:false,score:len+tail*1.08-progress*.2});

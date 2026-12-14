@@ -20,7 +20,8 @@ const navigationMonitorCamera=new THREE.OrthographicCamera(-15,15,11,-11,.1,90);
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;document.body.appendChild(renderer.domElement);
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=.5;sun.shadow.camera.far=110;sun.shadow.bias=-.00025;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);
 const DAY=150,NIGHT=480,TRANS=12;let phaseTime=0,nightMix=0,started=false,dead=false,respawnAt=0,hp=100,papers=0,oreos=0,elapsed=0,lastAttack=-99;
-let playerMovedUntil=0,teacherRayGizmosVisible=true;
+let playerMovedUntil=0,teacherRayGizmosVisible=true;let fpeCameraFrustumsVisible=false;const fpeCameraFrustumHelpers=new Set();function updateFPECameraFrustum(agent,camera){const ud=agent.root.userData||(agent.root.userData={});if(!ud.candidateFrustumHelper){ud.candidateFrustumHelper=new THREE.CameraHelper(camera);ud.candidateFrustumHelper.name='FPECandidateCameraFrustum';ud.candidateFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);scene.add(ud.candidateFrustumHelper);fpeCameraFrustumHelpers.add(ud.candidateFrustumHelper)}ud.candidateFrustumHelper.visible=fpeCameraFrustumsVisible;ud.candidateFrustumHelper.update();}
+
 const daySky=new THREE.Color(0x9ba8b9),nightSky=new THREE.Color(0x101323),sky=new THREE.Color();scene.background=daySky.clone();
 // No fog, no cycle-driven visibility changes, no scene rebuild during transitions.
 const mat=(color,roughness=.9)=>new THREE.MeshStandardMaterial({color,roughness});
@@ -133,7 +134,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyV'&&!e.repeat){fpeCameraFrustumsVisible=!fpeCameraFrustumsVisible;for(const helper of fpeCameraFrustumHelpers)helper.visible=fpeCameraFrustumsVisible;}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -492,7 +493,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.14){ud.fpeCandidateWaypoint=null;return false}
  const bodyRadius=isSurvivor?.38:.58,maxStep=Math.min(speed*movementDt,distance),desired=Math.atan2(dx,dz),camera=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(105,1.5,.08,48));
- camera.aspect=1.5;camera.fov=105;camera.near=.08;camera.far=48;camera.position.set(p.x,p.y+1.25,p.z);camera.rotation.set(-.025,desired+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+ camera.aspect=1.5;camera.fov=105;camera.near=.08;camera.far=48;camera.position.set(p.x,p.y+1.25,p.z);camera.rotation.set(-.025,desired+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);updateFPECameraFrustum(agent,camera);
  const direct=fpeMapSegmentClear(p.x,p.z,target.x,target.z,bodyRadius);
  let waypoint=ud.fpeCandidateWaypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.8){ud.fpeCandidateWaypoint=null;waypoint=null}
@@ -516,7 +517,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const scan=ud.fpeCandidateScan;
  if(!direct&&!waypoint&&scan){
   if(scan.index<scan.items.length){
-   const candidate=scan.items[scan.index];camera.lookAt(candidate.x,p.y+.8,candidate.z);camera.updateMatrixWorld(true);
+   const candidate=scan.items[scan.index];camera.lookAt(candidate.x,p.y+.8,candidate.z);camera.updateMatrixWorld(true);updateFPECameraFrustum(agent,camera);
    const view=new THREE.Vector3(candidate.x,p.y+.8,candidate.z).project(camera);
    scan.timer+=movementDt;if(scan.timer>=.12){if(view.z>=-1&&view.z<=1&&Math.abs(view.x)<=1.05&&Math.abs(view.y)<=1.05&&fpeMapSegmentClear(p.x,p.z,candidate.x,candidate.z,bodyRadius)&&(!scan.best||candidate.score<scan.best.score))scan.best=candidate;scan.timer=0;scan.index++}
    ud.navigationMode='camera-scanning-object-candidates';return false;

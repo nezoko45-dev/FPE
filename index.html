@@ -409,8 +409,8 @@ function buildCameraTrail(agent,target,radius){
   let chosen=null,chosenScore=Infinity;
   for(const corner of corners){
    if(!fpeMapSegmentClear(from.x,from.z,corner.x,corner.z,radius))continue;
-   if(!fpeMapSegmentClear(corner.x,corner.z,goal.x,goal.z,radius))continue;
-   const score=Math.hypot(corner.x-from.x,corner.z-from.z)+Math.hypot(goal.x-corner.x,goal.z-corner.z);
+   const progress=((corner.x-from.x)*(goal.x-from.x)+(corner.z-from.z)*(goal.z-from.z))/(Math.hypot(goal.x-from.x,goal.z-from.z)||1);
+   const score=Math.hypot(corner.x-from.x,corner.z-from.z)+Math.hypot(goal.x-corner.x,goal.z-corner.z)-Math.max(0,progress)*.08;
    if(score<chosenScore){chosenScore=score;chosen=corner;}
   }
   if(!chosen)break;

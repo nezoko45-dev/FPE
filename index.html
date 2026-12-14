@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPE — Rebuilt</title>
 <style>
-*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:3;top:12px;left:12px;background:#101722dd;border:1px solid #ffffff35;border-radius:10px;padding:12px 16px;min-width:220px;line-height:1.65}#hud b{color:#ffe36a}#msg{color:#ff8c8c}#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#10131beF}#panel{max-width:560px;padding:32px;background:#202635;border:1px solid #ffffff35;border-radius:16px;text-align:center}button{font:inherit;font-weight:700;padding:12px 24px;border:0;border-radius:9px;background:#f0d65a;color:#181818;cursor:pointer}#hint{opacity:.75;font-size:13px}#gapDebug{position:fixed;right:12px;top:12px;z-index:4;max-width:300px;background:#101722eF;color:#e8f1ff;border:1px solid #70d8ff99;border-radius:10px;padding:10px 12px;font:12px/1.5 monospace;pointer-events:none;white-space:pre-line}#gapDebug b{color:#7ee7ff}
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:3;top:12px;left:12px;background:#101722dd;border:1px solid #ffffff35;border-radius:10px;padding:12px 16px;min-width:220px;line-height:1.65}#hud b{color:#ffe36a}#msg{color:#ff8c8c}#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#10131beF}#panel{max-width:560px;padding:32px;background:#202635;border:1px solid #ffffff35;border-radius:16px;text-align:center}button{font:inherit;font-weight:700;padding:12px 24px;border:0;border-radius:9px;background:#f0d65a;color:#181818;cursor:pointer}#hint{opacity:.75;font-size:13px}#gapDebug{position:fixed;right:12px;top:12px;z-index:4;max-width:300px;background:#101722eF;color:#e8f1ff;border:1px solid #70d8ff99;border-radius:10px;padding:10px 12px;font:12px/1.5 monospace;pointer-events:none;white-space:pre-line}#gapDebug b{color:#7ee7ff} #navMonitor{position:fixed;right:12px;bottom:12px;width:300px;height:220px;z-index:2;border:2px solid #70d8ff;background:#10172255;pointer-events:none;box-shadow:0 0 18px #0009}#navMonitorLabel{position:absolute;left:0;right:0;top:0;padding:5px 8px;background:#101722dd;color:#7ee7ff;font:11px/1.3 monospace;letter-spacing:.08em}
 </style></head><body>
-<div id="gapDebug">GAP STEERING\nWaiting for NPC data…</div>\n<div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
+<div id="navMonitor"><div id="navMonitorLabel">NPC TOP-DOWN CAMERA · WAITING</div></div>\n<div id="gapDebug">GAP STEERING\nWaiting for NPC data…</div>\n<div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
 <div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle world candidate gizmos · Esc release mouse</p></div></div>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}
@@ -12,7 +12,7 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js';
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/loaders/GLTFLoader.js';
 
-const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x9ba8b9,42,100);const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,110);camera.rotation.order='YXZ';
+const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x9ba8b9,42,100);const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,110);camera.rotation.order='YXZ';\nconst navigationMonitorCamera=new THREE.OrthographicCamera(-15,15,11,-11,.1,90);navigationMonitorCamera.up.set(0,0,-1);navigationMonitorCamera.layers.enable(1);let navigationMonitorAgent=null;const navigationTrailGeometry=new THREE.BufferGeometry();const navigationTrail=new THREE.Line(navigationTrailGeometry,new THREE.LineBasicMaterial({color:0x42eaff,transparent:true,opacity:.95,depthTest:false}));navigationTrail.name='NPC camera navigation trail';navigationTrail.layers.set(1);navigationTrail.renderOrder=100;scene.add(navigationTrail);
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;document.body.appendChild(renderer.domElement);
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=.5;sun.shadow.camera.far=110;sun.shadow.bias=-.00025;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);
 const DAY=150,NIGHT=480,TRANS=12;let phaseTime=0,nightMix=0,started=false,dead=false,respawnAt=0,hp=100,papers=0,oreos=0,elapsed=0,lastAttack=-99;
@@ -780,13 +780,27 @@ function updateSurvivorWander(s,dt){
  animateSurvivorMovement(s,beforeX,beforeZ);
 }
 
+function updateNavigationMonitorCamera(agent){
+ const label=document.getElementById('navMonitorLabel');
+ navigationMonitorAgent=agent||null;
+ if(!agent){navigationTrail.visible=false;if(label)label.textContent='NPC TOP-DOWN CAMERA · NO ACTIVE NPC';return}
+ const p=agent.root.position,ud=agent.root.userData||{};
+ navigationMonitorCamera.position.set(p.x,34,p.z);
+ navigationMonitorCamera.lookAt(p.x,0,p.z);
+ navigationMonitorCamera.updateProjectionMatrix();navigationMonitorCamera.updateMatrixWorld(true);
+ const waypoint=ud.cameraWorldCandidate;
+ const target=ud.chaseTarget;
+ const end=waypoint?new THREE.Vector3(waypoint.x,.24,waypoint.z):(target?new THREE.Vector3(target.x,.24,target.z):null);
+ if(end){navigationTrailGeometry.setFromPoints([new THREE.Vector3(p.x,.24,p.z),end]);navigationTrail.visible=true}else navigationTrail.visible=false;
+ if(label)label.textContent=(agent.isSurvivor?'SURVIVOR':'TEACHER')+' · LIVE TOP-DOWN CAMERA · CYAN = FOLLOW TRAIL';
+}
 function updateGapSteeringDebug(){
  const agents=[...teachers.map(agent=>({kind:'TEACHER',agent})),...survivors.filter(agent=>!agent.dead).map(agent=>({kind:'SURVIVOR',agent}))];
  let chosen=null,best=Infinity;
  for(const item of agents){const p=item.agent.root.position,d=p.distanceToSquared(player.pos);if(d<best){best=d;chosen=item}}
  const el=document.getElementById('gapDebug');if(!el)return;
- if(!chosen){el.textContent='PERSPECTIVE CAMERA WORLD CANDIDATES\\nNo active NPC';return}
- const ud=chosen.agent.root.userData||{};
+ if(!chosen){el.textContent='PERSPECTIVE CAMERA WORLD CANDIDATES\\nNo active NPC';updateNavigationMonitorCamera(null);return}
+ updateNavigationMonitorCamera(chosen.agent);\n const ud=chosen.agent.root.userData||{};
  const candidates=Array.isArray(ud.screenNavigationCandidates)?ud.screenNavigationCandidates:[];
  const selected=ud.cameraWorldCandidate;
  const fmt=v=>Number.isFinite(v)?v.toFixed(2):'—';
@@ -815,7 +829,7 @@ if(elapsed>=(update.nextHudAt||0)){update.nextHudAt=elapsed+.2;updateGapSteering
 }
 
 function newGame(){lastExpandedChunk='';started=true;dead=false;playerMovedUntil=0;respawnAt=0;hp=100;papers=0;oreos=0;elapsed=0;phaseTime=0;nightMix=0;lastAttack=-99;scene.background.copy(daySky);player.pos.set(0,0,0);player.yaw=0;player.pitch=0;camera.position.set(0,1.65,0);camera.rotation.set(0,0,0);for(const k in keys)keys[k]=false;items.forEach(it=>scene.remove(it.mesh));items.length=0;itemRespawns.length=0;initialItems.forEach(it=>spawnItem(it.kind,it.x,it.z,false));survivors.forEach((s,i)=>{s.dead=false;s.hp=100;s.root.visible=true;s.root.position.copy(findOpenSchoolPoint((i-1.5)*3,7+i,8));s.lastObservedPos=s.root.position.clone();s.moveDetectedUntil=0;s.wanderTarget=null;s.collectTarget=null;s.root.userData.visibilityPath=null;s.root.userData.visibilityNeedsRefresh=true;s.root.userData.fpeRayChoice=null;s.root.userData.fpeRayTarget=null;s.root.userData.fpeRayGoal=null;s.root.userData.fpeRayDirX=null;s.root.userData.fpeRayDirZ=null;s.root.userData.fpeCandidateWaypoint=null;s.root.userData.fpeCandidateTarget=null;s.fleeTarget=null;s.fleeFrom=null;s.fleeRepathAt=0;s.phase=0;s.moveDir.set(0,0,-1);s.root.userData.curvedVector=s.moveDir.clone();s.root.userData.avoidSides=new Map()});teachers.forEach(t=>{t.root.position.copy(t.home);t.root.userData.chaseActor=null;t.root.userData.chaseTarget=null;t.root.userData.fpeReturningHome=false;t.root.userData.fpeCandidateChain=null;t.root.userData.fpeCandidateIndex=0;t.root.userData.visibilityPath=null;t.root.userData.visibilityNeedsRefresh=true;t.root.userData.fpeRayChoice=null;t.root.userData.fpeRayTarget=null;t.root.userData.fpeRayGoal=null;t.root.userData.fpeRayDirX=null;t.root.userData.fpeRayDirZ=null;t.root.userData.fpeCandidateWaypoint=null;t.root.userData.fpeCandidateTarget=null;t.lastDamageAt=-999;t.trailRoamGoal=null;t.root.userData.wallFollowObstacle=null;t.root.userData.wallFollowSide=0;t.root.userData.groundScoreDirection=null;t.velocity?.set(0,0,0);t.root.userData.stagger=0;t.attackAt=0;t.lastDamageAt=-999;t.previous.copy(t.home);teacherAnim(t,'idle')});document.querySelector('#msg').textContent='';document.querySelector('#start').style.display='none';renderer.domElement.requestPointerLock()}document.querySelector('#play').onclick=newGame;
-const clock=new THREE.Clock();let loopFaults=0;function loop(){requestAnimationFrame(loop);try{const dt=Math.min(clock.getDelta(),.05);update(dt);renderer.render(scene,camera);loopFaults=0}catch(err){console.error('FPE frame recovered:',err);if(++loopFaults>10){started=false;document.querySelector('#start').style.display='grid';document.querySelector('#msg').textContent='Game paused after repeated errors. Reload to recover.';loopFaults=0}}}loop();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+const clock=new THREE.Clock();let loopFaults=0;function loop(){requestAnimationFrame(loop);try{const dt=Math.min(clock.getDelta(),.05);update(dt);renderer.render(scene,camera);if(started){const mw=300,mh=220,mx=Math.max(0,innerWidth-mw-12),my=12;renderer.clearDepth();renderer.setViewport(mx,my,mw,mh);renderer.setScissor(mx,my,mw,mh);renderer.setScissorTest(true);renderer.render(scene,navigationMonitorCamera);renderer.setScissorTest(false);renderer.setViewport(0,0,innerWidth,innerHeight)}loopFaults=0}catch(err){console.error('FPE frame recovered:',err);if(++loopFaults>10){started=false;document.querySelector('#start').style.display='grid';document.querySelector('#msg').textContent='Game paused after repeated errors. Reload to recover.';loopFaults=0}}}loop();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
 <!-- FPE day/night soundtrack -->
 <audio id="dayOst" src="The%20Hallway%20Looks%20White%20Fundamental%20Paper%20Education%20Fan%20OST%20Rework.mp3" loop preload="auto"></audio>

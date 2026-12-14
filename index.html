@@ -425,7 +425,15 @@ function updateFPECandidateGizmos(agent,candidates){
  group.visible=candidateGizmosVisible;
  const positions=[];
  const blockedPositions=[];
- for(const point of candidates)(point.blocked?blockedPositions:positions).push(point.x,.16,point.z);
+ const worldPoints=[];
+ for(const point of candidates){
+  // Candidate directions are normalized for steering; gizmos must use the
+  // original world-space waypoint surrounding the projected obstacle.
+  const x=Number.isFinite(point.waypointX)?point.waypointX:point.x;
+  const z=Number.isFinite(point.waypointZ)?point.waypointZ:point.z;
+  worldPoints.push({x,z,blocked:!!point.blocked});
+  (point.blocked?blockedPositions:positions).push(x,.16,z);
+ }
  const geometry=new THREE.BufferGeometry();
  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
  const points=new THREE.Points(geometry,new THREE.PointsMaterial({color:0x42ff9b,size:.48,sizeAttenuation:true,depthTest:false}));
@@ -439,7 +447,7 @@ function updateFPECandidateGizmos(agent,candidates){
   blockedPoints.renderOrder=21;group.add(blockedPoints);
  }
  const origin=root.position,linePositions=[];
- for(const point of candidates)linePositions.push(origin.x,.2,origin.z,point.x,.2,point.z);
+ for(const point of worldPoints)linePositions.push(origin.x,.2,origin.z,point.x,.2,point.z);
  const lineGeometry=new THREE.BufferGeometry();
  lineGeometry.setAttribute('position',new THREE.Float32BufferAttribute(linePositions,3));
  const lines=new THREE.LineSegments(lineGeometry,new THREE.LineBasicMaterial({color:0x35cfff,transparent:true,opacity:.62,depthTest:false}));

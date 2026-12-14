@@ -373,46 +373,63 @@ function fpeCollisionSafeStep(agent,dirX,dirZ,maxStep,radius=agent.isSurvivor?.3
  return {moved:false,x:0,z:0,escaped:false};
 }
 
+function fpeTrailSegmentHitsContour(ax,az,bx,bz,contour,pad){
+ const minX=contour.minX-pad,maxX=contour.maxX+pad,minZ=contour.minZ-pad,maxZ=contour.maxZ+pad;
+ let lo=0,hi=1;
+ for(const [origin,delta,min,max] of [[ax,bx-ax,minX,maxX],[az,bz-az,minZ,maxZ]]){
+  if(Math.abs(delta)<1e-9){if(origin<min||origin>max)return false;}
+  else{let t0=(min-origin)/delta,t1=(max-origin)/delta;if(t0>t1){const t=t0;t0=t1;t1=t}lo=Math.max(lo,t0);hi=Math.min(hi,t1);if(hi<lo)return false;}
+ }
+ return hi>=lo&&lo<=1&&hi>=0;
+}
 function buildCameraTrail(agent,target,radius){
  const p=agent.root.position,ud=agent.root.userData||(agent.root.userData={});
  const trail=[{x:p.x,z:p.z}],goal={x:target.x,z:target.z};
  let from={x:p.x,z:p.z},remaining=[];
- // The NPC's overhead camera only contributes obstacles inside its visible map window.
- for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,19)){
+ // This is the NPC's own overhead camera footprint: only obstacles overlapping
+ // its visible screen are admitted to the route planner.
+ for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,23)){
   const c=entry.contour;
   if(!c||entry.box.min.y>2.05||entry.box.max.y<.05)continue;
-  // Include every obstacle footprint that overlaps the overhead camera view,
-  // even when its center is just outside the screen.
   if(c.maxX<p.x-15||c.minX>p.x+15||c.maxZ<p.z-11||c.minZ>p.z+11)continue;
   remaining.push(entry);
  }
- // Extend a continuous polyline around each visible obstruction intersecting the current trail.
- for(let pass=0;pass<8;pass++){
+ // Repeatedly route around the nearest screen-visible blocker. A corner is
+ // accepted only when the outgoing leg clears that SAME obstacle too; this
+ // prevents choosing a near-side corner that leaves the final trail through it.
+ for(let pass=0;pass<Math.min(remaining.length,24);pass++){
   let blocker=null,blockDistance=Infinity;
   for(const entry of remaining){
    const c=entry.contour;
-   if(!fpeMapSegmentClear(from.x,from.z,goal.x,goal.z,radius)){
-    const minX=c.minX-radius,maxX=c.maxX+radius,minZ=c.minZ-radius,maxZ=c.maxZ+radius;
-    let lo=0,hi=1;
-    for(const [origin,delta,min,max] of [[from.x,goal.x-from.x,minX,maxX],[from.z,goal.z-from.z,minZ,maxZ]]){
-     if(Math.abs(delta)<1e-9){if(origin<min||origin>max){lo=2;break}}
-     else{let a=(min-origin)/delta,b=(max-origin)/delta;if(a>b){const t=a;a=b;b=t}lo=Math.max(lo,a);hi=Math.min(hi,b);if(hi<lo)break}
-    }
-    if(hi>=lo&&lo<=1&&hi>=0&&lo<blockDistance){blocker=entry;blockDistance=lo;}
-   }
+   if(!fpeTrailSegmentHitsContour(from.x,from.z,goal.x,goal.z,c,radius))continue;
+   const d=Math.hypot(from.x-c.maxX,from.z-c.maxZ);
+   if(d<blockDistance){blocker=entry;blockDistance=d;}
   }
   if(!blocker)break;
-  const c=blocker.contour,pad=radius+.42;
+  const c=blocker.contour,pad=radius+.7;
   const corners=[
    {x:c.minX-pad,z:c.minZ-pad},{x:c.maxX+pad,z:c.minZ-pad},
    {x:c.minX-pad,z:c.maxZ+pad},{x:c.maxX+pad,z:c.maxZ+pad}
   ];
   let chosen=null,chosenScore=Infinity;
   for(const corner of corners){
+   if(fpeTrailSegmentHitsContour(from.x,from.z,corner.x,corner.z,c,radius))continue;
+   if(fpeTrailSegmentHitsContour(corner.x,corner.z,goal.x,goal.z,c,radius))continue;
    if(!fpeMapSegmentClear(from.x,from.z,corner.x,corner.z,radius))continue;
-   const progress=((corner.x-from.x)*(goal.x-from.x)+(corner.z-from.z)*(goal.z-from.z))/(Math.hypot(goal.x-from.x,goal.z-from.z)||1);
-   const score=Math.hypot(corner.x-from.x,corner.z-from.z)+Math.hypot(goal.x-corner.x,goal.z-corner.z)-Math.max(0,progress)*.08;
+   const score=Math.hypot(corner.x-from.x,corner.z-from.z)+Math.hypot(goal.x-corner.x,goal.z-corner.z);
    if(score<chosenScore){chosenScore=score;chosen=corner;}
+  }
+  if(!chosen){
+   // Dense rooms can hide a complete two-leg route behind another obstacle.
+   // Pick a clear perimeter corner with the best forward progress; the next
+   // pass will route around the following visible obstruction.
+   for(const corner of corners){
+    if(fpeTrailSegmentHitsContour(from.x,from.z,corner.x,corner.z,c,radius))continue;
+    if(!fpeMapSegmentClear(from.x,from.z,corner.x,corner.z,radius))continue;
+    const progress=(corner.x-from.x)*(goal.x-from.x)+(corner.z-from.z)*(goal.z-from.z);
+    const score=Math.hypot(corner.x-from.x,corner.z-from.z)-Math.max(0,progress)*.0005;
+    if(score<chosenScore){chosenScore=score;chosen=corner;}
+   }
   }
   if(!chosen)break;
   trail.push(chosen);from=chosen;

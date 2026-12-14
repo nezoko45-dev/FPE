@@ -461,10 +461,10 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!Array.isArray(ud.cameraTrail)||ud.cameraTrail.length<2||targetChanged||elapsed>=(ud.cameraTrailRefreshAt||0)){
   buildCameraTrail(agent,target,bodyRadius);
   ud.cameraTrailGoal={x:target.x,z:target.z};
-  ud.cameraTrailRefreshAt=elapsed+.22;ud.cameraTrailDrawn=false;
+  ud.cameraTrailRefreshAt=elapsed+.22;ud.cameraTrailDrawn=false;ud.cameraTrailReadyAt=0;
  }
  const trail=ud.cameraTrail;
-  if(!ud.cameraTrailDrawn){updateNavigationMonitorCamera(agent);ud.cameraTrailDrawn=true;ud.navigationMode='drawing-camera-trail';return false;}
+  if(!ud.cameraTrailDrawn){updateNavigationMonitorCamera(agent);ud.cameraTrailReadyAt=ud.cameraTrailReadyAt||performance.now()+700;if(performance.now()<ud.cameraTrailReadyAt){ud.navigationMode='drawing-camera-trail';return false;}ud.cameraTrailDrawn=true;}
  while(trail.length>1&&Math.hypot(trail[1].x-p.x,trail[1].z-p.z)<.58)trail.splice(1,1);
  if(!trail.length||Math.hypot(trail[trail.length-1].x-target.x,trail[trail.length-1].z-target.z)>.1)trail.push({x:target.x,z:target.z});
  const waypoint=trail[1]||target;

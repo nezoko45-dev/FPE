@@ -381,8 +381,9 @@ function buildCameraTrail(agent,target,radius){
  for(const entry of queryFPEGlobalObstacleMap(p.x,p.z,19)){
   const c=entry.contour;
   if(!c||entry.box.min.y>2.05||entry.box.max.y<.05)continue;
-  const cx=(c.minX+c.maxX)*.5,cz=(c.minZ+c.maxZ)*.5;
-  if(Math.abs(cx-p.x)>15||Math.abs(cz-p.z)>11)continue;
+  // Include every obstacle footprint that overlaps the overhead camera view,
+  // even when its center is just outside the screen.
+  if(c.maxX<p.x-15||c.minX>p.x+15||c.maxZ<p.z-11||c.minZ>p.z+11)continue;
   remaining.push(entry);
  }
  // Extend a continuous polyline around each visible obstruction intersecting the current trail.
@@ -491,26 +492,34 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const desiredX=vx/len,desiredZ=vz/len;
  ud.cameraTrailWaypoint={x:waypoint.x,z:waypoint.z};
  ud.cameraTrail=trail;
- // Movement is constrained to the trail direction. Collision checks may reject
- // a step, but may not silently replace it with an unrelated steering direction.
- const probe=fpeCollisionSafeStep(agent,desiredX,desiredZ,maxStep,bodyRadius);
- if(!probe.moved){ud.navigationMode='trail-step-blocked';return false;}
- const probeLen=Math.hypot(probe.x,probe.z)||1;
- const alignment=(probe.x/probeLen)*desiredX+(probe.z/probeLen)*desiredZ;
- if(alignment<.94){ud.navigationMode='trail-alignment-rejected';return false;}
- const desiredYaw=Math.atan2(desiredX,desiredZ);
- const currentHeading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
- const delta=Math.atan2(Math.sin(desiredYaw-currentHeading),Math.cos(desiredYaw-currentHeading));
- const heading=currentHeading+THREE.MathUtils.clamp(delta,-14*movementDt,14*movementDt);
- let step=fpeCollisionSafeStep(agent,Math.sin(heading),Math.cos(heading),maxStep,bodyRadius);
- const stepLen=Math.hypot(step.x,step.z)||1;
- const smoothAlignment=step.moved?(step.x/stepLen)*desiredX+(step.z/stepLen)*desiredZ:-1;
- // If smoothing would pull the NPC off its camera trail, use the exact trail step.
- if(!step.moved||smoothAlignment<.94)step=probe;
- root.position.x+=step.x;root.position.z+=step.z;
- const actualLen=Math.hypot(step.x,step.z)||1,actualX=step.x/actualLen,actualZ=step.z/actualLen;
- ud.gapHeading=Math.atan2(actualX,actualZ);ud.gapTravelDirection={x:actualX,z:actualZ};
- root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
+ // Follow the exact next segment drawn by the overhead camera.
+ // Do not let a generic collision detour silently replace the trail with a
+ // different direction. Validate the swept segment, then move on that segment.
+ let stepX=desiredX*maxStep,stepZ=desiredZ*maxStep;
+ let nextX=p.x+stepX,nextZ=p.z+stepZ;
+ let stepClear=fpeMapSegmentClear(p.x,p.z,nextX,nextZ,bodyRadius)&&
+   !fpeAgentCollides(new THREE.Vector3(nextX,0,nextZ),undefined,bodyRadius);
+ if(!stepClear){
+  // Rebuild from the NPC's current position immediately when the displayed
+  // trail segment is blocked, instead of standing still on a stale waypoint.
+  buildCameraTrail(agent,target,bodyRadius);
+  ud.cameraTrailGoal={x:target.x,z:target.z};
+  ud.cameraTrailRefreshAt=elapsed+.12;
+  const refreshed=ud.cameraTrail;
+  const refreshedWaypoint=refreshed?.[1]||target;
+  const rx=refreshedWaypoint.x-p.x,rz=refreshedWaypoint.z-p.z,rl=Math.hypot(rx,rz)||1;
+  const rdx=rx/rl,rdz=rz/rl;
+  stepX=rdx*maxStep;stepZ=rdz*maxStep;nextX=p.x+stepX;nextZ=p.z+stepZ;
+  stepClear=fpeMapSegmentClear(p.x,p.z,nextX,nextZ,bodyRadius)&&
+    !fpeAgentCollides(new THREE.Vector3(nextX,0,nextZ),undefined,bodyRadius);
+  if(!stepClear){ud.navigationMode='trail-step-blocked';ud.cameraTrailWaypoint={x:refreshedWaypoint.x,z:refreshedWaypoint.z};return false;}
+  ud.cameraTrailWaypoint={x:refreshedWaypoint.x,z:refreshedWaypoint.z};
+ }
+ p.x=nextX;p.z=nextZ;
+ const actualLen=Math.hypot(stepX,stepZ)||1,actualX=stepX/actualLen,actualZ=stepZ/actualLen;
+ const desiredYaw=Math.atan2(actualX,actualZ);
+ ud.gapHeading=desiredYaw;ud.gapTravelDirection={x:actualX,z:actualZ};
+ root.rotation.y=desiredYaw;if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
  ud.fpeVectorSteering={x:actualX,z:actualZ};
  ud.navigationMode='following-camera-trail';
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;

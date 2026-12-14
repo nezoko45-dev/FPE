@@ -416,7 +416,6 @@ function fpeCountPerspectiveCameraObjects(agent,target){
  ud.perspectiveObjectCount=count;
  ud.screenProjectedObstacles=count;
  ud.screenNavigationCandidates=candidates;
- updateFPECandidateGizmos(agent,candidates);
  return count;
 }
 function updateFPECandidateGizmos(agent,candidates){
@@ -425,13 +424,20 @@ function updateFPECandidateGizmos(agent,candidates){
  if(!group){group=new THREE.Group();group.name='FPE world candidate gizmos';scene.add(group);ud.candidateGizmoGroup=group;}
  group.visible=candidateGizmosVisible;
  const positions=[];
- for(const point of candidates)positions.push(point.x,.16,point.z);
+ const blockedPositions=[];
+ for(const point of candidates)(point.blocked?blockedPositions:positions).push(point.x,.16,point.z);
  const geometry=new THREE.BufferGeometry();
  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
  const points=new THREE.Points(geometry,new THREE.PointsMaterial({color:0x42ff9b,size:.48,sizeAttenuation:true,depthTest:false}));
  points.renderOrder=20;
  while(group.children.length){const child=group.children.pop();child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}
  group.add(points);
+ if(blockedPositions.length){
+  const blockedGeometry=new THREE.BufferGeometry();
+  blockedGeometry.setAttribute('position',new THREE.Float32BufferAttribute(blockedPositions,3));
+  const blockedPoints=new THREE.Points(blockedGeometry,new THREE.PointsMaterial({color:0xff4545,size:.48,sizeAttenuation:true,depthTest:false}));
+  blockedPoints.renderOrder=21;group.add(blockedPoints);
+ }
  const origin=root.position,linePositions=[];
  for(const point of candidates)linePositions.push(origin.x,.2,origin.z,point.x,.2,point.z);
  const lineGeometry=new THREE.BufferGeometry();
@@ -509,8 +515,14 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // Re-evaluate world-coordinate detour points every frame. No route is locked.
  let best=null,bestScore=-Infinity;
  for(const candidate of candidateDirections){
+  const candidateDistance=candidate.world?Math.hypot(candidate.waypointX-p.x,candidate.waypointZ-p.z):Math.min(24,distance);
+  const rayDistance=Math.max(maxStep,candidateDistance);
+  const clearance=fpeMainNavigationRayClearance(agent,candidate.x,candidate.z,rayDistance,bodyRadius);
+  // Reject any candidate whose navigation ray hits an obstacle before its waypoint or target.
+  candidate.rayClearance=clearance;
+  candidate.blocked=clearance<rayDistance-.12;
+  if(candidate.blocked)continue;
   if(!fpeMapSegmentClear(p.x,p.z,p.x+candidate.x*maxStep,p.z+candidate.z*maxStep,bodyRadius))continue;
-  const clearance=fpeMainNavigationRayClearance(agent,candidate.x,candidate.z,24,bodyRadius);
   const progress=(candidate.x*dx+candidate.z*dz)/(distance||1);
   const waypointBonus=candidate.world?Math.max(-.12,Math.min(.12,(distance-Math.hypot(candidate.waypointX-target.x,candidate.waypointZ-target.z))*.004)):0;
   const previous=isSurvivor?ud.survivorDetourDirection:ud.teacherDetourDirection;
@@ -518,6 +530,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   const score=clearance/24*.72+progress*.42+persistence+waypointBonus;
   if(score>bestScore){bestScore=score;best={...candidate,clearance};}
  }
+ ud.rejectedCameraCandidates=candidateDirections.filter(candidate=>candidate.blocked).length;
+ ud.clearCameraCandidates=candidateDirections.filter(candidate=>!candidate.blocked).length;
+ updateFPECandidateGizmos(agent,candidateDirections);
  if(!best){
   const escape=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep,bodyRadius);
   if(!escape.moved){ud.navigationMode='camera-world-candidates-blocked';return false;}

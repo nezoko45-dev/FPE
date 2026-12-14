@@ -405,14 +405,14 @@ function fpeCountPerspectiveCameraObjects(agent,target){
   // The previous 0.707 diagonal scaled each axis inward, leaving these
   // destinations inside the obstacle's expanded corner envelope.
   candidates.push(
-   {x:centerX+offsetX,z:centerZ,side:1},
-   {x:centerX-offsetX,z:centerZ,side:-1},
-   {x:centerX,z:centerZ+offsetZ,side:2},
-   {x:centerX,z:centerZ-offsetZ,side:-2},
-   {x:centerX+offsetX,z:centerZ+offsetZ,side:3},
-   {x:centerX+offsetX,z:centerZ-offsetZ,side:4},
-   {x:centerX-offsetX,z:centerZ+offsetZ,side:-3},
-   {x:centerX-offsetX,z:centerZ-offsetZ,side:-4}
+   {x:centerX+offsetX,z:centerZ,side:1,obstacleX:centerX,obstacleZ:centerZ},
+   {x:centerX-offsetX,z:centerZ,side:-1,obstacleX:centerX,obstacleZ:centerZ},
+   {x:centerX,z:centerZ+offsetZ,side:2,obstacleX:centerX,obstacleZ:centerZ},
+   {x:centerX,z:centerZ-offsetZ,side:-2,obstacleX:centerX,obstacleZ:centerZ},
+   {x:centerX+offsetX,z:centerZ+offsetZ,side:3,obstacleX:centerX,obstacleZ:centerZ},
+   {x:centerX+offsetX,z:centerZ-offsetZ,side:4,obstacleX:centerX,obstacleZ:centerZ},
+   {x:centerX-offsetX,z:centerZ+offsetZ,side:-3,obstacleX:centerX,obstacleZ:centerZ},
+   {x:centerX-offsetX,z:centerZ-offsetZ,side:-4,obstacleX:centerX,obstacleZ:centerZ}
   );
  }
  ud.perspectiveObjectCount=count;
@@ -522,7 +522,15 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // Direct target pursuit is only the fallback when no open camera candidate exists.
  for(const point of worldCandidates){
   const vx=point.x-p.x,vz=point.z-p.z,len=Math.hypot(vx,vz);
-  if(len>.05)candidateDirections.push({x:vx/len,z:vz/len,world:true,waypointX:point.x,waypointZ:point.z,side:point.side});
+  if(len>.05){
+   // Avoid choosing the obstacle's NPC-facing "stop in front" position.
+   // Keep side and far-side perimeter points so the route bends around it.
+   const towardX=p.x-point.obstacleX,towardZ=p.z-point.obstacleZ,towardLen=Math.hypot(towardX,towardZ)||1;
+   const awayX=point.x-point.obstacleX,awayZ=point.z-point.obstacleZ,awayLen=Math.hypot(awayX,awayZ)||1;
+   const frontDot=(towardX/towardLen)*(awayX/awayLen)+(towardZ/towardLen)*(awayZ/awayLen);
+   if(frontDot>.72)continue;
+   candidateDirections.push({x:vx/len,z:vz/len,world:true,waypointX:point.x,waypointZ:point.z,side:point.side});
+  }
  }
  // Re-evaluate world-coordinate detour points every frame. No route is locked.
  let best=null,bestScore=-Infinity;

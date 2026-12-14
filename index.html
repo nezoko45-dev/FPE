@@ -507,7 +507,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  let desired={x:Math.sin(targetYaw),z:Math.cos(targetYaw)};
  const count=fpeCountPerspectiveCameraObjects(agent,target);
  const worldCandidates=Array.isArray(ud.screenNavigationCandidates)?ud.screenNavigationCandidates:[];
- const candidateDirections=[{x:desired.x,z:desired.z,world:false}];
+ const candidateDirections=[];
+ // When the perspective camera sees obstacles, route toward its open world-space candidates first.
+ // Direct target pursuit is only the fallback when no open camera candidate exists.
  for(const point of worldCandidates){
   const vx=point.x-p.x,vz=point.z-p.z,len=Math.hypot(vx,vz);
   if(len>.05)candidateDirections.push({x:vx/len,z:vz/len,world:true,waypointX:point.x,waypointZ:point.z,side:point.side});
@@ -533,6 +535,13 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  ud.rejectedCameraCandidates=candidateDirections.filter(candidate=>candidate.blocked).length;
  ud.clearCameraCandidates=candidateDirections.filter(candidate=>!candidate.blocked).length;
  updateFPECandidateGizmos(agent,candidateDirections);
+ if(!best){
+  // No open candidate can be reached: fall back to direct pursuit, then raycast alternates.
+  const directClearance=fpeMainNavigationRayClearance(agent,Math.sin(targetYaw),Math.cos(targetYaw),Math.max(maxStep,Math.min(24,distance)),bodyRadius);
+  if(directClearance>=Math.max(maxStep,Math.min(24,distance))-.12 && fpeMapSegmentClear(p.x,p.z,p.x+Math.sin(targetYaw)*maxStep,p.z+Math.cos(targetYaw)*maxStep,bodyRadius)){
+   best={x:Math.sin(targetYaw),z:Math.cos(targetYaw),world:false,clearance:directClearance};
+  }
+ }
  if(!best){
   const escape=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep,bodyRadius);
   if(!escape.moved){ud.navigationMode='camera-world-candidates-blocked';return false;}

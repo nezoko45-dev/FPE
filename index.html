@@ -396,12 +396,22 @@ function fpeCountPerspectiveCameraObjects(agent,target){
   projectedPoint.project(camera);
   if(projectedPoint.z< -1||projectedPoint.z>1||projectedPoint.x< -1||projectedPoint.x>1||projectedPoint.y< -1||projectedPoint.y>1)continue;
   count++;
+  // Camera selects visible obstacles; destinations are real game-world X/Z coordinates.
+  // Eight points surround each obstacle's world-space bounding footprint.
+  const margin=.58+1.15;
   const halfX=(b.max.x-b.min.x)*.5,halfZ=(b.max.z-b.min.z)*.5;
-  const sideExtent=Math.abs(sideX)*halfX+Math.abs(sideZ)*halfZ;
-  const forwardExtent=Math.abs(fx)*halfX+Math.abs(fz)*halfZ;
-  const sideOffset=sideExtent+.58+1.15,forwardOffset=forwardExtent+.9;
-  candidates.push({x:centerX+sideX*sideOffset+fx*forwardOffset,z:centerZ+sideZ*sideOffset+fz*forwardOffset,side:1});
-  candidates.push({x:centerX-sideX*sideOffset+fx*forwardOffset,z:centerZ-sideZ*sideOffset+fz*forwardOffset,side:-1});
+  const offsetX=halfX+margin,offsetZ=halfZ+margin;
+  const diagonalX=offsetX*.70710678,diagonalZ=offsetZ*.70710678;
+  candidates.push(
+   {x:centerX+offsetX,z:centerZ,side:1},
+   {x:centerX-offsetX,z:centerZ,side:-1},
+   {x:centerX,z:centerZ+offsetZ,side:2},
+   {x:centerX,z:centerZ-offsetZ,side:-2},
+   {x:centerX+diagonalX,z:centerZ+diagonalZ,side:3},
+   {x:centerX+diagonalX,z:centerZ-diagonalZ,side:4},
+   {x:centerX-diagonalX,z:centerZ+diagonalZ,side:-3},
+   {x:centerX-diagonalX,z:centerZ-diagonalZ,side:-4}
+  );
  }
  ud.perspectiveObjectCount=count;
  ud.screenProjectedObstacles=count;

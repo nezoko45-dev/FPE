@@ -474,41 +474,45 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
  if(distance<.14)return false;
  const bodyRadius=isSurvivor?.38:.58,maxStep=Math.min(speed*movementDt,distance);
- const trail=buildCameraTrail(agent,target,bodyRadius);
- // Follow the first visible point on the continuously redrawn camera trail.
- let waypoint=trail[1]||target;
- while(trail.length>2&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.62){trail.splice(1,1);waypoint=trail[1]||target;}
- ud.cameraTrail=trail;
+ // Keep the current trail waypoint stable between camera refreshes so it cannot
+ // jump from one side of an obstacle to another on consecutive frames.
+ const oldTarget=ud.cameraTrailGoal;
+ const targetChanged=!oldTarget||Math.hypot(oldTarget.x-target.x,oldTarget.z-target.z)>1.1;
+ if(!Array.isArray(ud.cameraTrail)||ud.cameraTrail.length<2||targetChanged||elapsed>=(ud.cameraTrailRefreshAt||0)){
+  buildCameraTrail(agent,target,bodyRadius);
+  ud.cameraTrailGoal={x:target.x,z:target.z};
+  ud.cameraTrailRefreshAt=elapsed+.22;
+ }
+ const trail=ud.cameraTrail;
+ while(trail.length>1&&Math.hypot(trail[1].x-p.x,trail[1].z-p.z)<.58)trail.splice(1,1);
+ if(!trail.length||Math.hypot(trail[trail.length-1].x-target.x,trail[trail.length-1].z-target.z)>.1)trail.push({x:target.x,z:target.z});
+ const waypoint=trail[1]||target;
  const vx=waypoint.x-p.x,vz=waypoint.z-p.z,len=Math.hypot(vx,vz)||1;
- let desired={x:vx/len,z:vz/len};
- if(!fpeMapSegmentClear(p.x,p.z,p.x+desired.x*Math.max(maxStep,.2),p.z+desired.z*Math.max(maxStep,.2),bodyRadius)){
-  const yaw=Math.atan2(desired.x,desired.z);
-  const alternate=fpeMainRaycastAlternate(agent,yaw,maxStep,bodyRadius,isSurvivor?24:Math.max(2,maxStep));
-  if(alternate)desired={x:alternate.dirX,z:alternate.dirZ};
- }
- let probe=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep,bodyRadius);
- if(!probe.moved){
-  const yaw=Math.atan2(desired.x,desired.z);
-  const alternate=fpeMainRaycastAlternate(agent,yaw,maxStep,bodyRadius,isSurvivor?24:Math.max(2,maxStep));
-  if(!alternate){ud.navigationMode='trail-blocked';return false;}
-  desired={x:alternate.dirX,z:alternate.dirZ};
-  probe=fpeCollisionSafeStep(agent,desired.x,desired.z,maxStep,bodyRadius);
- }
- if(!probe.moved){ud.navigationMode='trail-collision-blocked';return false;}
- const desiredYaw=Math.atan2(desired.x,desired.z);
+ const desiredX=vx/len,desiredZ=vz/len;
+ ud.cameraTrailWaypoint={x:waypoint.x,z:waypoint.z};
+ ud.cameraTrail=trail;
+ // Movement is constrained to the trail direction. Collision checks may reject
+ // a step, but may not silently replace it with an unrelated steering direction.
+ const probe=fpeCollisionSafeStep(agent,desiredX,desiredZ,maxStep,bodyRadius);
+ if(!probe.moved){ud.navigationMode='trail-step-blocked';return false;}
+ const probeLen=Math.hypot(probe.x,probe.z)||1;
+ const alignment=(probe.x/probeLen)*desiredX+(probe.z/probeLen)*desiredZ;
+ if(alignment<.94){ud.navigationMode='trail-alignment-rejected';return false;}
+ const desiredYaw=Math.atan2(desiredX,desiredZ);
  const currentHeading=Number.isFinite(ud.gapHeading)?ud.gapHeading:root.rotation.y;
  const delta=Math.atan2(Math.sin(desiredYaw-currentHeading),Math.cos(desiredYaw-currentHeading));
- const heading=currentHeading+THREE.MathUtils.clamp(delta,-10*movementDt,10*movementDt);
- let smoothed=fpeCollisionSafeStep(agent,Math.sin(heading),Math.cos(heading),maxStep,bodyRadius);
- if(!smoothed.moved)smoothed=probe;
- root.position.x+=smoothed.x;root.position.z+=smoothed.z;
- const actualLen=Math.hypot(smoothed.x,smoothed.z)||1;
- const actualX=smoothed.x/actualLen,actualZ=smoothed.z/actualLen;
+ const heading=currentHeading+THREE.MathUtils.clamp(delta,-14*movementDt,14*movementDt);
+ let step=fpeCollisionSafeStep(agent,Math.sin(heading),Math.cos(heading),maxStep,bodyRadius);
+ const stepLen=Math.hypot(step.x,step.z)||1;
+ const smoothAlignment=step.moved?(step.x/stepLen)*desiredX+(step.z/stepLen)*desiredZ:-1;
+ // If smoothing would pull the NPC off its camera trail, use the exact trail step.
+ if(!step.moved||smoothAlignment<.94)step=probe;
+ root.position.x+=step.x;root.position.z+=step.z;
+ const actualLen=Math.hypot(step.x,step.z)||1,actualX=step.x/actualLen,actualZ=step.z/actualLen;
  ud.gapHeading=Math.atan2(actualX,actualZ);ud.gapTravelDirection={x:actualX,z:actualZ};
  root.rotation.y=ud.gapHeading;if(agent.moveDir?.set)agent.moveDir.set(actualX,0,actualZ);
  ud.fpeVectorSteering={x:actualX,z:actualZ};
- ud.cameraTrail=trail;ud.navigationMode='top-down-camera-trail-follow';
- ud.cameraTrailWaypoint={x:waypoint.x,z:waypoint.z};
+ ud.navigationMode='following-camera-trail';
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;
  return true;
 }

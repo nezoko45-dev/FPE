@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{margin:0;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:3;top:12px;left:12px;background:#101722dd;border:1px solid #ffffff35;border-radius:10px;padding:12px 16px;min-width:220px;line-height:1.65}#hud b{color:#ffe36a}#msg{color:#ff8c8c}#start{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#10131beF}#panel{max-width:560px;padding:32px;background:#202635;border:1px solid #ffffff35;border-radius:16px;text-align:center}button{font:inherit;font-weight:700;padding:12px 24px;border:0;border-radius:9px;background:#f0d65a;color:#181818;cursor:pointer}#hint{opacity:.75;font-size:13px}#gapDebug{position:fixed;right:12px;top:12px;z-index:4;max-width:300px;background:#101722eF;color:#e8f1ff;border:1px solid #70d8ff99;border-radius:10px;padding:10px 12px;font:12px/1.5 monospace;pointer-events:none;white-space:pre-line}#gapDebug b{color:#7ee7ff}
 </style></head><body>
 <div id="gapDebug">GAP STEERING\nWaiting for NPC data…</div>\n<div id="hud">FPE: REBUILT<br>Health: <b id="hp">100</b><br>Papers: <b id="papers">0</b> · Oreos: <b id="oreos">0</b><br>Phase: <b id="phase">DAY</b> · <b id="timer">2:30</b><br><span id="msg"></span></div>
-<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle NPC candidate rays · Esc release mouse</p></div></div>
+<div id="start"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>REBUILT</h2><p>Fresh world architecture · same survival loop</p><p>Explore new chunks for papers and Oreos. Press E near pickups. Survive the teachers.</p><button id="play">NEW GAME</button><p id="hint">WASD move · Mouse look · Shift sprint · E collect / attack · G toggle world candidate gizmos · Esc release mouse</p></div></div>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}
 </script>
@@ -16,7 +16,7 @@ const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x9ba8b9,42,100);const cam
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.25));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;document.body.appendChild(renderer.domElement);
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=.5;sun.shadow.camera.far=110;sun.shadow.bias=-.00025;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);
 const DAY=150,NIGHT=480,TRANS=12;let phaseTime=0,nightMix=0,started=false,dead=false,respawnAt=0,hp=100,papers=0,oreos=0,elapsed=0,lastAttack=-99;
-let playerMovedUntil=0,teacherRayGizmosVisible=true;
+let playerMovedUntil=0,teacherRayGizmosVisible=true,candidateGizmosVisible=false;
 const daySky=new THREE.Color(0x9ba8b9),nightSky=new THREE.Color(0x101323),sky=new THREE.Color();scene.background=daySky.clone();
 // No fog, no cycle-driven visibility changes, no scene rebuild during transitions.
 const mat=(color,roughness=.9)=>new THREE.MeshStandardMaterial({color,roughness});
@@ -129,7 +129,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyG'&&!e.repeat){candidateGizmosVisible=!candidateGizmosVisible;for(const agent of [...teachers,...survivors]){const group=agent.root.userData?.candidateGizmoGroup;if(group)group.visible=candidateGizmosVisible;}document.querySelector('#msg').textContent='Candidate gizmos '+(candidateGizmosVisible?'ON':'OFF');}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -416,7 +416,28 @@ function fpeCountPerspectiveCameraObjects(agent,target){
  ud.perspectiveObjectCount=count;
  ud.screenProjectedObstacles=count;
  ud.screenNavigationCandidates=candidates;
+ updateFPECandidateGizmos(agent,candidates);
  return count;
+}
+function updateFPECandidateGizmos(agent,candidates){
+ const root=agent.root,ud=root.userData||(root.userData={});
+ let group=ud.candidateGizmoGroup;
+ if(!group){group=new THREE.Group();group.name='FPE world candidate gizmos';scene.add(group);ud.candidateGizmoGroup=group;}
+ group.visible=candidateGizmosVisible;
+ const positions=[];
+ for(const point of candidates)positions.push(point.x,.16,point.z);
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+ const points=new THREE.Points(geometry,new THREE.PointsMaterial({color:0x42ff9b,size:.48,sizeAttenuation:true,depthTest:false}));
+ points.renderOrder=20;
+ while(group.children.length){const child=group.children.pop();child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}
+ group.add(points);
+ const origin=root.position,linePositions=[];
+ for(const point of candidates)linePositions.push(origin.x,.2,origin.z,point.x,.2,point.z);
+ const lineGeometry=new THREE.BufferGeometry();
+ lineGeometry.setAttribute('position',new THREE.Float32BufferAttribute(linePositions,3));
+ const lines=new THREE.LineSegments(lineGeometry,new THREE.LineBasicMaterial({color:0x35cfff,transparent:true,opacity:.62,depthTest:false}));
+ lines.renderOrder=19;group.add(lines);
 }
 
 function fpeMainNavigationRayClear(agent,dirX,dirZ,distance,radius=.58){

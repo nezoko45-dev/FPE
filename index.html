@@ -20,7 +20,7 @@ const navigationMonitorCamera=new THREE.OrthographicCamera(-15,15,11,-11,.1,90);
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.0));renderer.shadowMap.enabled=false;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;document.body.appendChild(renderer.domElement);
 const hemi=new THREE.HemisphereLight(0xe8f1ff,0x514638,1.9);scene.add(hemi);const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(18,32,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=.5;sun.shadow.camera.far=110;sun.shadow.bias=-.00025;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);
 const DAY=150,NIGHT=480,TRANS=12;let phaseTime=0,nightMix=0,started=false,dead=false,respawnAt=0,hp=100,papers=0,oreos=0,elapsed=0,lastAttack=-99;
-let playerMovedUntil=0,teacherRayGizmosVisible=true;let fpeCameraFrustumsVisible=false;const fpeCamToggle=document.createElement('button');fpeCamToggle.id='cameraGizmoToggle';fpeCamToggle.textContent='CAMERA GIZMOS: OFF';fpeCamToggle.style.cssText='position:fixed;right:16px;top:16px;z-index:20;pointer-events:auto;padding:10px 14px;background:#18243a;border:2px solid #00e5ff;color:#d8f9ff;border-radius:7px;font:700 12px system-ui;letter-spacing:.06em;cursor:pointer';document.body.appendChild(fpeCamToggle);fpeCamToggle.addEventListener('click',()=>{fpeCameraFrustumsVisible=!fpeCameraFrustumsVisible;for(const h of fpeCameraFrustumHelpers)h.visible=fpeCameraFrustumsVisible;fpeCamToggle.textContent='CAMERA GIZMOS: '+(fpeCameraFrustumsVisible?'ON':'OFF')});const fpeCameraFrustumHelpers=new Set();function updateFPECameraFrustum(agent,camera){const ud=agent.root.userData||(agent.root.userData={});if(!ud.candidateFrustumHelper){ud.candidateFrustumHelper=new THREE.CameraHelper(camera);ud.candidateFrustumHelper.name='FPECandidateCameraFrustum';ud.candidateFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.candidateFrustumHelper.material.depthTest=false;ud.candidateFrustumHelper.material.transparent=true;ud.candidateFrustumHelper.renderOrder=999;ud.candidateFrustumHelper.frustumCulled=false;scene.add(ud.candidateFrustumHelper);fpeCameraFrustumHelpers.add(ud.candidateFrustumHelper)}ud.candidateFrustumHelper.visible=fpeCameraFrustumsVisible;ud.candidateFrustumHelper.update();}
+let playerMovedUntil=0,teacherRayGizmosVisible=true;let fpeCameraFrustumsVisible=false;const fpeCamToggle=document.createElement('button');fpeCamToggle.id='cameraGizmoToggle';fpeCamToggle.textContent='CAMERA GIZMOS: OFF';fpeCamToggle.style.cssText='position:fixed;right:16px;top:16px;z-index:20;pointer-events:auto;padding:10px 14px;background:#18243a;border:2px solid #00e5ff;color:#d8f9ff;border-radius:7px;font:700 12px system-ui;letter-spacing:.06em;cursor:pointer';document.body.appendChild(fpeCamToggle);fpeCamToggle.addEventListener('click',()=>{fpeCameraFrustumsVisible=!fpeCameraFrustumsVisible;for(const h of fpeCameraFrustumHelpers)h.visible=fpeCameraFrustumsVisible;for(const line of fpeSteeringDebugLines)line.visible=fpeCameraFrustumsVisible;fpeCamToggle.textContent='CAMERA GIZMOS: '+(fpeCameraFrustumsVisible?'ON':'OFF')});const fpeCameraFrustumHelpers=new Set();const fpeSteeringDebugLines=new Set();function updateFPECameraFrustum(agent,camera){const ud=agent.root.userData||(agent.root.userData={});if(!ud.candidateFrustumHelper){ud.candidateFrustumHelper=new THREE.CameraHelper(camera);ud.candidateFrustumHelper.name='FPECandidateCameraFrustum';ud.candidateFrustumHelper.setColors(0x00e5ff,0x00aaff,0xffffff,0x55ff88,0xff4466);ud.candidateFrustumHelper.material.depthTest=false;ud.candidateFrustumHelper.material.transparent=true;ud.candidateFrustumHelper.renderOrder=999;ud.candidateFrustumHelper.frustumCulled=false;scene.add(ud.candidateFrustumHelper);fpeCameraFrustumHelpers.add(ud.candidateFrustumHelper)}ud.candidateFrustumHelper.visible=fpeCameraFrustumsVisible;ud.candidateFrustumHelper.update();}
 
 const daySky=new THREE.Color(0x9ba8b9),nightSky=new THREE.Color(0x101323),sky=new THREE.Color();scene.background=daySky.clone();
 // No fog, no cycle-driven visibility changes, no scene rebuild during transitions.
@@ -134,7 +134,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyV'&&!e.repeat){fpeCameraFrustumsVisible=!fpeCameraFrustumsVisible;for(const helper of fpeCameraFrustumHelpers)helper.visible=fpeCameraFrustumsVisible;}});addEventListener('keyup',e=>keys[e.code]=false);
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyV'&&!e.repeat){fpeCameraFrustumsVisible=!fpeCameraFrustumsVisible;for(const helper of fpeCameraFrustumHelpers)helper.visible=fpeCameraFrustumsVisible;for(const line of fpeSteeringDebugLines)line.visible=fpeCameraFrustumsVisible;}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -500,6 +500,20 @@ function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
  return remainingYaw<.075&&Math.abs(targetPitch-state.pitch)<.065;
 }
 
+function fpeSteeringDebugLine(ud,key,color){
+ if(!ud[key]){const geometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]);const material=new THREE.LineBasicMaterial({color,transparent:true,opacity:.98,depthTest:false});ud[key]=new THREE.Line(geometry,material);ud[key].renderOrder=1001;scene.add(ud[key]);fpeSteeringDebugLines.add(ud[key])}
+ return ud[key];
+}
+function updateFPESteeringDebug(agent,emptyYaw,actualYaw,entries){
+ const root=agent.root,ud=root.userData||(root.userData={}),p=root.position,origin=new THREE.Vector3(p.x,p.y+.14,p.z);
+ const green=fpeSteeringDebugLine(ud,'fpeEmptySpaceDebugLine',0x35ff72),white=fpeSteeringDebugLine(ud,'fpeActualMoveDebugLine',0xffffff),red=fpeSteeringDebugLine(ud,'fpeBlockedSpaceDebugLine',0xff3548);
+ const point=(yaw,length)=>new THREE.Vector3(origin.x+Math.sin(yaw)*length,origin.y,origin.z+Math.cos(yaw)*length);
+ green.geometry.setFromPoints([origin,point(emptyYaw,5.5)]);white.geometry.setFromPoints([origin,point(actualYaw,3.5)]);
+ let nearest=null,nearestD=Infinity;
+ for(const entry of entries||[]){const b=entry.box;if(!b)continue;const x=(b.min.x+b.max.x)*.5,z=(b.min.z+b.max.z)*.5,d=(x-p.x)**2+(z-p.z)**2;if(d<nearestD){nearestD=d;nearest={x,z}}}
+ red.visible=!!nearest&&nearestD<324;if(nearest)red.geometry.setFromPoints([origin,new THREE.Vector3(nearest.x,origin.y,nearest.z)]);
+ for(const line of [green,white,red])line.visible=fpeCameraFrustumsVisible;
+}
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),movementDt=Number.isFinite(dt)?THREE.MathUtils.clamp(dt,0,.05):1/60,isSurvivor=!!agent.isSurvivor;
  speed=isSurvivor?(Number.isFinite(speed)&&speed>0?speed:1.5):7;
@@ -509,19 +523,17 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const camera=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(105,1.5,.08,48));
  camera.aspect=1.5;camera.fov=105;camera.near=.08;camera.far=48;camera.position.set(p.x,p.y+1.25,p.z);
  if(!ud.agentMouseLook)ud.agentMouseLook={yaw:desired+Math.PI,pitch:-.025};
- smoothAgentMouseLook(camera,ud,{x:target.x,y:p.y+.8,z:target.z},movementDt,desired+Math.PI);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);updateFPECameraFrustum(agent,camera);
+ smoothAgentMouseLook(camera,ud,{x:target.x,y:p.y+.8,z:target.z},movementDt,desired+Math.PI);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const entries=queryFPEGlobalObstacleMap(p.x,p.z,32),projected=[];
  for(const entry of entries){
   const b=entry.box;if(!b||!b.min||!b.max)continue;
   let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;
-  for(let mask=0;mask<8;mask++){
-   const q=new THREE.Vector3(mask&1?b.max.x:b.min.x,mask&2?b.max.y:b.min.y,mask&4?b.max.z:b.min.z).project(camera);
-   if(q.z< -1||q.z>1)continue;front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y);
-  }
+  for(let mask=0;mask<8;mask++){const q=new THREE.Vector3(mask&1?b.max.x:b.min.x,mask&2?b.max.y:b.min.y,mask&4?b.max.z:b.min.z).project(camera);if(q.z< -1||q.z>1)continue;front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y)}
   if(front&&right>=-1&&left<=1&&top>=-1&&bottom<=1)projected.push({left:Math.max(-1,left),right:Math.min(1,right),bottom:Math.max(-1,bottom),top:Math.min(1,top)});
  }
- let vx=dx/(distance||1),vz=dz/(distance||1),best=-Infinity;
- if(projected.length)for(let i=0;i<41;i++){
+ let chosenYaw=desired,best=-Infinity;
+ // Full-screen scan runs every frame. Obstacles only mark occupied screen space.
+ for(let i=0;i<41;i++){
   const sx=-1+i*.05,intervals=[];
   for(const r of projected)if(sx>=r.left-.008&&sx<=r.right+.008)intervals.push([Math.max(-1,r.bottom-.008),Math.min(1,r.top+.008)]);
   intervals.sort((a,b)=>a[0]-b[0]);let covered=0,lo=-2,hi=-2;
@@ -530,28 +542,30 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   const far=new THREE.Vector3(sx,-.72,.5).unproject(camera),ray=far.sub(camera.position),t=(p.y-camera.position.y)/ray.y;
   if(ray.y>=-.015||!Number.isFinite(t)||t<1.35||t>14)continue;
   const ground=camera.position.clone().addScaledVector(ray,t),gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);if(len<.2)continue;
-  const x=gx/len,z=gz/len;
-  if(!fpeMapSegmentClear(p.x,p.z,p.x+x*step,p.z+z*step,bodyRadius))continue;
-  const empty=1-Math.min(1,covered/2),progress=x*dx/(distance||1)+z*dz/(distance||1),score=empty*5+progress*1.4-Math.abs(sx)*.01;
-  if(score>best){best=score;vx=x;vz=z}
+  const vx=gx/len,vz=gz/len,nx=p.x+vx*Math.min(step,.65),nz=p.z+vz*Math.min(step,.65);
+  if(!fpeMapSegmentClear(p.x,p.z,nx,nz,bodyRadius))continue;
+  const empty=1-Math.min(1,covered/2),progress=vx*dx/distance+vz*dz/distance,score=empty*5+progress*1.4-Math.abs(sx)*.01;
+  if(score>best){best=score;chosenYaw=Math.atan2(vx,vz)}
  }
- // Smoothly turn the actual perspective camera toward the clearest
- // screen-space direction, then derive movement from its forward vector.
- smoothAgentMouseLook(camera,ud,{x:p.x+vx*5,y:p.y+.8,z:p.z+vz*5},movementDt,Math.atan2(vx,vz)+Math.PI);
- camera.updateMatrixWorld(true);const cameraForward=new THREE.Vector3();camera.getWorldDirection(cameraForward);cameraForward.y=0;cameraForward.normalize();vx=cameraForward.x;vz=cameraForward.z;
- let nx=p.x+vx*step,nz=p.z+vz*step;
- if(!fpeMapSegmentClear(p.x,p.z,nx,nz,bodyRadius)){
-  const direct=fpeMapSegmentClear(p.x,p.z,p.x+dx/distance*Math.min(step,.25),p.z+dz/distance*Math.min(step,.25),bodyRadius);
-  if(!direct){ud.navigationMode='full-screen-step-blocked';return false}
-  vx=dx/distance;vz=dz/distance;
-  smoothAgentMouseLook(camera,ud,{x:p.x+vx*5,y:p.y+.8,z:p.z+vz*5},movementDt,Math.atan2(vx,vz)+Math.PI);
-  camera.updateMatrixWorld(true);const fallbackForward=new THREE.Vector3();camera.getWorldDirection(fallbackForward);fallbackForward.y=0;fallbackForward.normalize();vx=fallbackForward.x;vz=fallbackForward.z;
-  nx=p.x+vx*step;nz=p.z+vz*step;
-  if(!fpeMapSegmentClear(p.x,p.z,nx,nz,bodyRadius))return false;
+ smoothAgentMouseLook(camera,ud,{x:p.x+Math.sin(chosenYaw)*5,y:p.y+.8,z:p.z+Math.cos(chosenYaw)*5},movementDt,chosenYaw+Math.PI);
+ camera.updateMatrixWorld(true);const cameraForward=new THREE.Vector3();camera.getWorldDirection(cameraForward);cameraForward.y=0;cameraForward.normalize();
+ const base=Math.atan2(cameraForward.x,cameraForward.z),offsets=[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
+ let moved=false,moveYaw=base,moveStep=0,bestScore=-Infinity;
+ // Validate camera-selected movement like Locust, testing nearby headings and shorter steps.
+ for(const scale of [1,.7,.4,.2,.1]){
+  if(moved)break;const attempt=step*scale;
+  for(const off of offsets){const yaw=base+off,nx=p.x+Math.sin(yaw)*attempt,nz=p.z+Math.cos(yaw)*attempt;if(!fpeMapSegmentClear(p.x,p.z,nx,nz,bodyRadius))continue;
+   const progress=Math.sin(yaw)*dx/distance+Math.cos(yaw)*dz/distance,score=Math.cos(off)*2.4+progress*1.15+scale*.35;
+   if(score>bestScore){bestScore=score;moveYaw=yaw;moveStep=attempt;moved=true}
+  }
+  if(moved)break;
  }
- p.x=nx;p.z=nz;const yaw=Math.atan2(vx,vz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-movementDt*9,movementDt*9);
- if(agent.moveDir?.set)agent.moveDir.set(vx,0,vz);ud.fpeVectorSteering={x:vx,z:vz};ud.navigationMode=projected.length?'full-screen-empty-space':'direct-camera-chase';
- const look={x:p.x+vx*5,y:p.y+.8,z:p.z+vz*5};smoothAgentMouseLook(camera,ud,look,movementDt,yaw+Math.PI);camera.updateMatrixWorld(true);updateFPECameraFrustum(agent,camera);
+ if(!moved){ud.navigationMode='camera-turn-blocked-no-safe-step';updateFPESteeringDebug(agent,base,root.rotation.y,entries);return false}
+ const vx=Math.sin(moveYaw),vz=Math.cos(moveYaw);p.x+=vx*moveStep;p.z+=vz*moveStep;
+ const delta=Math.atan2(Math.sin(moveYaw-root.rotation.y),Math.cos(moveYaw-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-movementDt*9,movementDt*9);
+ if(agent.moveDir?.set)agent.moveDir.set(vx,0,vz);ud.fpeVectorSteering={x:vx,z:vz};ud.navigationMode=moveStep<step*.99?'camera-aligned-escape-step':'camera-aligned-empty-space-moving';
+ smoothAgentMouseLook(camera,ud,{x:p.x+vx*5,y:p.y+.8,z:p.z+vz*5},movementDt,moveYaw+Math.PI);camera.updateMatrixWorld(true);updateFPECameraFrustum(agent,camera);
+ updateFPESteeringDebug(agent,base,moveYaw,entries);
  if(agent.targetLine)agent.targetLine.visible=false;if(agent.wallLine)agent.wallLine.visible=false;return true;
 }
 function moveTeacherSensor(t,target,dt,speed){return moveTeacherPersistentVector(t,target,dt,speed)}

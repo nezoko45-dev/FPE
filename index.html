@@ -487,13 +487,26 @@ function bestEffortTeacherStep(agent,x,z,maxStep,radius){
  const step=fpeCollisionSafeStep(agent,x,z,maxStep,radius);
  return step&&step.moved?step:null;
 }
+
+function smoothAgentMouseLook(cam,ud,point,dt,initialYaw){
+ const state=ud.agentMouseLook||(ud.agentMouseLook={yaw:Number.isFinite(cam.rotation.y)?cam.rotation.y:initialYaw,pitch:Number.isFinite(cam.rotation.x)?cam.rotation.x:-.08});
+ const dx=point.x-cam.position.x,dz=point.z-cam.position.z,dy=point.y-cam.position.y;
+ const targetYaw=Math.atan2(dx,dz)+Math.PI,targetPitch=Math.atan2(dy,Math.max(.001,Math.hypot(dx,dz)));
+ const blend=1-Math.exp(-Math.max(0,dt)*6.5);
+ const yawDelta=Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw));
+ state.yaw+=yawDelta*blend;state.pitch+=(THREE.MathUtils.clamp(targetPitch,-.72,.52)-state.pitch)*blend;
+ cam.rotation.order='YXZ';cam.rotation.set(state.pitch,state.yaw,0,'YXZ');
+ const remainingYaw=Math.abs(Math.atan2(Math.sin(targetYaw-state.yaw),Math.cos(targetYaw-state.yaw)));
+ return remainingYaw<.075&&Math.abs(targetPitch-state.pitch)<.065;
+}
+
 function moveTeacherPersistentVector(agent,target,dt,speed){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),movementDt=Number.isFinite(dt)?THREE.MathUtils.clamp(dt,0,.05):1/60,isSurvivor=!!agent.isSurvivor;
  speed=isSurvivor?(Number.isFinite(speed)&&speed>0?speed:1.5):7;
  if(!target||!Number.isFinite(target.x)||!Number.isFinite(target.z))return false;
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);if(distance<.14){ud.fpeCandidateWaypoint=null;return false}
  const bodyRadius=isSurvivor?.38:.58,maxStep=Math.min(speed*movementDt,distance),desired=Math.atan2(dx,dz),camera=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(105,1.5,.08,48));
- camera.aspect=1.5;camera.fov=105;camera.near=.08;camera.far=48;camera.position.set(p.x,p.y+1.25,p.z);camera.rotation.set(-.025,desired+Math.PI,0,'YXZ');camera.updateProjectionMatrix();camera.updateMatrixWorld(true);updateFPECameraFrustum(agent,camera);
+ camera.aspect=1.5;camera.fov=105;camera.near=.08;camera.far=48;camera.position.set(p.x,p.y+1.25,p.z);if(!ud.agentMouseLook)ud.agentMouseLook={yaw:desired+Math.PI,pitch:-.025};smoothAgentMouseLook(camera,ud,{x:target.x,y:p.y+.8,z:target.z},movementDt,desired+Math.PI);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);updateFPECameraFrustum(agent,camera);
  const direct=fpeMapSegmentClear(p.x,p.z,target.x,target.z,bodyRadius);
  let waypoint=ud.fpeCandidateWaypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.8){ud.fpeCandidateWaypoint=null;waypoint=null}
@@ -517,9 +530,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const scan=ud.fpeCandidateScan;
  if(!direct&&!waypoint&&scan){
   if(scan.index<scan.items.length){
-   const candidate=scan.items[scan.index];camera.lookAt(candidate.x,p.y+.8,candidate.z);camera.updateMatrixWorld(true);updateFPECameraFrustum(agent,camera);
+   const candidate=scan.items[scan.index],aligned=smoothAgentMouseLook(camera,ud,{x:candidate.x,y:p.y+.8,z:candidate.z},movementDt,desired+Math.PI);camera.updateMatrixWorld(true);updateFPECameraFrustum(agent,camera);
    const view=new THREE.Vector3(candidate.x,p.y+.8,candidate.z).project(camera);
-   scan.timer+=movementDt;if(scan.timer>=.12){if(view.z>=-1&&view.z<=1&&Math.abs(view.x)<=1.05&&Math.abs(view.y)<=1.05&&fpeMapSegmentClear(p.x,p.z,candidate.x,candidate.z,bodyRadius)&&(!scan.best||candidate.score<scan.best.score))scan.best=candidate;scan.timer=0;scan.index++}
+   if(aligned){scan.timer+=movementDt;if(scan.timer>=.12){if(view.z>=-1&&view.z<=1&&Math.abs(view.x)<=1.05&&Math.abs(view.y)<=1.05&&fpeMapSegmentClear(p.x,p.z,candidate.x,candidate.z,bodyRadius)&&(!scan.best||candidate.score<scan.best.score))scan.best=candidate;scan.timer=0;scan.index++}}
    ud.navigationMode='camera-scanning-object-candidates';return false;
   }
   if(scan.best){waypoint={x:scan.best.x,z:scan.best.z};ud.fpeCandidateWaypoint=waypoint}

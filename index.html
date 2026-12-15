@@ -546,7 +546,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!ud.agentMouseLook)ud.agentMouseLook={yaw:desired+Math.PI,pitch:-.025};
  smoothAgentMouseLook(camera,ud,{x:target.x,y:p.y+.8,z:target.z},movementDt,desired+Math.PI);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
  const entries=queryFPEGlobalObstacleMap(p.x,p.z,32),projected=[];
- const wallTraceYaw=cameraWallTraceYaw(p.x,p.z,desired,entries.map(e=>({minX:e.box.min.x,maxX:e.box.max.x,minZ:e.box.min.z,maxZ:e.box.max.z})),bodyRadius+.18);
+ const wallTraceYaw=cameraWallTraceYaw(p.x,p.z,desired,entries.filter(e=>e.box&&e.box.min&&e.box.max).map(e=>({minX:e.box.min.x,maxX:e.box.max.x,minZ:e.box.min.z,maxZ:e.box.max.z})),bodyRadius+.18);
  for(const entry of entries){
   const b=entry.box;if(!b||!b.min||!b.max)continue;
   let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,front=false;

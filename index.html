@@ -543,7 +543,10 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!fpeMapSegmentClear(p.x,p.z,nx,nz,bodyRadius)){
   const direct=fpeMapSegmentClear(p.x,p.z,p.x+dx/distance*Math.min(step,.25),p.z+dz/distance*Math.min(step,.25),bodyRadius);
   if(!direct){ud.navigationMode='full-screen-step-blocked';return false}
-  vx=dx/distance;vz=dz/distance;nx=p.x+vx*step;nz=p.z+vz*step;
+  vx=dx/distance;vz=dz/distance;
+  smoothAgentMouseLook(camera,ud,{x:p.x+vx*5,y:p.y+.8,z:p.z+vz*5},movementDt,Math.atan2(vx,vz)+Math.PI);
+  camera.updateMatrixWorld(true);const fallbackForward=new THREE.Vector3();camera.getWorldDirection(fallbackForward);fallbackForward.y=0;fallbackForward.normalize();vx=fallbackForward.x;vz=fallbackForward.z;
+  nx=p.x+vx*step;nz=p.z+vz*step;
   if(!fpeMapSegmentClear(p.x,p.z,nx,nz,bodyRadius))return false;
  }
  p.x=nx;p.z=nz;const yaw=Math.atan2(vx,vz),delta=Math.atan2(Math.sin(yaw-root.rotation.y),Math.cos(yaw-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-movementDt*9,movementDt*9);

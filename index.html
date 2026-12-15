@@ -572,7 +572,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(score>best){best=score;chosenYaw=Math.atan2(vx,vz)}
  }
  if(projected.length){if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=chosenYaw;chosenYaw=ud.cameraObjectDirectionLockYaw}else{ud.cameraObjectDirectionLockYaw=null}
- const base=chosenYaw,offsets=[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
+ const base=chosenYaw,offsets=projected.length?[0]:[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
  let moved=false,moveYaw=base,moveStep=0,bestScore=-Infinity;
  // Validate camera-selected movement like Locust, testing nearby headings and shorter steps.
  for(const scale of [1,.7,.4,.2,.1]){

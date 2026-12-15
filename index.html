@@ -572,7 +572,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(score>best){best=score;chosenYaw=Math.atan2(vx,vz)}
  }
  if(projected.length){if(!Number.isFinite(ud.cameraObjectDirectionLockYaw))ud.cameraObjectDirectionLockYaw=chosenYaw;chosenYaw=ud.cameraObjectDirectionLockYaw}else{ud.cameraObjectDirectionLockYaw=null}
- const base=chosenYaw,offsets=projected.length?[0]:[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
+ const base=chosenYaw,offsets=[0,.22,-.22,.48,-.48,.78,-.78,1.12,-1.12,1.57,-1.57,2.05,-2.05,2.62,-2.62,Math.PI];
  let moved=false,moveYaw=base,moveStep=0,bestScore=-Infinity;
  // Validate camera-selected movement like Locust, testing nearby headings and shorter steps.
  for(const scale of [1,.7,.4,.2,.1]){
@@ -584,6 +584,8 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(moved)break;
  }
  if(!moved){ud.navigationMode='camera-turn-blocked-no-safe-step';updateFPESteeringDebug(agent,base,root.rotation.y,entries);return false}
+ // Keep the visibility lock, but let collision checks bend it around corners instead of freezing the survivor.
+ if(projected.length)ud.cameraObjectDirectionLockYaw=moveYaw;
  const vx=Math.sin(moveYaw),vz=Math.cos(moveYaw);p.x+=vx*moveStep;p.z+=vz*moveStep;
  const delta=Math.atan2(Math.sin(moveYaw-root.rotation.y),Math.cos(moveYaw-root.rotation.y));root.rotation.y+=THREE.MathUtils.clamp(delta,-movementDt*9,movementDt*9);
  if(agent.moveDir?.set)agent.moveDir.set(vx,0,vz);ud.fpeVectorSteering={x:vx,z:vz};ud.navigationMode=moveStep<step*.99?'camera-aligned-escape-step':'camera-aligned-empty-space-moving';

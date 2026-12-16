@@ -61,13 +61,21 @@ function chooseSamples(agent,target,radius=.58){
  navCam.updateMatrixWorld(true);
  // Only obstacles inside this NPC's own camera frustum can generate its navigation samples.
  for(const b of obstacles){
-  let visible=false;
-  for(const [x,y,z] of [[b.minX,1.1,b.minZ],[b.maxX,1.1,b.minZ],[b.minX,1.1,b.maxZ],[b.maxX,1.1,b.maxZ]]){
-   const q=new THREE.Vector3(x,y,z).project(navCam);
-   if(q.z>-1&&q.z<1&&q.x>=-1.12&&q.x<=1.12&&q.y>=-1.12&&q.y<=1.12){visible=true;break}
+  // Project the full obstacle bounds through this NPC's own camera. The
+  // projected rectangle must overlap the camera view, even if its corners
+  // themselves fall just outside the frustum.
+  const projected=[];
+  for(const x of [b.minX,b.maxX])for(const y of [0,2.2])for(const z of [b.minZ,b.maxZ]){
+   projected.push(new THREE.Vector3(x,y,z).project(navCam));
   }
+  const inDepth=projected.some(q=>q.z>-1&&q.z<1);
+  const minX=Math.min(...projected.map(q=>q.x)),maxX=Math.max(...projected.map(q=>q.x));
+  const minY=Math.min(...projected.map(q=>q.y)),maxY=Math.max(...projected.map(q=>q.y));
+  const visible=inDepth&&maxX>=-1&&minX<=1&&maxY>=-1&&minY<=1;
   if(!visible)continue;
   const cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5,mx=(b.maxX-b.minX)*.5+radius+.28,mz=(b.maxZ-b.minZ)*.5+radius+.28;
+  // Generate stable waypoints around all four sides and corners of each
+  // detected object so NPCs can choose a clear route around it.
   for(const [x,z] of [[cx-mx,cz],[cx+mx,cz],[cx,cz-mz],[cx,cz+mz],[cx-mx,cz-mz],[cx+mx,cz-mz],[cx-mx,cz+mz],[cx+mx,cz+mz]]){
    const key=Math.round(x*4)+','+Math.round(z*4);if(seen.has(key))continue;seen.add(key);
    if(blocked(x,z,radius))continue;

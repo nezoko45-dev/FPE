@@ -51,7 +51,7 @@ function addPickup(x,z){const g=new THREE.Group();const sheet=new THREE.Mesh(new
 for(const p of [[-40,5],[-32,8],[-20,34],[-8,-30],[8,32],[20,8],[32,12],[40,-8],[-40,-8],[-16,0],[16,-2],[0,40]])addPickup(...p);
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),next:0,phase:Math.random()*6,samples:[],sampleAt:0,walk:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
 function targetFor(t){let best=player.pos,dist=t.root.position.distanceToSquared(player.pos);for(const s of survivors){const d=t.root.position.distanceToSquared(s.root.position);if(d<dist){dist=d;best=s.root.position}}return best}
-function sortSamplesByDistance(agent,radius=.58){const p=agent.root.position;agent.samples=agent.samples.filter(q=>samplePathClear(p.x,p.z,q.x,q.z,radius));agent.samples.sort((a,b)=>((a.x-p.x)**2+(a.z-p.z)**2)-((b.x-p.x)**2+(b.z-p.z)**2));return agent.samples[0]||null}
+function sortSamplesByDistance(agent,radius=.58){const p=agent.root.position;agent.samples.sort((a,b)=>{const ar=!blocked(a.x,a.z,radius)&&samplePathClear(p.x,p.z,a.x,a.z,radius),br=!blocked(b.x,b.z,radius)&&samplePathClear(p.x,p.z,b.x,b.z,radius);if(ar!==br)return ar?-1:1;return ((a.x-p.x)**2+(a.z-p.z)**2)-((b.x-p.x)**2+(b.z-p.z)**2)});return agent.samples[0]||null}
 function syncSampleGizmos(agent){if(!agent.sampleGizmos)agent.sampleGizmos=[];for(let i=0;i<agent.samples.length;i++){let dot=agent.sampleGizmos[i];if(!dot){dot=new THREE.Mesh(sampleGizmoGeometry,sampleGizmoMaterial);dot.renderOrder=999;scene.add(dot);agent.sampleGizmos.push(dot)}dot.position.set(agent.samples[i].x,.22,agent.samples[i].z);dot.visible=true}for(let i=agent.samples.length;i<agent.sampleGizmos.length;i++)agent.sampleGizmos[i].visible=false}
 function chooseSamples(agent,target,radius=.58){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz)||1,candidates=[],seen=new Set();
@@ -76,17 +76,12 @@ function chooseSamples(agent,target,radius=.58){
   const visible=inDepth&&maxX>=-1&&minX<=1&&maxY>=-1&&minY<=1;
   if(!visible)continue;
   const cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5,mx=(b.maxX-b.minX)*.5+radius+.28,mz=(b.maxZ-b.minZ)*.5+radius+.28;
-  // Generate stable waypoints around all four sides and corners of each
-  // detected object so NPCs can choose a clear route around it.
-  for(const [x,z] of [[cx-mx,cz],[cx+mx,cz],[cx,cz-mz],[cx,cz+mz],[cx-mx,cz-mz],[cx+mx,cz-mz],[cx-mx,cz+mz],[cx+mx,cz+mz]]){
+  // Generate exactly 45 evenly spaced samples around every detected object.
+  // Keep the full ring in the sample list; reachability is used for ordering,
+  // not for deleting samples, so the complete ring remains visible in gizmos.
+  for(let i=0;i<45;i++){
+   const a=i/45*Math.PI*2,x=cx+Math.cos(a)*mx,z=cz+Math.sin(a)*mz;
    const key=Math.round(x*4)+','+Math.round(z*4);if(seen.has(key))continue;seen.add(key);
-   if(blocked(x,z,radius))continue;
-   // Only choose a waypoint if the NPC has a clear, collision-safe route to it.
-   // This prevents selecting nearby samples hidden behind another obstacle.
-   if(!samplePathClear(p.x,p.z,x,z,radius))continue;
-   // Keep the complete ring around every camera-detected obstacle.
-   // These are alternate waypoints around the object's sides, not only
-   // points that immediately reduce target distance.
    candidates.push({x,z,score:Math.hypot(x-p.x,z-p.z)});
   }
  }

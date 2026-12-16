@@ -109,7 +109,8 @@ function schoolTile(x,z){
 }
 const generatedTiles=new Set();
 function addTile(x,z){const key=x+','+z;if(generatedTiles.has(key))return;generatedTiles.add(key);schoolTile(x,z)}
-for(let x=-60;x<=60;x+=SCHOOL_ROOM_SIZE)for(let z=-60;z<=60;z+=SCHOOL_ROOM_SIZE)addTile(x,z);
+// Start with only the 3x3 rooms around spawn; expand the rest gradually after play begins.
+for(let x=-SCHOOL_ROOM_SIZE;x<=SCHOOL_ROOM_SIZE;x+=SCHOOL_ROOM_SIZE)for(let z=-SCHOOL_ROOM_SIZE;z<=SCHOOL_ROOM_SIZE;z+=SCHOOL_ROOM_SIZE)addTile(x,z);
 rebuildFPEGlobalObstacleMap();
 // Each newly generated 20x20 room gets its own collectible batch.
 const itemChunks=new Set();

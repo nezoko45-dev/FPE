@@ -155,7 +155,7 @@ loadTeacher('circle');loadTeacher('thavel');loadTeacher('bloomie');
 function teacherAnim(t,kind){if(!t||!t.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(a=>patterns.some(p=>a.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip;}
 // Expose animation controller on window so stale/isolated module callers can resolve it.
 window.teacherAnim=teacherAnim;
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyV'&&!e.repeat){fpeCameraFrustumsVisible=!fpeCameraFrustumsVisible;for(const helper of fpeCameraFrustumHelpers)helper.visible=fpeCameraFrustumsVisible;for(const line of fpeSteeringDebugLines)line.visible=fpeCameraFrustumsVisible;}});addEventListener('keyup',e=>keys[e.code]=false);
+let fpeSampleGizmosEnabled=false;const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){fpeSampleGizmosEnabled=!fpeSampleGizmosEnabled;console.log('FPE sample gizmos:',fpeSampleGizmosEnabled?'ON':'OFF');}if(e.code==='KeyE'){collectNearby();attack();}if(e.code==='KeyH')toggleGroundScores();if(e.code==='KeyV'&&!e.repeat){fpeCameraFrustumsVisible=!fpeCameraFrustumsVisible;for(const helper of fpeCameraFrustumHelpers)helper.visible=fpeCameraFrustumsVisible;for(const line of fpeSteeringDebugLines)line.visible=fpeCameraFrustumsVisible;}});addEventListener('keyup',e=>keys[e.code]=false);
 let locked=false;renderer.domElement.addEventListener('click',()=>{if(started)renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);
 document.addEventListener('mousemove',e=>{if(!locked||!started)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.002;player.pitch=Math.max(-1.35,Math.min(1.35,player.pitch));camera.rotation.set(player.pitch,player.yaw,0)});
 function collectNearby(){
@@ -567,7 +567,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(ud.fpeWorldSampleQueue.length&&!fpeMapSegmentClear(p.x,p.z,ud.fpeWorldSampleQueue[0].x,ud.fpeWorldSampleQueue[0].z,bodyRadius))ud.fpeWorldSampleQueue.shift();
  if(!ud.fpeWorldSampleQueue.length&&sampleCandidates.length)ud.fpeWorldSampleQueue=sampleCandidates;
  const activeWorldSample=ud.fpeWorldSampleQueue[0]||null;
- if(!ud.fpeWorldSampleGizmo){const g=new THREE.Group();g.name='FPE actual world-space navigation samples';scene.add(g);ud.fpeWorldSampleGizmo=g;ud.fpeWorldSampleDots=[]}
+ if(!ud.fpeWorldSampleGizmo){const g=new THREE.Group();g.name='FPE actual world-space navigation samples';g.visible=fpeSampleGizmosEnabled;scene.add(g);ud.fpeWorldSampleGizmo=g;ud.fpeWorldSampleDots=[]}ud.fpeWorldSampleGizmo.visible=fpeSampleGizmosEnabled;
  const dots=ud.fpeWorldSampleDots;while(dots.length<sampleCandidates.length){const m=new THREE.Mesh(new THREE.SphereGeometry(.12,7,6),new THREE.MeshBasicMaterial({color:0x43e9ff,depthTest:false}));m.renderOrder=40;ud.fpeWorldSampleGizmo.add(m);dots.push(m)}for(let i=0;i<dots.length;i++){dots[i].visible=i<sampleCandidates.length;if(i<sampleCandidates.length)dots[i].position.copy(sampleCandidates[i]).setY(.24)}
  let chosenYaw=desired,best=-Infinity;
  // Full-screen scan runs every frame. Obstacles only mark occupied screen space.

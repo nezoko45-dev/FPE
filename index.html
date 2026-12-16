@@ -41,7 +41,10 @@ updateChunks();
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
+const navGlobalUsed=new Set();
 function navKey(q){return Math.round(q.x*2)+','+Math.round(q.z*2)}
+function navGlobalKey(x,z){return Math.round(x)+','+Math.round(z)}
+function navGlobalTaken(x,z){const gx=Math.round(x),gz=Math.round(z);for(let ix=-1;ix<=1;ix++)for(let iz=-1;iz<=1;iz++)if(navGlobalUsed.has((gx+ix)+','+(gz+iz)))return true;return false}
 function navClear(x1,z1,x2,z2,r){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(2,Math.ceil(d/.22));for(let i=1;i<n;i++){const k=i/n;if(blocked(x1+(x2-x1)*k,z1+(z2-z1)*k,r))return false}return !blocked(x2,z2,r)}
 function navRemove(agent,q){const i=agent.navSamples.indexOf(q);if(i>=0)agent.navSamples.splice(i,1);agent.navUsed.add(navKey(q));if(!agent.navConsumed)agent.navConsumed=[];agent.navConsumed.push({x:q.x,z:q.z});if(q.mesh){scene.remove(q.mesh);q.mesh=null}if(agent.navChoice===q)agent.navChoice=null}
 function navGenerate(agent,target,r){
@@ -52,9 +55,9 @@ function navGenerate(agent,target,r){
   if(!corners.some(v=>v.z>-.98&&v.z<1&&v.x>-1.08&&v.x<1.08&&v.y>-1.08&&v.y<1.08))continue;
   const mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2,ox=(b.maxX-b.minX)/2+r+.42,oz=(b.maxZ-b.minZ)/2+r+.42;
   const candidates=[{x:mx-ox,z:mz-oz},{x:mx,z:mz-oz},{x:mx+ox,z:mz-oz},{x:mx+ox,z:mz},{x:mx+ox,z:mz+oz},{x:mx,z:mz+oz},{x:mx-ox,z:mz+oz},{x:mx-ox,z:mz}];
-  for(const q of candidates){const key=navKey(q);if(agent.navUsed.has(key)||(agent.navConsumed&&agent.navConsumed.some(v=>Math.hypot(v.x-q.x,v.z-q.z)<.8))||agent.navSamples.some(v=>navKey(v)===key)||blocked(q.x,q.z,r))continue;
+  for(const q of candidates){const key=navKey(q);if(navGlobalTaken(q.x,q.z)||agent.navUsed.has(key)||(agent.navConsumed&&agent.navConsumed.some(v=>Math.hypot(v.x-q.x,v.z-q.z)<.8))||agent.navSamples.some(v=>navKey(v)===key)||blocked(q.x,q.z,r))continue;
    const here=Math.hypot(target.x-p.x,target.z-p.z),there=Math.hypot(target.x-q.x,target.z-q.z);if(there>here+Math.max(2,Math.hypot(ox,oz)))continue;
-   q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
+   navGlobalUsed.add(navGlobalKey(q.x,q.z));q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
   }
  }
 }

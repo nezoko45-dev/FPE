@@ -55,7 +55,7 @@ function navGenerate(agent,target,r){
   if(!corners.some(v=>v.z>-.98&&v.z<1&&v.x>-1.08&&v.x<1.08&&v.y>-1.08&&v.y<1.08))continue;
   const mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2,ox=(b.maxX-b.minX)/2+r+.42,oz=(b.maxZ-b.minZ)/2+r+.42;
   const candidates=[],perimeter=4*(ox+oz);for(let i=0;i<45;i++){let d=perimeter*i/45,x,z;if(d<2*ox){x=mx-ox+d;z=mz-oz}else if((d-=2*ox)<2*oz){x=mx+ox;z=mz-oz+d}else if((d-=2*oz)<2*ox){x=mx+ox-d;z=mz+oz}else{d-=2*ox;x=mx-ox;z=mz+oz-d}candidates.push({x,z})}
-  for(const q of candidates){const key=navKey(q);if(navGlobalTaken(q.x,q.z)||agent.navUsed.has(key)||(agent.navConsumed&&agent.navConsumed.some(v=>Math.hypot(v.x-q.x,v.z-q.z)<.8))||agent.navSamples.some(v=>navKey(v)===key)||blocked(q.x,q.z,r))continue;
+  for(const q of candidates){const key=navKey(q);if(navGlobalTaken(q.x,q.z)||agent.navUsed.has(key)||(agent.navConsumed&&agent.navConsumed.some(v=>Math.hypot(v.x-q.x,v.z-q.z)<.8))||agent.navSamples.some(v=>navKey(v)===key)||blocked(q.x,q.z,r)||!navClear(p.x,p.z,q.x,q.z,r))continue;
    const here=Math.hypot(target.x-p.x,target.z-p.z),there=Math.hypot(target.x-q.x,target.z-q.z);if(there>here+Math.max(2,Math.hypot(ox,oz)))continue;
    navGlobalUsed.add(navGlobalKey(q.x,q.z));q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
   }

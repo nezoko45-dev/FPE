@@ -562,6 +562,8 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  sampleCandidates.sort((a,b)=>Math.hypot(a.x-target.x,a.z-target.z)-Math.hypot(b.x-target.x,b.z-target.z));
  sampleCandidates.sort((a,b)=>Math.hypot(a.x-target.x,a.z-target.z)-Math.hypot(b.x-target.x,b.z-target.z));
  if(!ud.fpeWorldSampleQueue)ud.fpeWorldSampleQueue=[];
+  if(!ud.fpeWorldSamplePositions||!ud.fpeWorldSampleQueue.length)ud.fpeWorldSamplePositions=sampleCandidates.map(q=>q.clone());
+  sampleCandidates.splice(0,sampleCandidates.length,...ud.fpeWorldSamplePositions.map(q=>q.clone()));
  const reachedSample=ud.fpeWorldSampleQueue[0]&&Math.hypot(p.x-ud.fpeWorldSampleQueue[0].x,p.z-ud.fpeWorldSampleQueue[0].z)<.42;
  if(reachedSample)ud.fpeWorldSampleQueue.shift();
  if(ud.fpeWorldSampleQueue.length&&!fpeMapSegmentClear(p.x,p.z,ud.fpeWorldSampleQueue[0].x,ud.fpeWorldSampleQueue[0].z,bodyRadius))ud.fpeWorldSampleQueue.shift();

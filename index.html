@@ -43,7 +43,7 @@ function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
 function navKey(q){return Math.round(q.x*2)+','+Math.round(q.z*2)}
 function navClear(x1,z1,x2,z2,r){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(2,Math.ceil(d/.22));for(let i=1;i<n;i++){const k=i/n;if(blocked(x1+(x2-x1)*k,z1+(z2-z1)*k,r))return false}return !blocked(x2,z2,r)}
-function navRemove(agent,q){const i=agent.navSamples.indexOf(q);if(i>=0)agent.navSamples.splice(i,1);agent.navUsed.add(navKey(q));if(q.mesh)scene.remove(q.mesh);if(agent.navChoice===q)agent.navChoice=null}
+function navRemove(agent,q){const i=agent.navSamples.indexOf(q);if(i>=0)agent.navSamples.splice(i,1);agent.navUsed.add(navKey(q));if(!agent.navConsumed)agent.navConsumed=[];agent.navConsumed.push({x:q.x,z:q.z});if(q.mesh){scene.remove(q.mesh);q.mesh=null}if(agent.navChoice===q)agent.navChoice=null}
 function navGenerate(agent,target,r){
  const p=agent.root.position;if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
  const cam=agent.navCamera;cam.position.set(p.x,1.35,p.z);cam.lookAt(target.x,1.25,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
@@ -52,7 +52,7 @@ function navGenerate(agent,target,r){
   if(!corners.some(v=>v.z>-.98&&v.z<1&&v.x>-1.08&&v.x<1.08&&v.y>-1.08&&v.y<1.08))continue;
   const mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2,ox=(b.maxX-b.minX)/2+r+.42,oz=(b.maxZ-b.minZ)/2+r+.42;
   const candidates=[{x:mx-ox,z:mz-oz},{x:mx,z:mz-oz},{x:mx+ox,z:mz-oz},{x:mx+ox,z:mz},{x:mx+ox,z:mz+oz},{x:mx,z:mz+oz},{x:mx-ox,z:mz+oz},{x:mx-ox,z:mz}];
-  for(const q of candidates){const key=navKey(q);if(agent.navUsed.has(key)||agent.navSamples.some(v=>navKey(v)===key)||blocked(q.x,q.z,r))continue;
+  for(const q of candidates){const key=navKey(q);if(agent.navUsed.has(key)||(agent.navConsumed&&agent.navConsumed.some(v=>Math.hypot(v.x-q.x,v.z-q.z)<.8))||agent.navSamples.some(v=>navKey(v)===key)||blocked(q.x,q.z,r))continue;
    const here=Math.hypot(target.x-p.x,target.z-p.z),there=Math.hypot(target.x-q.x,target.z-q.z);if(there>here+Math.max(2,Math.hypot(ox,oz)))continue;
    q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
   }
@@ -62,9 +62,10 @@ function updateSampleNavigation(agent,target,dt,r,speed){
  if(!agent.navSamples)agent.navSamples=[];if(!agent.navUsed)agent.navUsed=new Set();
  if(!agent.navScanAt||elapsed>=agent.navScanAt){navGenerate(agent,target,r);agent.navScanAt=elapsed+.65}
  const p=agent.root.position,here=Math.hypot(target.x-p.x,target.z-p.z);
+ for(let i=agent.navSamples.length-1;i>=0;i--){const v=agent.navSamples[i];if(Math.hypot(v.x-p.x,v.z-p.z)<.82)navRemove(agent,v)}
  let q=agent.navChoice;if(q&&(!agent.navSamples.includes(q)||!navClear(p.x,p.z,q.x,q.z,r)||Math.hypot(target.x-q.x,target.z-q.z)>here+3.5))q=null;
  if(!q){let score=Infinity;for(const v of agent.navSamples){if(!navClear(p.x,p.z,v.x,v.z,r))continue;const rem=Math.hypot(target.x-v.x,target.z-v.z);if(rem>here+3.5)continue;const value=Math.hypot(v.x-p.x,v.z-p.z)+rem*.32;if(value<score){score=value;q=v}}agent.navChoice=q}
- if(q&&Math.hypot(q.x-p.x,q.z-p.z)<.58){navRemove(agent,q);q=null;let score=Infinity;for(const v of agent.navSamples){if(!navClear(p.x,p.z,v.x,v.z,r))continue;const rem=Math.hypot(target.x-v.x,target.z-v.z);if(rem>here+3.5)continue;const value=Math.hypot(v.x-p.x,v.z-p.z)+rem*.32;if(value<score){score=value;q=v}}agent.navChoice=q}
+ if(q&&Math.hypot(q.x-p.x,q.z-p.z)<.82){navRemove(agent,q);q=null;let score=Infinity;for(const v of agent.navSamples){if(!navClear(p.x,p.z,v.x,v.z,r))continue;const rem=Math.hypot(target.x-v.x,target.z-v.z);if(rem>here+3.5)continue;const value=Math.hypot(v.x-p.x,v.z-p.z)+rem*.32;if(value<score){score=value;q=v}}agent.navChoice=q}
  const goal=q||target,dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);if(d<.001)return false;
  const step=Math.min(speed*dt,d);moveCircle(p,dx/d*step,dz/d*step,r);agent.root.rotation.y=Math.atan2(dx,dz);return true
 }

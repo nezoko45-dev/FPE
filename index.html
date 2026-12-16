@@ -548,7 +548,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // periodically, not on every animation frame; agents keep following their
  // stable world-space waypoint between scans.
  if(elapsed>=(ud.fpeNextSampleScanAt||0)){
-  ud.fpeNextSampleScanAt=elapsed+.45;
+  ud.fpeNextSampleScanAt=elapsed+1.5;
   const desired=Math.atan2(dx,dz);
   const camera=ud.candidateCamera||(ud.candidateCamera=new THREE.PerspectiveCamera(105,1.5,.08,48));
   camera.aspect=1.5;camera.fov=105;camera.near=.08;camera.far=48;
@@ -566,13 +566,13 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
    if(visible)sampleObstacles.push(box);
   }
   sampleObstacles.sort((a,b)=>Math.hypot((a.min.x+a.max.x)*.5-p.x,(a.min.z+a.max.z)*.5-p.z)-Math.hypot((b.min.x+b.max.x)*.5-p.x,(b.min.z+b.max.z)*.5-p.z));
-  sampleObstacles.length=Math.min(sampleObstacles.length,6);
+  sampleObstacles.length=Math.min(sampleObstacles.length,3);
   const generated=[];
   for(const box of sampleObstacles){
    const cx=(box.min.x+box.max.x)*.5,cz=(box.min.z+box.max.z)*.5;
    const rx=(box.max.x-box.min.x)*.5+bodyRadius+.42,rz=(box.max.z-box.min.z)*.5+bodyRadius+.42;
-   for(let i=0;i<12;i++){
-    const angle=i*Math.PI/6,c=Math.cos(angle),sn=Math.sin(angle);
+   for(let i=0;i<8;i++){
+    const angle=i*Math.PI/4,c=Math.cos(angle),sn=Math.sin(angle);
     const scale=Math.max(c===0?0:rx/Math.abs(c),sn===0?0:rz/Math.abs(sn));
     const q=new THREE.Vector3(cx+c*scale,p.y,cz+sn*scale);
     const sampleDistance=Math.hypot(q.x-p.x,q.z-p.z);
@@ -583,16 +583,16 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
    }
   }
   generated.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z));
-  generated.length=Math.min(generated.length,24);
+  generated.length=Math.min(generated.length,12);
   for(const q of generated)if(!ud.fpeWorldSamplePositions.some(old=>Math.hypot(old.x-q.x,old.z-q.z)<.38))ud.fpeWorldSamplePositions.push(q.clone());
   const sampleInCameraView=q=>{const v=q.clone().setY(p.y+.25).project(camera);return v.z>=-1&&v.z<=1&&Math.abs(v.x)<=1&&Math.abs(v.y)<=1};
   const locked=ud.fpeWorldSampleQueue[0]||null;
   ud.fpeWorldSamplePositions=ud.fpeWorldSamplePositions.filter(q=>sampleInCameraView(q)||(locked&&Math.hypot(q.x-locked.x,q.z-locked.z)<.001));
   ud.fpeWorldSamplePositions.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z));
-  if(ud.fpeWorldSamplePositions.length>48){
+  if(ud.fpeWorldSamplePositions.length>24){
    const keep=locked&&ud.fpeWorldSamplePositions.find(q=>Math.hypot(q.x-locked.x,q.z-locked.z)<.001);
-   ud.fpeWorldSamplePositions.length=48;
-   if(keep&&!ud.fpeWorldSamplePositions.includes(keep))ud.fpeWorldSamplePositions[47]=keep;
+   ud.fpeWorldSamplePositions.length=24;
+   if(keep&&!ud.fpeWorldSamplePositions.includes(keep))ud.fpeWorldSamplePositions[23]=keep;
   }
   ud.fpeWorldSampleQueue=ud.fpeWorldSampleQueue.filter(q=>fpeMapSegmentClear(p.x,p.z,q.x,q.z,bodyRadius));
  }
@@ -607,11 +607,11 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   if(nearest)ud.fpeWorldSampleQueue.push(nearest.clone());
  }
  const activeWorldSample=ud.fpeWorldSampleQueue[0]||null;
- const displaySamples=ud.fpeWorldSamplePositions.slice(0,24);
+ const displaySamples=ud.fpeWorldSamplePositions.slice(0,12);
  if(!ud.fpeWorldSampleGizmo){const g=new THREE.Group();g.name='FPE actual world-space navigation samples';g.visible=fpeSampleGizmosEnabled;scene.add(g);ud.fpeWorldSampleGizmo=g;ud.fpeWorldSampleDots=[]}
  ud.fpeWorldSampleGizmo.visible=fpeSampleGizmosEnabled;
  const dots=ud.fpeWorldSampleDots;
- while(dots.length<24){const m=new THREE.Mesh(new THREE.SphereGeometry(.12,6,5),new THREE.MeshBasicMaterial({color:0x43e9ff,depthTest:false}));m.renderOrder=40;ud.fpeWorldSampleGizmo.add(m);dots.push(m)}
+ while(dots.length<12){const m=new THREE.Mesh(new THREE.SphereGeometry(.12,6,5),new THREE.MeshBasicMaterial({color:0x43e9ff,depthTest:false}));m.renderOrder=40;ud.fpeWorldSampleGizmo.add(m);dots.push(m)}
  for(let i=0;i<dots.length;i++){dots[i].visible=i<displaySamples.length;if(dots[i].visible)dots[i].position.copy(displaySamples[i]).setY(.24)}
  if(!activeWorldSample){ud.navigationMode='waiting-for-clear-sample';return false}
  const sx=activeWorldSample.x-p.x,sz=activeWorldSample.z-p.z,sd=Math.hypot(sx,sz);

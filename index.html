@@ -46,6 +46,7 @@ function navKey(q){return Math.round(q.x*2)+','+Math.round(q.z*2)}
 function navGlobalKey(x,z){return Math.round(x)+','+Math.round(z)}
 function navGlobalTaken(x,z){const gx=Math.round(x),gz=Math.round(z);for(let ix=-1;ix<=1;ix++)for(let iz=-1;iz<=1;iz++)if(navGlobalUsed.has((gx+ix)+','+(gz+iz)))return true;return false}
 function navClear(x1,z1,x2,z2,r){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(2,Math.ceil(d/.22));for(let i=1;i<n;i++){const k=i/n;if(blocked(x1+(x2-x1)*k,z1+(z2-z1)*k,r))return false}return !blocked(x2,z2,r)}
+function navDiscard(agent,q){const i=agent.navSamples.indexOf(q);if(i>=0)agent.navSamples.splice(i,1);navGlobalUsed.delete(navGlobalKey(q.x,q.z));if(q.mesh){scene.remove(q.mesh);q.mesh=null}if(agent.navChoice===q)agent.navChoice=null}
 function navRemove(agent,q){const i=agent.navSamples.indexOf(q);if(i>=0)agent.navSamples.splice(i,1);agent.navUsed.add(navKey(q));if(!agent.navConsumed)agent.navConsumed=[];agent.navConsumed.push({x:q.x,z:q.z});if(q.mesh){scene.remove(q.mesh);q.mesh=null}if(agent.navChoice===q)agent.navChoice=null}
 function navGenerate(agent,target,r){
  const p=agent.root.position;if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
@@ -54,7 +55,7 @@ function navGenerate(agent,target,r){
   const corners=[];for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));
   if(!corners.some(v=>v.z>-.98&&v.z<1&&v.x>-1.08&&v.x<1.08&&v.y>-1.08&&v.y<1.08))continue;
   const mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2,ox=(b.maxX-b.minX)/2+r+.42,oz=(b.maxZ-b.minZ)/2+r+.42;
-  const candidates=[{x:mx-ox,z:mz-oz},{x:mx,z:mz-oz},{x:mx+ox,z:mz-oz},{x:mx+ox,z:mz},{x:mx+ox,z:mz+oz},{x:mx,z:mz+oz},{x:mx-ox,z:mz+oz},{x:mx-ox,z:mz}];
+  const candidates=[],perimeter=4*(ox+oz);for(let i=0;i<45;i++){let d=perimeter*i/45,x,z;if(d<2*ox){x=mx-ox+d;z=mz-oz}else if((d-=2*ox)<2*oz){x=mx+ox;z=mz-oz+d}else if((d-=2*oz)<2*ox){x=mx+ox-d;z=mz+oz}else{d-=2*ox;x=mx-ox;z=mz+oz-d}candidates.push({x,z})}
   for(const q of candidates){const key=navKey(q);if(navGlobalTaken(q.x,q.z)||agent.navUsed.has(key)||(agent.navConsumed&&agent.navConsumed.some(v=>Math.hypot(v.x-q.x,v.z-q.z)<.8))||agent.navSamples.some(v=>navKey(v)===key)||blocked(q.x,q.z,r))continue;
    const here=Math.hypot(target.x-p.x,target.z-p.z),there=Math.hypot(target.x-q.x,target.z-q.z);if(there>here+Math.max(2,Math.hypot(ox,oz)))continue;
    navGlobalUsed.add(navGlobalKey(q.x,q.z));q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
@@ -64,7 +65,8 @@ function navGenerate(agent,target,r){
 function updateSampleNavigation(agent,target,dt,r,speed){
  if(!agent.navSamples)agent.navSamples=[];if(!agent.navUsed)agent.navUsed=new Set();
  if(!agent.navScanAt||elapsed>=agent.navScanAt){navGenerate(agent,target,r);agent.navScanAt=elapsed+.65}
- const p=agent.root.position,here=Math.hypot(target.x-p.x,target.z-p.z);
+ const p=agent.root.position,here=Math.hypot(target.x-p.x,target.z-p.z),cam=agent.navCamera;
+ if(cam){for(let i=agent.navSamples.length-1;i>=0;i--){const v=agent.navSamples[i],screen=new THREE.Vector3(v.x,.22,v.z).project(cam);if(screen.z< -1||screen.z>1||screen.x< -1||screen.x>1||screen.y< -1||screen.y>1)navDiscard(agent,v)}}
  for(let i=agent.navSamples.length-1;i>=0;i--){const v=agent.navSamples[i];if(Math.hypot(v.x-p.x,v.z-p.z)<.82)navRemove(agent,v)}
  let q=agent.navChoice;if(q&&(!agent.navSamples.includes(q)||!navClear(p.x,p.z,q.x,q.z,r)||Math.hypot(target.x-q.x,target.z-q.z)>here+3.5))q=null;
  if(!q){let score=Infinity;for(const v of agent.navSamples){if(!navClear(p.x,p.z,v.x,v.z,r))continue;const rem=Math.hypot(target.x-v.x,target.z-v.z);if(rem>here+3.5)continue;const value=Math.hypot(v.x-p.x,v.z-p.z)+rem*.32;if(value<score){score=value;q=v}}agent.navChoice=q}

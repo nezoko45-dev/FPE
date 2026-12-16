@@ -562,7 +562,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  sampleCandidates.sort((a,b)=>Math.hypot(a.x-target.x,a.z-target.z)-Math.hypot(b.x-target.x,b.z-target.z));
  sampleCandidates.sort((a,b)=>Math.hypot(a.x-target.x,a.z-target.z)-Math.hypot(b.x-target.x,b.z-target.z));
  if(!ud.fpeWorldSampleQueue)ud.fpeWorldSampleQueue=[];
-  if(!ud.fpeWorldSamplePositions)ud.fpeWorldSamplePositions=sampleCandidates.map(q=>q.clone());
+  if(!ud.fpeWorldSamplePositions)ud.fpeWorldSamplePositions=[];
+  // Add samples for newly camera-detected objects without moving existing world-space samples.
+  for(const q of sampleCandidates)if(!ud.fpeWorldSamplePositions.some(old=>Math.hypot(old.x-q.x,old.z-q.z)<.38))ud.fpeWorldSamplePositions.push(q.clone());
   sampleCandidates.splice(0,sampleCandidates.length,...ud.fpeWorldSamplePositions.map(q=>q.clone()));
  const reachedSample=ud.fpeWorldSampleQueue[0]&&Math.hypot(p.x-ud.fpeWorldSampleQueue[0].x,p.z-ud.fpeWorldSampleQueue[0].z)<.42;
  if(reachedSample){const done=ud.fpeWorldSampleQueue.shift();ud.fpeWorldSamplePositions=ud.fpeWorldSamplePositions.filter(q=>Math.hypot(q.x-done.x,q.z-done.z)>.001);sampleCandidates.splice(0,sampleCandidates.length,...ud.fpeWorldSamplePositions.map(q=>q.clone()));}

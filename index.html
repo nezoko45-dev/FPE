@@ -560,6 +560,9 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   }
   if(visible)sampleObstacles.push(b);
  }
+ // Bound per-frame obstacle work so dense rooms cannot explode sample generation.
+ sampleObstacles.sort((a,b)=>Math.hypot((a.min.x+a.max.x)*.5-p.x,(a.min.z+a.max.z)*.5-p.z)-Math.hypot((b.min.x+b.max.x)*.5-p.x,(b.min.z+b.max.z)*.5-p.z));
+ sampleObstacles.length=Math.min(sampleObstacles.length,8);
  // Generate only clear world-space samples around obstacles in the camera view.
  const sampleCandidates=[];
  for(const b of sampleObstacles){
@@ -579,6 +582,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   }
  }
  sampleCandidates.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z));
+ sampleCandidates.length=Math.min(sampleCandidates.length,32);
  if(!ud.fpeWorldSampleQueue)ud.fpeWorldSampleQueue=[];
  if(!ud.fpeWorldSamplePositions)ud.fpeWorldSamplePositions=[];
  for(const q of sampleCandidates)if(!ud.fpeWorldSamplePositions.some(old=>Math.hypot(old.x-q.x,old.z-q.z)<.38))ud.fpeWorldSamplePositions.push(q.clone());
@@ -586,9 +590,15 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  // Keep the currently followed waypoint even when the sensor camera looks past it.
  const lockedSample=ud.fpeWorldSampleQueue[0]||null;
  ud.fpeWorldSamplePositions=ud.fpeWorldSamplePositions.filter(q=>sampleInCameraView(q)||(lockedSample&&Math.hypot(q.x-lockedSample.x,q.z-lockedSample.z)<.001));
+ ud.fpeWorldSamplePositions.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z));
+ if(ud.fpeWorldSamplePositions.length>64){
+  const locked=ud.fpeWorldSamplePositions.find(q=>lockedSample&&Math.hypot(q.x-lockedSample.x,q.z-lockedSample.z)<.001);
+  ud.fpeWorldSamplePositions.length=64;
+  if(locked&&!ud.fpeWorldSamplePositions.includes(locked))ud.fpeWorldSamplePositions[63]=locked;
+ }
  // The locked waypoint is discarded only if its actual approach segment becomes blocked.
  ud.fpeWorldSampleQueue=ud.fpeWorldSampleQueue.filter(q=>fpeMapSegmentClear(p.x,p.z,q.x,q.z,bodyRadius));
- sampleCandidates.splice(0,sampleCandidates.length,...ud.fpeWorldSamplePositions.map(q=>q.clone()));
+ sampleCandidates.splice(0,sampleCandidates.length,...ud.fpeWorldSamplePositions.slice(0,32).map(q=>q.clone()));
  // Reached samples are removed from both the world sample list and the gizmo set.
  const activeBefore=ud.fpeWorldSampleQueue[0]||null;
  if(activeBefore&&Math.hypot(p.x-activeBefore.x,p.z-activeBefore.z)<.42){
@@ -603,8 +613,8 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!ud.fpeWorldSampleGizmo){const g=new THREE.Group();g.name='FPE actual world-space navigation samples';g.visible=fpeSampleGizmosEnabled;scene.add(g);ud.fpeWorldSampleGizmo=g;ud.fpeWorldSampleDots=[]}
  ud.fpeWorldSampleGizmo.visible=fpeSampleGizmosEnabled;
  const dots=ud.fpeWorldSampleDots;
- while(dots.length<sampleCandidates.length){const m=new THREE.Mesh(new THREE.SphereGeometry(.12,7,6),new THREE.MeshBasicMaterial({color:0x43e9ff,depthTest:false}));m.renderOrder=40;ud.fpeWorldSampleGizmo.add(m);dots.push(m)}
- for(let i=0;i<dots.length;i++){dots[i].visible=i<sampleCandidates.length;if(i<sampleCandidates.length)dots[i].position.copy(sampleCandidates[i]).setY(.24)}
+ while(dots.length<32){const m=new THREE.Mesh(new THREE.SphereGeometry(.12,7,6),new THREE.MeshBasicMaterial({color:0x43e9ff,depthTest:false}));m.renderOrder=40;ud.fpeWorldSampleGizmo.add(m);dots.push(m)}
+ for(let i=0;i<dots.length;i++){dots[i].visible=i<sampleCandidates.length&&i<32;if(dots[i].visible)dots[i].position.copy(sampleCandidates[i]).setY(.24)}
  // No direct chase and no screen-space fallback: move only toward the nearest
  // clear sample that advances toward the current target.
  if(!activeWorldSample){ud.navigationMode='waiting-for-clear-sample';return false}

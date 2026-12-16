@@ -65,7 +65,7 @@ function updateSampleNavigation(agent,target,dt,r,speed){
  if(!agent.navSamples)agent.navSamples=[];if(!agent.navUsed)agent.navUsed=new Set();
  if(!agent.navScanAt||elapsed>=agent.navScanAt){navGenerate(agent,target,r);agent.navScanAt=elapsed+.65}
  const p=agent.root.position,here=Math.hypot(target.x-p.x,target.z-p.z);
- for(let i=agent.navSamples.length-1;i>=0;i--){const v=agent.navSamples[i];if(Math.hypot(v.x-p.x,v.z-p.z)<.82)navRemove(agent,v)}
+ for(let i=agent.navSamples.length-1;i>=0;i--){const v=agent.navSamples[i];if(Math.hypot(v.x-p.x,v.z-p.z)<.82||!navClear(p.x,p.z,v.x,v.z,r))navRemove(agent,v)}
  let q=agent.navChoice;if(q&&(!agent.navSamples.includes(q)||!navClear(p.x,p.z,q.x,q.z,r)||Math.hypot(target.x-q.x,target.z-q.z)>here+3.5))q=null;
  if(!q){let score=Infinity;for(const v of agent.navSamples){if(!navClear(p.x,p.z,v.x,v.z,r))continue;const rem=Math.hypot(target.x-v.x,target.z-v.z);if(rem>here+3.5)continue;const value=Math.hypot(v.x-p.x,v.z-p.z)+rem*.32;if(value<score){score=value;q=v}}agent.navChoice=q}
  if(q&&Math.hypot(q.x-p.x,q.z-p.z)<.82){navRemove(agent,q);q=null;let score=Infinity;for(const v of agent.navSamples){if(!navClear(p.x,p.z,v.x,v.z,r))continue;const rem=Math.hypot(target.x-v.x,target.z-v.z);if(rem>here+3.5)continue;const value=Math.hypot(v.x-p.x,v.z-p.z)+rem*.32;if(value<score){score=value;q=v}}agent.navChoice=q}

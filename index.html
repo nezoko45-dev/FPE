@@ -555,6 +555,19 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   for(let mask=0;mask<8;mask++){const q=new THREE.Vector3(mask&1?b.max.x:b.min.x,mask&2?b.max.y:b.min.y,mask&4?b.max.z:b.min.z).project(camera);if(q.z< -1||q.z>1)continue;front=true;left=Math.min(left,q.x);right=Math.max(right,q.x);bottom=Math.min(bottom,q.y);top=Math.max(top,q.y)}
   if(front&&right>=-1&&left<=1&&top>=-1&&bottom<=1)projected.push({left:Math.max(-1,left),right:Math.min(1,right),bottom:Math.max(-1,bottom),top:Math.min(1,top)});
  }
+ // Real world-space samples around objects actually inside this agent's perspective frustum.
+ const sampleObstacles=[];
+ for(const entry of entries){const b=entry.box;if(!b||!b.min||!b.max||b.max.y<=.05)continue;let visible=false;for(let mask=0;mask<8;mask++){const q=new THREE.Vector3(mask&1?b.max.x:b.min.x,mask&2?b.max.y:b.min.y,mask&4?b.max.z:b.min.z).project(camera);if(q.z>=-1&&q.z<=1&&Math.abs(q.x)<=1&&Math.abs(q.y)<=1){visible=true;break}}if(visible)sampleObstacles.push(b)}
+ const sampleCandidates=[];for(const b of sampleObstacles){const cx=(b.min.x+b.max.x)*.5,cz=(b.min.z+b.max.z)*.5,rx=(b.max.x-b.min.x)*.5+bodyRadius+.32,rz=(b.max.z-b.min.z)*.5+bodyRadius+.32;for(let i=0;i<12;i++){const a=i*Math.PI/6,q=new THREE.Vector3(cx+Math.cos(a)*rx,p.y,cz+Math.sin(a)*rz);if(fpeMapSegmentClear(p.x,p.z,q.x,q.z,bodyRadius))sampleCandidates.push(q)}}
+ sampleCandidates.sort((a,b)=>Math.hypot(a.x-target.x,a.z-target.z)-Math.hypot(b.x-target.x,b.z-target.z));
+ if(!ud.fpeWorldSampleQueue)ud.fpeWorldSampleQueue=[];
+ const reachedSample=ud.fpeWorldSampleQueue[0]&&Math.hypot(p.x-ud.fpeWorldSampleQueue[0].x,p.z-ud.fpeWorldSampleQueue[0].z)<.42;
+ if(reachedSample)ud.fpeWorldSampleQueue.shift();
+ if(ud.fpeWorldSampleQueue.length&&!fpeMapSegmentClear(p.x,p.z,ud.fpeWorldSampleQueue[0].x,ud.fpeWorldSampleQueue[0].z,bodyRadius))ud.fpeWorldSampleQueue.shift();
+ if(!ud.fpeWorldSampleQueue.length&&sampleCandidates.length)ud.fpeWorldSampleQueue=sampleCandidates;
+ const activeWorldSample=ud.fpeWorldSampleQueue[0]||null;
+ if(!ud.fpeWorldSampleGizmo){const g=new THREE.Group();g.name='FPE actual world-space navigation samples';scene.add(g);ud.fpeWorldSampleGizmo=g;ud.fpeWorldSampleDots=[]}
+ const dots=ud.fpeWorldSampleDots;while(dots.length<sampleCandidates.length){const m=new THREE.Mesh(new THREE.SphereGeometry(.12,7,6),new THREE.MeshBasicMaterial({color:0x43e9ff,depthTest:false}));m.renderOrder=40;ud.fpeWorldSampleGizmo.add(m);dots.push(m)}for(let i=0;i<dots.length;i++){dots[i].visible=i<sampleCandidates.length;if(i<sampleCandidates.length)dots[i].position.copy(sampleCandidates[i]).setY(.24)}
  let chosenYaw=desired,best=-Infinity;
  // Full-screen scan runs every frame. Obstacles only mark occupied screen space.
  for(let i=0;i<41;i++){
@@ -571,6 +584,7 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
   const empty=1-Math.min(1,covered/2),progress=vx*dx/distance+vz*dz/distance,wallBias=wallTraceYaw===null?0:Math.max(-1,Math.cos(Math.atan2(vx,vz)-wallTraceYaw)),score=empty*5+progress*1.4+wallBias*3-Math.abs(sx)*.01;
   if(score>best){best=score;chosenYaw=Math.atan2(vx,vz)}
  }
+ if(activeWorldSample)chosenYaw=Math.atan2(activeWorldSample.x-p.x,activeWorldSample.z-p.z);
  const cameraForward=new THREE.Vector3();camera.getWorldDirection(cameraForward);
  const nearestWallDirection=nearestWall?new THREE.Vector3(nearestWall.x-camera.position.x,nearestWall.y-camera.position.y,nearestWall.z-camera.position.z).normalize():null;
  const nearestWallCameraLocked=!!nearestWallDirection&&cameraForward.dot(nearestWallDirection)>.88;

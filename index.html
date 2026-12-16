@@ -76,11 +76,11 @@ function chooseSamples(agent,target,radius=.58){
   const visible=inDepth&&maxX>=-1&&minX<=1&&maxY>=-1&&minY<=1;
   if(!visible)continue;
   const cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5,mx=(b.maxX-b.minX)*.5+radius+.28,mz=(b.maxZ-b.minZ)*.5+radius+.28;
-  // Generate exactly 45 evenly spaced samples around every detected object.
+  // Generate exactly 24 evenly spaced samples around every detected object.
   // Keep the full ring in the sample list; reachability is used for ordering,
   // not for deleting samples, so the complete ring remains visible in gizmos.
-  for(let i=0;i<45;i++){
-   const a=i/45*Math.PI*2,x=cx+Math.cos(a)*mx,z=cz+Math.sin(a)*mz;
+  for(let i=0;i<24;i++){
+   const a=i/24*Math.PI*2,x=cx+Math.cos(a)*mx,z=cz+Math.sin(a)*mz;
    const key=Math.round(x*4)+','+Math.round(z*4);if(seen.has(key))continue;seen.add(key);
    candidates.push({x,z,score:Math.hypot(x-p.x,z-p.z)});
   }

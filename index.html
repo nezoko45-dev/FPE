@@ -564,10 +564,16 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  const sampleCandidates=[];
  for(const b of sampleObstacles){
   const cx=(b.min.x+b.max.x)*.5,cz=(b.min.z+b.max.z)*.5;
-  const rx=(b.max.x-b.min.x)*.5+bodyRadius+.32,rz=(b.max.z-b.min.z)*.5+bodyRadius+.32;
-  for(let i=0;i<12;i++){
-   const a=i*Math.PI/6,q=new THREE.Vector3(cx+Math.cos(a)*rx,p.y,cz+Math.sin(a)*rz);
-   const progress=((q.x-p.x)*dx+(q.z-p.z)*dz)/(Math.hypot(q.x-p.x,q.z-p.z)*(distance||1));
+  // Place samples on the OUTSIDE perimeter of the expanded rectangle.
+  // An ellipse put many diagonal samples inside the wall/desk clearance area.
+  const rx=(b.max.x-b.min.x)*.5+bodyRadius+.42,rz=(b.max.z-b.min.z)*.5+bodyRadius+.42;
+  for(let i=0;i<16;i++){
+   const a=i*Math.PI/8,c=Math.cos(a),sn=Math.sin(a);
+   const sx=c===0?0:rx/Math.abs(c),sz=sn===0?0:rz/Math.abs(sn),scale=Math.max(sx,sz);
+   const q=new THREE.Vector3(cx+c*scale,p.y,cz+sn*scale);
+   const sampleDistance=Math.hypot(q.x-p.x,q.z-p.z);
+   if(sampleDistance<.12)continue;
+   const progress=((q.x-p.x)*dx+(q.z-p.z)*dz)/(sampleDistance*(distance||1));
    if(progress<.05||!fpeMapSegmentClear(p.x,p.z,q.x,q.z,bodyRadius))continue;
    sampleCandidates.push(q);
   }
@@ -577,8 +583,11 @@ function moveTeacherPersistentVector(agent,target,dt,speed){
  if(!ud.fpeWorldSamplePositions)ud.fpeWorldSamplePositions=[];
  for(const q of sampleCandidates)if(!ud.fpeWorldSamplePositions.some(old=>Math.hypot(old.x-q.x,old.z-q.z)<.38))ud.fpeWorldSamplePositions.push(q.clone());
  const sampleInCameraView=q=>{const v=q.clone().setY(p.y+.25).project(camera);return v.z>=-1&&v.z<=1&&Math.abs(v.x)<=1&&Math.abs(v.y)<=1};
- ud.fpeWorldSamplePositions=ud.fpeWorldSamplePositions.filter(q=>sampleInCameraView(q));
- ud.fpeWorldSampleQueue=ud.fpeWorldSampleQueue.filter(q=>sampleInCameraView(q)&&fpeMapSegmentClear(p.x,p.z,q.x,q.z,bodyRadius));
+ // Keep the currently followed waypoint even when the sensor camera looks past it.
+ const lockedSample=ud.fpeWorldSampleQueue[0]||null;
+ ud.fpeWorldSamplePositions=ud.fpeWorldSamplePositions.filter(q=>sampleInCameraView(q)||(lockedSample&&Math.hypot(q.x-lockedSample.x,q.z-lockedSample.z)<.001));
+ // The locked waypoint is discarded only if its actual approach segment becomes blocked.
+ ud.fpeWorldSampleQueue=ud.fpeWorldSampleQueue.filter(q=>fpeMapSegmentClear(p.x,p.z,q.x,q.z,bodyRadius));
  sampleCandidates.splice(0,sampleCandidates.length,...ud.fpeWorldSamplePositions.map(q=>q.clone()));
  // Reached samples are removed from both the world sample list and the gizmo set.
  const activeBefore=ud.fpeWorldSampleQueue[0]||null;

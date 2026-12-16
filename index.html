@@ -63,7 +63,7 @@ function navGenerate(agent,target,r){
 }
 function updateSampleNavigation(agent,target,dt,r,speed){
  if(!agent.navSamples)agent.navSamples=[];if(!agent.navUsed)agent.navUsed=new Set();
- if(!agent.navScanAt||elapsed>=agent.navScanAt){navGenerate(agent,target,r);agent.navScanAt=elapsed+.65}
+ if(agent.navSamples.length===0&&(!agent.navScanAt||elapsed>=agent.navScanAt)){agent.navChoice=null;navGenerate(agent,target,r);agent.navScanAt=elapsed+.65}
  const p=agent.root.position,here=Math.hypot(target.x-p.x,target.z-p.z);
  for(let i=agent.navSamples.length-1;i>=0;i--){const v=agent.navSamples[i];if(Math.hypot(v.x-p.x,v.z-p.z)<.82||!navClear(p.x,p.z,v.x,v.z,r))navRemove(agent,v)}
  let q=agent.navChoice;if(q&&(!agent.navSamples.includes(q)||!navClear(p.x,p.z,q.x,q.z,r)||Math.hypot(target.x-q.x,target.z-q.z)>here+3.5))q=null;

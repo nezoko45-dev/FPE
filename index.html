@@ -61,6 +61,38 @@ function cameraSteerMove(agent,target,dt,r,speed){
    if(minX<0)leftGap=Math.min(leftGap,Math.max(0,-maxX));
   }
  }
+ let edgeDirection=null;
+ // Trace the nearest wall intersecting the target corridor. The camera chooses
+ // which side to pass; the wall tangent is followed until its end opens LOS.
+ if(frontBlocked&&!navClear(p.x,p.z,target.x,target.z,r)){
+  let hit=null,hitT=Infinity;
+  for(const b of obstacles){
+   const minX=b.minX-r-.16,maxX=b.maxX+r+.16,minZ=b.minZ-r-.16,maxZ=b.maxZ+r+.16;
+   let lo=0,hi=1,ok=true;
+   for(const [o,d,mn,mx] of [[p.x,dx,minX,maxX],[p.z,dz,minZ,maxZ]]){
+    if(Math.abs(d)<1e-8){if(o<mn||o>mx){ok=false;break}}
+    else{let a=(mn-o)/d,c=(mx-o)/d;if(a>c){const q=a;a=c;c=q}lo=Math.max(lo,a);hi=Math.min(hi,c);if(lo>hi){ok=false;break}}
+   }
+   if(ok&&lo>=0&&lo<hitT){hitT=lo;hit=b}
+  }
+  if(hit){
+   const center=new THREE.Vector3((hit.minX+hit.maxX)*.5,1.25,(hit.minZ+hit.maxZ)*.5).project(cam);
+   const cameraSide=center.x>=0?-1:1;
+   const tx=-forwardZ*cameraSide,tz=forwardX*cameraSide;
+   const options=[{x:tx,z:tz},{x:-tx,z:-tz},
+    {x:tx*.82+forwardX*.58,z:tz*.82+forwardZ*.58},
+    {x:-tx*.82+forwardX*.58,z:-tz*.82+forwardZ*.58}];
+   let edgeScore=-Infinity;
+   for(const v of options){
+    const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
+    const reach=Math.min(1.1,Math.max(.55,dist));
+    if(!navClear(p.x,p.z,p.x+vx*reach,p.z+vz*reach,r))continue;
+    const progress=vx*forwardX+vz*forwardZ;
+    const score=progress+(v.x*tx+v.z*tz)*.015;
+    if(score>edgeScore){edgeScore=score;edgeDirection={x:vx,z:vz}}
+   }
+  }
+ }
  const angles=frontBlocked?[0,35,-35,55,-55,75,-75,95,-95,125,-125,155,-155,180]:[0,25,-25,45,-45,70,-70];
  let best=null,bestScore=-Infinity;
  const lookDistance=Math.min(1.35,Math.max(.55,dist));
@@ -84,6 +116,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
   const score=alignment+clearance+sideBias-Math.abs(deg)*.0008;
   if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
  }
+ if(edgeDirection)best=edgeDirection;
  if(!best)return false;
  const step=Math.min(speed*dt,dist),parts=Math.max(1,Math.ceil(step/.1));
  const sx=best.x*step/parts,sz=best.z*step/parts,startX=p.x,startZ=p.z;

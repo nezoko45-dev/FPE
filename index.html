@@ -59,15 +59,12 @@ function navGenerate(agent,target,r){
   for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));
   const visible=corners.filter(v=>v.z>-.98&&v.z<1&&v.x>-1.08&&v.x<1.08&&v.y>-1.08&&v.y<1.08);
   if(!visible.length)continue;
-  // Only create detour clusters for projected obstacles overlapping the camera-to-target corridor.
-  const minX=Math.min(...visible.map(v=>v.x)),maxX=Math.max(...visible.map(v=>v.x));
-  const minY=Math.min(...visible.map(v=>v.y)),maxY=Math.max(...visible.map(v=>v.y));
-  const corridorX=Math.max(-.72,Math.min(.72,targetScreen.x)),corridorY=Math.max(-.72,Math.min(.72,targetScreen.y));
-  if(targetScreen.z<-.98||targetScreen.z>1||corridorX<minX-.22||corridorX>maxX+.22||corridorY<minY-.28||corridorY>maxY+.28)continue;
+  // Every obstacle visible anywhere inside this NPC's own camera can receive a surrounding sample ring.
+  if(targetScreen.z<-.98||targetScreen.z>1){} 
   const mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2;
   const ox=(b.maxX-b.minX)/2+r+.48,oz=(b.maxZ-b.minZ)/2+r+.48;
-  const perimeter=4*(ox+oz),clusterCount=8,slot=(Number.isFinite(agent.navSlot)?agent.navSlot:0);
-  // Eight separate clusters are distributed around the obstacle perimeter.
+  const perimeter=4*(ox+oz),clusterCount=20,slot=(Number.isFinite(agent.navSlot)?agent.navSlot:0);
+  // Twenty separate clusters are distributed evenly around the visible obstacle perimeter.
   for(let c=0;c<clusterCount;c++){
    const d=(perimeter*(c/clusterCount+slot/32))%perimeter;
    let ax,az,tx,tz;
@@ -75,7 +72,7 @@ function navGenerate(agent,target,r){
    else if(d<2*ox+2*oz){const v=d-2*ox;ax=mx+ox;az=mz-oz+v;tx=0;tz=1}
    else if(d<4*ox+2*oz){const v=d-(2*ox+2*oz);ax=mx+ox-v;az=mz+oz;tx=-1;tz=0}
    else{const v=d-(4*ox+2*oz);ax=mx-ox;az=mz+oz-v;tx=0;tz=-1}
-   const count=c<5?6:5;
+   const count=3;
    for(let j=0;j<count;j++){
     const along=(j-(count-1)/2)*.24;
     const radial=(j%2===0?-.16:.16);

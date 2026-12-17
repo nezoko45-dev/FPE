@@ -94,6 +94,21 @@ function navGenerate(agent,target,r){
   const q={x:gx,z:gz,clusterId:"target"};q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
  }
 }
+function navStartFreshBatch(agent,target,r){
+ for(const v of (agent.navSamples||[]))if(v.mesh)scene.remove(v.mesh);
+ agent.navSamples=[];
+ agent.navChoice=null;
+ agent.navRejected=new Set();
+ agent.navUsed=new Set();
+ agent.navConsumed=[];
+ agent.navPreferNearest=true;
+ agent.navStuckAt=0;
+ agent.navProgressPos={x:agent.root.position.x,z:agent.root.position.z};
+ agent.navProgressAt=elapsed;
+ navGenerate(agent,target,r);
+ agent.navScanAt=elapsed+.65;
+ agent.navFreshBatchAt=elapsed;
+}
 function updateSampleNavigation(agent,target,dt,r,speed){
  if(!agent.navSamples)agent.navSamples=[];
  if(!agent.navUsed)agent.navUsed=new Set();
@@ -113,9 +128,12 @@ function updateSampleNavigation(agent,target,dt,r,speed){
  if(q&&(!agent.navSamples.includes(q)||!navClear(p.x,p.z,q.x,q.z,r)))q=null;
  // If movement has stalled for over one second, reject the current waypoint and try another point in its obstacle cluster.
  if(q&&elapsed-(agent.navProgressAt||elapsed)>.35){
-  agent.navRejected.add(navKey(q));agent.navChoice=null;q=null;
-  agent.navPreferNearest=true;
-  agent.navProgressPos.x=p.x;agent.navProgressPos.z=p.z;agent.navProgressAt=elapsed;
+  navStartFreshBatch(agent,target,r);
+  q=null;
+ }
+ if(agent.navStuckAt&&elapsed-agent.navStuckAt>.35){
+  navStartFreshBatch(agent,target,r);
+  agent.navStuckAt=0;
  }
  const chooseAlternate=()=>{
   let best=null,bestScore=Infinity;
@@ -127,7 +145,7 @@ function updateSampleNavigation(agent,target,dt,r,speed){
   }
   return best;
  };
- if(!q){q=chooseAlternate();if(q)agent.navPreferNearest=false}
+ if(!q){q=chooseAlternate();if(q&&agent.navPreferNearest)agent.navPreferNearest=false}
  if(!q&&agent.navSamples.length&&agent.navRejected.size>=agent.navSamples.length){
   // Every current option has failed: rescan from the NPC's new position and form a fresh cluster.
   for(const v of agent.navSamples)if(v.mesh)scene.remove(v.mesh);
@@ -159,6 +177,7 @@ function updateSampleNavigation(agent,target,dt,r,speed){
   agent.navChoice=null;
   agent.navProgressAt=elapsed;
   agent.navProgressPos.x=p.x;agent.navProgressPos.z=p.z;
+  agent.navStuckAt=elapsed;
   return false;
  }
  agent.root.rotation.y=Math.atan2(dx,dz);

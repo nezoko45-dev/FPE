@@ -153,6 +153,44 @@ function updateSampleNavigation(agent,target,dt,r,speed){
  agent.root.rotation.y=Math.atan2(dx,dz);
  return Math.hypot(goal.x-p.x,goal.z-p.z)<d-.0001;
 }
+function survivorScreenBlocked(agent,target,r){
+ const p=agent.root.position;
+ if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
+ const cam=agent.navCamera;
+ cam.position.set(p.x,1.35,p.z);cam.lookAt(target.x,1.25,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ const end=new THREE.Vector3(target.x,1.25,target.z).project(cam);
+ if(end.z<-.98||end.z>1)return true;
+ // Test the projected center-to-target sightline against nearer projected obstacle bounds.
+ const line=[];
+ for(let i=1;i<=10;i++){const t=i/10;line.push({x:end.x*t,y:end.y*t})}
+ for(const b of obstacles){
+  const corners=[];
+  for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));
+  const visible=corners.filter(v=>v.z>-.98&&v.z<end.z-.015);
+  if(!visible.length)continue;
+  const minX=Math.min(...visible.map(v=>v.x)),maxX=Math.max(...visible.map(v=>v.x));
+  const minY=Math.min(...visible.map(v=>v.y)),maxY=Math.max(...visible.map(v=>v.y));
+  if(line.some(v=>v.x>=minX-.035&&v.x<=maxX+.035&&v.y>=minY-.035&&v.y<=maxY+.035))return true;
+ }
+ return false;
+}
+function moveSurvivorTowardCollectible(s,target,dt){
+ const p=s.root.position,r=.4,speed=2.1;
+ const screenBlocked=survivorScreenBlocked(s,target,r);
+ const physicallyClear=navClear(p.x,p.z,target.x,target.z,r);
+ if(!screenBlocked&&physicallyClear){
+  clearAgentSamples(s);
+  const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz);
+  if(d>.001){
+   const step=Math.min(speed*dt,d),parts=Math.max(1,Math.ceil(step/.12)),sx=dx/d*step/parts,sz=dz/d*step/parts;
+   for(let i=0;i<parts;i++){const nx=p.x+sx,nz=p.z+sz;if(blocked(nx,nz,r))break;p.x=nx;p.z=nz}
+   s.root.rotation.y=Math.atan2(dx,dz);
+   return Math.hypot(dx,dz)>.001;
+  }
+  return false;
+ }
+ return updateSampleNavigation(s,target,dt,r,speed);
+}
 function findSafeNpcSpawn(x,z,r=.4,reserved=[]){for(let ring=0;ring<=12;ring++){const steps=ring===0?1:ring*8;for(let i=0;i<steps;i++){const a=ring===0?0:i/steps*Math.PI*2,px=x+Math.cos(a)*ring*.8,pz=z+Math.sin(a)*ring*.8;if(blocked(px,pz,r))continue;if(reserved.some(q=>Math.hypot(q.x-px,q.z-pz)<1.05))continue;return new THREE.Vector3(px,0,pz)}}return new THREE.Vector3(x,0,z)}
 function makeFallback(color){const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),new THREE.MeshLambertMaterial({color}));body.position.y=.9;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.3,10,8),new THREE.MeshLambertMaterial({color:0xe2bda1}));head.position.y=1.7;g.add(head);return g}
 const loader=new GLTFLoader(),assets={circle:'fundamental_paper_education_-_miss_circles.glb',thavel:'fundamental_paper_education_-_miss_thavel.glb',bloomie:'fundamental_paper_education_-_miss_bloomie.glb'};
@@ -168,7 +206,7 @@ function clearAgentSamples(a){for(const q of a.navSamples||[])if(q.mesh)scene.re
 function respawnPlayer(){const spawn=findSafeNpcSpawn(0,22,.42,survivors.map(s=>s.root.position));player.pos.copy(spawn);hp=100;playerRespawnAt=0;lastHit=elapsed;document.querySelector('#status').textContent='You are back in the school!';document.querySelector('#hp').textContent='100';yaw=0;pitch=0}
 function respawnSurvivor(s){const reserved=[player.pos,...survivors.filter(v=>v!==s&&!v.respawnAt).map(v=>v.root.position),...actors.map(t=>t.root.position)];const spawn=findSafeNpcSpawn((Math.random()-.5)*30,30+Math.random()*24,.4,reserved);s.root.position.copy(spawn);s.health=40;s.respawnAt=0;s.respawnCount++;s.navVisited.clear();clearAgentSamples(s);s.walk=0;for(const limb of [...s.arms,...s.legs])limb.rotation.set(0,0,0)}
 function steerActor(t,dt){const p=t.root.position,night=phase>150,chosen=night?targetFor(t):null,target=night?chosen.pos:t.home,distance=p.distanceTo(target);const state=night?(distance<1.65?'attack':distance<17?'run':'walk'):(distance<.8?'idle':'walk');if(state!==t.animState){t.animState=state;teacherAnim(t,state)}if(distance>.8)updateSampleNavigation(t,target,dt,.52,t.speed);if(night&&distance<1.65&&elapsed-t.attack>1.1){t.attack=elapsed;if(chosen.kind==='player'){hp=Math.max(0,hp-18);document.querySelector('#status').textContent='A teacher caught you!';if(hp<=0&&!playerRespawnAt){playerRespawnAt=elapsed+2;document.querySelector('#status').textContent='You were caught — respawning...';document.exitPointerLock?.()}}else{chosen.root.health=Math.max(0,chosen.root.health-20);if(chosen.root.health<=0&&!chosen.root.respawnAt){chosen.root.respawnAt=elapsed+2;clearAgentSamples(chosen.root);chosen.root.root.visible=false}}}}
-function update(dt){if(!started||dead)return;elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);updateChunks();const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.mixer?.update(dt);steerActor(t,dt)}for(const s of survivors){if(s.respawnAt)continue;const pickupTarget=survivorTarget(s);if(pickupTarget&&s.root.position.distanceTo(pickupTarget.position)<1.4){s.navVisited.add(pickupTarget);s.navSamples.forEach(v=>{if(v.mesh)scene.remove(v.mesh)});s.navSamples.length=0;s.navChoice=null;s.navScanAt=0}const destination=pickupTarget?pickupTarget.position:player.pos;s.goal.copy(destination);const moved=updateSampleNavigation(s,s.goal,dt,.4,2.1);if(moved){s.walk+=2.1*dt;for(let j=0;j<2;j++)s.legs[j].rotation.x=Math.sin(s.walk*5+j*Math.PI)*.35;for(let j=0;j<2;j++)s.arms[j].rotation.x=-Math.sin(s.walk*5+j*Math.PI)*.25}}
+function update(dt){if(!started||dead)return;elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);updateChunks();const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.mixer?.update(dt);steerActor(t,dt)}for(const s of survivors){if(s.respawnAt)continue;const pickupTarget=survivorTarget(s);if(pickupTarget&&s.root.position.distanceTo(pickupTarget.position)<1.4){s.navVisited.add(pickupTarget);s.navSamples.forEach(v=>{if(v.mesh)scene.remove(v.mesh)});s.navSamples.length=0;s.navChoice=null;s.navScanAt=0}const destination=pickupTarget?pickupTarget.position:player.pos;s.goal.copy(destination);const moved=pickupTarget?moveSurvivorTowardCollectible(s,s.goal,dt):updateSampleNavigation(s,s.goal,dt,.4,2.1);if(moved){s.walk+=2.1*dt;for(let j=0;j<2;j++)s.legs[j].rotation.x=Math.sin(s.walk*5+j*Math.PI)*.35;for(let j=0;j<2;j++)s.arms[j].rotation.x=-Math.sin(s.walk*5+j*Math.PI)*.25}}
  const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);let dx=side,dz=-f;if(dx||dz){const l=Math.hypot(dx,dz);dx/=l;dz/=l;const vx=dx*Math.cos(yaw)+dz*Math.sin(yaw),vz=-dx*Math.sin(yaw)+dz*Math.cos(yaw),speed=keys.ShiftLeft?8:5;moveCircle(player.pos,vx*speed*dt,vz*speed*dt,.42)}camera.position.set(player.pos.x,1.65,player.pos.z);camera.rotation.set(pitch,yaw,0);
  for(let i=pickups.length-1;i>=0;i--){const p=pickups[i];p.rotation.y+=dt;if(p.position.distanceTo(player.pos)<1.35){scene.remove(p);pickups.splice(i,1);papers++;document.querySelector('#paper').textContent=papers;if(papers>=12){document.querySelector('#status').textContent='All papers collected! You survived the school.';dead=true;document.exitPointerLock?.()}}}
  document.querySelector('#hp').textContent=hp;document.querySelector('#clock').textContent=night?'NIGHT':'DAY';

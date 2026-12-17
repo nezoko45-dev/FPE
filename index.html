@@ -52,6 +52,29 @@ function navGenerate(agent,target,r){
  if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
  const cam=agent.navCamera;
  cam.position.set(p.x,1.35,p.z);cam.lookAt(target.x,1.25,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ // Fill the NPC camera's whole forward view with a ground-level waypoint grid.
+ // The grid is independent of obstacles; obstacle perimeter clusters are added as bonus routes below.
+ const forward=new THREE.Vector3(target.x-p.x,0,target.z-p.z);
+ if(forward.lengthSq()<.0001)forward.set(0,0,1);
+ forward.normalize();
+ const right=new THREE.Vector3(forward.z,0,-forward.x).normalize();
+ const fovHalf=Math.tan(THREE.MathUtils.degToRad(cam.fov*.5));
+ const gridDepths=[2.4,4,6.5,9.5,13.5,18.5,24,30];
+ for(let row=0;row<gridDepths.length;row++){
+  const depth=gridDepths[row],halfWidth=depth*fovHalf*cam.aspect*.86;
+  for(let col=0;col<9;col++){
+   const lateral=((col/8)*2-1)*halfWidth;
+   const x=p.x+forward.x*depth+right.x*lateral;
+   const z=p.z+forward.z*depth+right.z*lateral;
+   const projected=new THREE.Vector3(x,1.25,z).project(cam);
+   if(projected.z<=-.98||projected.z>=1||projected.x<-.98||projected.x>.98||projected.y<-.98||projected.y>.98||blocked(x,z,r))continue;
+   const q={x,z,clusterId:"camera-grid:"+row+":"+col};
+   const key=navKey(q);
+   if(agent.navSamples.some(v=>navKey(v)===key)||(agent.navConsumed||[]).some(v=>navKey(v)===key))continue;
+   navGlobalUsed.add(navGlobalKey(x,z));
+   q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(x,.22,z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
+  }
+ }
  for(const b of obstacles){
   const corners=[];
   for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));

@@ -52,15 +52,12 @@ function navGenerate(agent,target,r){
  if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
  const cam=agent.navCamera;
  cam.position.set(p.x,1.35,p.z);cam.lookAt(target.x,1.25,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- // Project the destination into this NPC's own target-facing camera.
- const targetScreen=new THREE.Vector3(target.x,1.25,target.z).project(cam);
  for(const b of obstacles){
   const corners=[];
   for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));
   const visible=corners.filter(v=>v.z>-.98&&v.z<1&&v.x>-1.08&&v.x<1.08&&v.y>-1.08&&v.y<1.08);
   if(!visible.length)continue;
-  // Every obstacle visible anywhere inside this NPC's own camera can receive a surrounding sample ring.
-  if(targetScreen.z<-.98||targetScreen.z>1){} 
+  // Every obstacle visible anywhere inside this NPC's own camera receives a surrounding sample ring.
   const mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2;
   const ox=(b.maxX-b.minX)/2+r+.48,oz=(b.maxZ-b.minZ)/2+r+.48;
   const perimeter=4*(ox+oz),clusterCount=20,slot=(Number.isFinite(agent.navSlot)?agent.navSlot:0);

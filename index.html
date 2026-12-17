@@ -112,7 +112,7 @@ function updateSampleNavigation(agent,target,dt,r,speed){
  let q=agent.navChoice;
  if(q&&(!agent.navSamples.includes(q)||!navClear(p.x,p.z,q.x,q.z,r)))q=null;
  // If movement has stalled for over one second, reject the current waypoint and try another point in its obstacle cluster.
- if(q&&elapsed-(agent.navProgressAt||elapsed)>1){
+ if(q&&elapsed-(agent.navProgressAt||elapsed)>.35){
   agent.navRejected.add(navKey(q));agent.navChoice=null;q=null;
   agent.navProgressPos.x=p.x;agent.navProgressPos.z=p.z;agent.navProgressAt=elapsed;
  }
@@ -141,17 +141,27 @@ function updateSampleNavigation(agent,target,dt,r,speed){
  const goal=q,dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
  if(d<.001)return false;
  const step=Math.min(speed*dt,d),parts=Math.max(1,Math.ceil(step/.12)),sx=dx/d*step/parts,sz=dz/d*step/parts;
+ const startX=p.x,startZ=p.z;
+ let hitBlocked=false;
  for(let i=0;i<parts;i++){
   const nx=p.x+sx,nz=p.z+sz;
   if(!blocked(nx,nz,r)){p.x=nx;p.z=nz;continue}
   const before=Math.hypot(goal.x-p.x,goal.z-p.z);let moved=false;
   if(!blocked(nx,p.z,r)){p.x=nx;moved=true}
   if(!blocked(p.x,nz,r)){p.z=nz;moved=true}
-  if(!moved)break;
-  if(Math.hypot(goal.x-p.x,goal.z-p.z)>=before-.0001)break;
+  if(!moved){hitBlocked=true;break}
+  if(Math.hypot(goal.x-p.x,goal.z-p.z)>=before-.0001){hitBlocked=true;break}
+ }
+ const actualMove=Math.hypot(p.x-startX,p.z-startZ);
+ if(hitBlocked&&actualMove<.025){
+  agent.navRejected.add(navKey(goal));
+  agent.navChoice=null;
+  agent.navProgressAt=elapsed;
+  agent.navProgressPos.x=p.x;agent.navProgressPos.z=p.z;
+  return false;
  }
  agent.root.rotation.y=Math.atan2(dx,dz);
- return Math.hypot(goal.x-p.x,goal.z-p.z)<d-.0001;
+ return actualMove>.001; 
 }
 function survivorScreenBlocked(agent,target,r){
  const p=agent.root.position;
@@ -173,17 +183,6 @@ function survivorScreenBlocked(agent,target,r){
   if(line.some(v=>v.x>=minX-.035&&v.x<=maxX+.035&&v.y>=minY-.035&&v.y<=maxY+.035))return true;
  }
  return false;
-}
-function survivorUnstick(s,target,r=.4){
- const p=s.root.position,base=Math.hypot(target.x-p.x,target.z-p.z);
- let best=null,bestScore=Infinity;
- for(let i=0;i<16;i++){
-  const a=i*Math.PI/8,x=p.x+Math.cos(a)*.72,z=p.z+Math.sin(a)*.72;
-  if(blocked(x,z,r)||!navClear(p.x,p.z,x,z,r))continue;
-  const score=Math.hypot(target.x-x,target.z-z);
-  if(score<bestScore&&score<base+.15){best={x,z};bestScore=score}
- }
- if(best){p.x=best.x;p.z=best.z;s.root.rotation.y=Math.atan2(target.x-p.x,target.z-p.z);s.navProgressAt=elapsed;s.navProgressPos={x:p.x,z:p.z};s.navChoice=null}
 }
 function moveSurvivorTowardCollectible(s,target,dt){
  const p=s.root.position,r=.4,speed=2.1;
@@ -213,7 +212,7 @@ function moveSurvivorTowardCollectible(s,target,dt){
  const moved=updateSampleNavigation(s,target,dt,r,speed);
  if(!moved){
   s.stallSince=s.stallSince||elapsed;
-  if(elapsed-s.stallSince>.85){survivorUnstick(s,target,r);s.stallSince=elapsed;s.navScanAt=0}
+  if(elapsed-s.stallSince>.35){s.navChoice=null;if(s.navSamples.length){s.navRejected.add(navKey(s.navChoice||{x:target.x,z:target.z}))}s.stallSince=elapsed;s.navProgressAt=elapsed}
  }else s.stallSince=0;
  return moved;
 }

@@ -48,30 +48,93 @@ function navGlobalTaken(x,z){const gx=Math.round(x),gz=Math.round(z);for(let ix=
 function navClear(x1,z1,x2,z2,r){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(2,Math.ceil(d/.22));for(let i=1;i<n;i++){const k=i/n;if(blocked(x1+(x2-x1)*k,z1+(z2-z1)*k,r))return false}return !blocked(x2,z2,r)}
 function navRemove(agent,q){const i=agent.navSamples.indexOf(q);if(i>=0)agent.navSamples.splice(i,1);agent.navUsed.add(navKey(q));if(!agent.navConsumed)agent.navConsumed=[];agent.navConsumed.push({x:q.x,z:q.z});if(q.mesh){scene.remove(q.mesh);q.mesh=null}if(agent.navChoice===q)agent.navChoice=null}
 function navGenerate(agent,target,r){
- const p=agent.root.position;if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
- const cam=agent.navCamera;cam.position.set(p.x,1.35,p.z);cam.lookAt(target.x,1.25,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ const p=agent.root.position;
+ if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
+ const cam=agent.navCamera;
+ cam.position.set(p.x,1.35,p.z);cam.lookAt(target.x,1.25,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
  for(const b of obstacles){
-  const corners=[];for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));
+  const corners=[];
+  for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));
   if(!corners.some(v=>v.z>-.98&&v.z<1&&v.x>-1.08&&v.x<1.08&&v.y>-1.08&&v.y<1.08))continue;
   const mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2,ox=(b.maxX-b.minX)/2+r+.42,oz=(b.maxZ-b.minZ)/2+r+.42;
-  const candidates=[],perimeter=4*(ox+oz);for(let i=0;i<45;i++){let d=perimeter*i/45,x,z;if(d<2*ox){x=mx-ox+d;z=mz-oz}else if((d-=2*ox)<2*oz){x=mx+ox;z=mz-oz+d}else if((d-=2*oz)<2*ox){x=mx+ox-d;z=mz+oz}else{d-=2*ox;x=mx-ox;z=mz+oz-d}candidates.push({x,z})}
-  for(const q of candidates){const key=navKey(q);if(agent.navSamples.some(v=>navKey(v)===key)||blocked(q.x,q.z,r)||!navClear(p.x,p.z,q.x,q.z,r))continue;
-   const here=Math.hypot(target.x-p.x,target.z-p.z),there=Math.hypot(target.x-q.x,target.z-q.z);if(there>here+Math.max(2,Math.hypot(ox,oz)))continue;
-   navGlobalUsed.add(navGlobalKey(q.x,q.z));q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
+  const perimeter=4*(ox+oz),clusterId=navGlobalKey(mx,mz);
+  // A complete 45-point ring gives the NPC several alternate routes around this obstacle.
+  for(let i=0;i<45;i++){
+   let d=perimeter*i/45,x,z;
+   if(d<2*ox){x=mx-ox+d;z=mz-oz}
+   else if((d-=2*ox)<2*oz){x=mx+ox;z=mz-oz+d}
+   else if((d-=2*oz)<2*ox){x=mx+ox-d;z=mz+oz}
+   else{d-=2*ox;x=mx-ox;z=mz+oz-d}
+   const q={x,z,clusterId};
+   const key=navKey(q);
+   if(agent.navSamples.some(v=>navKey(v)===key)||(agent.navConsumed||[]).some(v=>navKey(v)===key)||blocked(x,z,r)||!navClear(p.x,p.z,x,z,r))continue;
+   navGlobalUsed.add(navGlobalKey(x,z));
+   q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(x,.22,z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
   }
  }
- const gx=target.x,gz=target.z,goalKey=navKey({x:gx,z:gz});if(Math.hypot(gx-p.x,gz-p.z)>1.2&&!blocked(gx,gz,r)&&navClear(p.x,p.z,gx,gz,r)&&!agent.navSamples.some(v=>navKey(v)===goalKey)&&!(agent.navConsumed&&agent.navConsumed.some(v=>Math.hypot(v.x-gx,v.z-gz)<.8))){const q={x:gx,z:gz};q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q)}
+ const gx=target.x,gz=target.z,goalKey=navKey({x:gx,z:gz});
+ if(Math.hypot(gx-p.x,gz-p.z)>1.2&&!blocked(gx,gz,r)&&navClear(p.x,p.z,gx,gz,r)&&!agent.navSamples.some(v=>navKey(v)===goalKey)&&!(agent.navConsumed||[]).some(v=>Math.hypot(v.x-gx,v.z-gz)<.8)){
+  const q={x:gx,z:gz,clusterId:"target"};q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
+ }
 }
 function updateSampleNavigation(agent,target,dt,r,speed){
- if(!agent.navSamples)agent.navSamples=[];if(!agent.navUsed)agent.navUsed=new Set();
- if(agent.navSamples.length===0&&(!agent.navScanAt||elapsed>=agent.navScanAt)){agent.navChoice=null;agent.navUsed.clear();agent.navConsumed=[];navGenerate(agent,target,r);agent.navScanAt=elapsed+.65}
- const p=agent.root.position,here=Math.hypot(target.x-p.x,target.z-p.z);
- for(let i=agent.navSamples.length-1;i>=0;i--){const v=agent.navSamples[i];if(Math.hypot(v.x-p.x,v.z-p.z)<.82||blocked(v.x,v.z,r))navRemove(agent,v)}
- let q=agent.navChoice;if(q&&(!agent.navSamples.includes(q)||!navClear(p.x,p.z,q.x,q.z,r)))q=null;
- if(!q){let score=Infinity;for(const v of agent.navSamples){if(!navClear(p.x,p.z,v.x,v.z,r))continue;const rem=Math.hypot(target.x-v.x,target.z-v.z);const value=Math.hypot(v.x-p.x,v.z-p.z)+rem*.32;if(value<score){score=value;q=v}}if(!q&&agent.navSamples.length&&(!agent.navRetryAt||elapsed>=agent.navRetryAt)){for(const v of agent.navSamples){if(v.mesh)scene.remove(v.mesh)}agent.navSamples.length=0;agent.navChoice=null;navGenerate(agent,target,r);agent.navRetryAt=elapsed+.3;for(const v of agent.navSamples){if(!navClear(p.x,p.z,v.x,v.z,r))continue;const rem=Math.hypot(target.x-v.x,target.z-v.z);const value=Math.hypot(v.x-p.x,v.z-p.z)+rem*.32;if(value<score){score=value;q=v}}}agent.navChoice=q}
- if(q&&Math.hypot(q.x-p.x,q.z-p.z)<.82){navRemove(agent,q);q=null;let score=Infinity;for(const v of agent.navSamples){if(!navClear(p.x,p.z,v.x,v.z,r))continue;const rem=Math.hypot(target.x-v.x,target.z-v.z);const value=Math.hypot(v.x-p.x,v.z-p.z)+rem*.32;if(value<score){score=value;q=v}}agent.navChoice=q}
- if(!q)return false;const goal=q,dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);if(d<.001)return false;
- const step=Math.min(speed*dt,d),parts=Math.max(1,Math.ceil(step/.12)),sx=dx/d*step/parts,sz=dz/d*step/parts;for(let i=0;i<parts;i++){const nx=p.x+sx,nz=p.z+sz;if(!blocked(nx,nz,r)){p.x=nx;p.z=nz;continue}const before=Math.hypot(goal.x-p.x,goal.z-p.z);let moved=false;if(!blocked(nx,p.z,r)){p.x=nx;moved=true}if(!blocked(p.x,nz,r)){p.z=nz;moved=true}if(!moved)break;if(Math.hypot(goal.x-p.x,goal.z-p.z)>=before-0.0001)break}agent.root.rotation.y=Math.atan2(dx,dz);return Math.hypot(goal.x-p.x,goal.z-p.z)<d-.0001
+ if(!agent.navSamples)agent.navSamples=[];
+ if(!agent.navUsed)agent.navUsed=new Set();
+ if(!agent.navRejected)agent.navRejected=new Set();
+ const p=agent.root.position;
+ if(!agent.navProgressPos){agent.navProgressPos={x:p.x,z:p.z};agent.navProgressAt=elapsed}
+ const progress=Math.hypot(p.x-agent.navProgressPos.x,p.z-agent.navProgressPos.z);
+ if(progress>.10){agent.navProgressPos.x=p.x;agent.navProgressPos.z=p.z;agent.navProgressAt=elapsed}
+ if(agent.navSamples.length===0&&(!agent.navScanAt||elapsed>=agent.navScanAt)){
+  agent.navChoice=null;agent.navUsed.clear();agent.navRejected.clear();agent.navConsumed=[];navGenerate(agent,target,r);agent.navScanAt=elapsed+.65;
+ }
+ for(let i=agent.navSamples.length-1;i>=0;i--){
+  const v=agent.navSamples[i];
+  if(Math.hypot(v.x-p.x,v.z-p.z)<.82||blocked(v.x,v.z,r))navRemove(agent,v);
+ }
+ let q=agent.navChoice;
+ if(q&&(!agent.navSamples.includes(q)||!navClear(p.x,p.z,q.x,q.z,r)))q=null;
+ // If movement has stalled for over one second, reject the current waypoint and try another point in its obstacle cluster.
+ if(q&&elapsed-(agent.navProgressAt||elapsed)>1){
+  agent.navRejected.add(navKey(q));agent.navChoice=null;q=null;
+  agent.navProgressPos.x=p.x;agent.navProgressPos.z=p.z;agent.navProgressAt=elapsed;
+ }
+ const chooseAlternate=()=>{
+  let best=null,bestScore=Infinity;
+  for(const v of agent.navSamples){
+   if(agent.navRejected.has(navKey(v))||!navClear(p.x,p.z,v.x,v.z,r))continue;
+   const distance=Math.hypot(v.x-p.x,v.z-p.z),remaining=Math.hypot(target.x-v.x,target.z-v.z);
+   const score=distance+remaining*.32;
+   if(score<bestScore){bestScore=score;best=v}
+  }
+  return best;
+ };
+ if(!q)q=chooseAlternate();
+ if(!q&&agent.navSamples.length&&agent.navRejected.size>=agent.navSamples.length){
+  // Every current option has failed: rescan from the NPC's new position and form a fresh cluster.
+  for(const v of agent.navSamples)if(v.mesh)scene.remove(v.mesh);
+  agent.navSamples.length=0;agent.navChoice=null;agent.navRejected.clear();
+  navGenerate(agent,target,r);agent.navRetryAt=elapsed+.3;q=chooseAlternate();
+ }
+ agent.navChoice=q;
+ if(q&&Math.hypot(q.x-p.x,q.z-p.z)<.82){
+  navRemove(agent,q);agent.navRejected.clear();q=chooseAlternate();agent.navChoice=q;
+ }
+ if(!q)return false;
+ const goal=q,dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
+ if(d<.001)return false;
+ const step=Math.min(speed*dt,d),parts=Math.max(1,Math.ceil(step/.12)),sx=dx/d*step/parts,sz=dz/d*step/parts;
+ for(let i=0;i<parts;i++){
+  const nx=p.x+sx,nz=p.z+sz;
+  if(!blocked(nx,nz,r)){p.x=nx;p.z=nz;continue}
+  const before=Math.hypot(goal.x-p.x,goal.z-p.z);let moved=false;
+  if(!blocked(nx,p.z,r)){p.x=nx;moved=true}
+  if(!blocked(p.x,nz,r)){p.z=nz;moved=true}
+  if(!moved)break;
+  if(Math.hypot(goal.x-p.x,goal.z-p.z)>=before-.0001)break;
+ }
+ agent.root.rotation.y=Math.atan2(dx,dz);
+ return Math.hypot(goal.x-p.x,goal.z-p.z)<d-.0001;
 }
 function findSafeNpcSpawn(x,z,r=.4,reserved=[]){for(let ring=0;ring<=12;ring++){const steps=ring===0?1:ring*8;for(let i=0;i<steps;i++){const a=ring===0?0:i/steps*Math.PI*2,px=x+Math.cos(a)*ring*.8,pz=z+Math.sin(a)*ring*.8;if(blocked(px,pz,r))continue;if(reserved.some(q=>Math.hypot(q.x-px,q.z-pz)<1.05))continue;return new THREE.Vector3(px,0,pz)}}return new THREE.Vector3(x,0,z)}
 function makeFallback(color){const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),new THREE.MeshLambertMaterial({color}));body.position.y=.9;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.3,10,8),new THREE.MeshLambertMaterial({color:0xe2bda1}));head.position.y=1.7;g.add(head);return g}

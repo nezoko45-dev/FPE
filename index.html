@@ -96,9 +96,10 @@ function cameraSteerMove(agent,target,dt,r,speed){
   }
  }
  const angles=frontBlocked?[0,35,-35,55,-55,75,-75,95,-95,125,-125,155,-155,180]:[0,25,-25,45,-45,70,-70];
- let best=null,bestScore=-Infinity;
- // Continuously sweep horizontal screen positions and calculate each floor
- // intersection directly from camera position/basis vectors (no unprojected rays).
+ const candidates=[];
+ // Keep every usable screen-derived floor position. If a projected position
+ // lands in a cutout or its path reaches a bound, reject only that position
+ // and continue evaluating the remaining positions from the same sweep.
  const screenY=-.78,screenStep=.02,requestedReach=Math.min(1.15,Math.max(.55,dist));
  for(let sx=-.98;sx<=.9801;sx+=screenStep){
   const ground=fpeScreenFloorPosition(cam,sx,screenY,0);
@@ -113,30 +114,34 @@ function cameraSteerMove(agent,target,dt,r,speed){
    reach=step;
   }
   if(reach<.24)continue;
-  const screen=ground.clone().setY(.12).project(cam);
-  let clearance=1;
-  for(const box of obstacles){
-   const pts=[];
-   for(const x of [box.minX,box.maxX])for(const y of [.12,2.4])for(const z of [box.minZ,box.maxZ])pts.push(new THREE.Vector3(x,y,z).project(cam));
-   const visible=pts.filter(q=>q.z>-.98&&q.z<1);
-   if(!visible.length)continue;
-   const minX=Math.min(...visible.map(q=>q.x)),maxX=Math.max(...visible.map(q=>q.x));
-   const minY=Math.min(...visible.map(q=>q.y)),maxY=Math.max(...visible.map(q=>q.y));
-   if(screen.x>minX-.08&&screen.x<maxX+.08&&screen.y>minY-.08&&screen.y<maxY+.08)clearance-=.5;
-  }
   const alignment=vx*forwardX+vz*forwardZ;
-  const score=alignment+clearance*1.25-Math.abs(sx)*.025;
-  if(score>bestScore){bestScore=score;best={x:vx,z:vz,screenX:sx,screenY,reach}}
+  // Favor positions with a longer clear floor corridor, while still
+  // preferring directions that make progress toward the current target.
+  const score=alignment*1.35+(reach/requestedReach)*1.8-Math.abs(sx)*.025;
+  candidates.push({x:vx,z:vz,reach,score});
  }
- // Floor-camera scan remains the primary steering decision; collision checks still guard movement.
- if(!best)return false;
+ candidates.sort((a,b)=>b.score-a.score);
  const step=Math.min(speed*dt,dist),parts=Math.max(1,Math.ceil(step/.1));
- const sx=best.x*step/parts,sz=best.z*step/parts,startX=p.x,startZ=p.z;
- for(let i=0;i<parts;i++){const nx=p.x+sx,nz=p.z+sz;if(!blocked(nx,nz,r)){p.x=nx;p.z=nz;continue}
-  let slid=false;if(!blocked(nx,p.z,r)){p.x=nx;slid=true}if(!blocked(p.x,nz,r)){p.z=nz;slid=true}if(!slid)break;
+ const startX=p.x,startZ=p.z;
+ // Try the best remaining floor position first. A candidate that intersects
+ // a cutout/bound during the actual movement is skipped without blocking the
+ // other screen positions from being tried.
+ for(const candidate of candidates){
+  const moveStep=Math.min(step,candidate.reach);
+  if(moveStep<.02)continue;
+  const sx=candidate.x*moveStep/parts,sz=candidate.z*moveStep/parts;
+  let nx=p.x,nz=p.z,clear=true;
+  for(let i=0;i<parts;i++){
+   const tx=nx+sx,tz=nz+sz;
+   if(blocked(tx,tz,r)){clear=false;break}
+   nx=tx;nz=tz;
+  }
+  if(!clear||Math.hypot(nx-p.x,nz-p.z)<.001)continue;
+  p.x=nx;p.z=nz;
+  agent.root.rotation.y=Math.atan2(candidate.x,candidate.z);
+  return true;
  }
- agent.root.rotation.y=Math.atan2(best.x,best.z);
- return Math.hypot(p.x-startX,p.z-startZ)>.001;
+ return false;
 }
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
 const navGlobalUsed=new Set();

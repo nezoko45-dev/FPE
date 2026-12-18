@@ -56,9 +56,9 @@ function cameraSteerMove(agent,target,dt,r,speed){
  const candidates=[];
  // Scan several lower-screen bands and project every screen position onto
  // the floor. This exposes openings at different depths, not just one row.
- const rows=[-.38,-.52,-.66,-.80,-.92];
- for(const sy of rows){
-  for(let sx=-.98;sx<=.9801;sx+=.025){
+ // Cover the complete normalized screen, not a handful of horizontal bands.
+ for(let sy=-.98;sy<=.9801;sy+=.06){
+  for(let sx=-.98;sx<=.9801;sx+=.06){
    const ground=fpeScreenFloorPosition(cam,sx,sy,0);
    if(!ground)continue;
    const gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);

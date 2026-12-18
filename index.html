@@ -20,6 +20,23 @@ const obstacles=[];const navObstacleMeshes=[];const actors=[];const pickups=[];c
 const player={pos:new THREE.Vector3(0,0,22),radius:.42};
 function solid(x,y,z,w,h,d,material=mats.wall){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh);scene.add(mesh);const box={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(box);return mesh}
 const CHUNK=24,chunkRecords=new Map(),chunkQueue=[];let lastChunkCenter='';
+let fpeJoinedFloorMask=null;
+function fpeRebuildJoinedFloorMask(){
+ const sources=[...chunkRecords.values()].map(q=>q.floorMask).filter(Boolean),positions=[],indices=[];
+ for(const mesh of sources){
+  mesh.updateWorldMatrix(true,false);const attr=mesh.geometry.attributes.position,base=positions.length/3;
+  const v=new THREE.Vector3();
+  for(let i=0;i<attr.count;i++){v.fromBufferAttribute(attr,i).applyMatrix4(mesh.matrixWorld);positions.push(v.x,v.y,v.z)}
+  const idx=mesh.geometry.index;
+  if(idx)for(let i=0;i<idx.count;i++)indices.push(base+idx.getX(i));
+  else for(let i=0;i<attr.count;i++)indices.push(base+i);
+ }
+ if(!positions.length)return;
+ const geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();
+ if(!fpeJoinedFloorMask){fpeJoinedFloorMask=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:window.showFloorMasks?.32:0,depthWrite:false}));fpeJoinedFloorMask.name='FPE_JoinedConnectedFloorMask';fpeJoinedFloorMask.userData.navigationFloorMask=true;fpeJoinedFloorMask.userData.navigationOnly=true;fpeJoinedFloorMask.userData.noCollision=true;fpeJoinedFloorMask.userData.raycastOnly=true;fpeJoinedFloorMask.frustumCulled=false;scene.add(fpeJoinedFloorMask)}
+ else{fpeJoinedFloorMask.geometry.dispose();fpeJoinedFloorMask.geometry=geometry}
+}
 function addChunk(cx,cz){
  const key=cx+','+cz;if(chunkRecords.has(key))return;
  const meshes=[],bounds=[],x0=cx*CHUNK,z0=cz*CHUNK;
@@ -33,9 +50,10 @@ function addChunk(cx,cz){
  const floorShape=new THREE.Shape();floorShape.moveTo(x0-12,-(z0-12));floorShape.lineTo(x0+12,-(z0-12));floorShape.lineTo(x0+12,-(z0+12));floorShape.lineTo(x0-12,-(z0+12));floorShape.closePath();
  for(const b of bounds){const l=Math.max(x0-12,b.minX-.18),r=Math.min(x0+12,b.maxX+.18),t=Math.max(z0-12,b.minZ-.18),bt=Math.min(z0+12,b.maxZ+.18);if(r-l<.02||bt-t<.02)continue;const hole=new THREE.Path();hole.moveTo(l,-t);hole.lineTo(l,-bt);hole.lineTo(r,-bt);hole.lineTo(r,-t);hole.closePath();floorShape.holes.push(hole)}
  const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.y=.012;floorMask.userData.navigationFloorMask=true;floorMask.userData.navigationOnly=true;floorMask.userData.noCollision=true;floorMask.userData.raycastOnly=true;floorMask.frustumCulled=false;scene.add(floorMask);meshes.push(floorMask);
- chunkRecords.set(key,{meshes,bounds,cx,cz,floorMask});
+ chunkRecords.set(key,{meshes,bounds,cx,cz,floorMask});fpeRebuildJoinedFloorMask();
 }
 function updateChunks(){
+ let removedFloorChunk=false;
  const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;
  if(key!==lastChunkCenter){lastChunkCenter=key;for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)if(!chunkRecords.has(x+','+z)&&!chunkQueue.some(q=>q[0]===x&&q[1]===z))chunkQueue.push([x,z])}
  if(chunkQueue.length)addChunk(...chunkQueue.shift());
@@ -112,8 +130,7 @@ function fpeRaycastFloor(agent,dx,dz,reach){
  fpeNavigationRaycaster.set(origin,direction);
  fpeNavigationRaycaster.near=0;
  fpeNavigationRaycaster.far=Math.max(4.2,reach*1.45);
- const masks=[];for(const rec of chunkRecords.values())if(rec.floorMask)masks.push(rec.floorMask);
- return fpeNavigationRaycaster.intersectObjects(masks,false)[0]||null;
+ return fpeJoinedFloorMask?fpeNavigationRaycaster.intersectObject(fpeJoinedFloorMask,false)[0]||null:null;
 }
 function fpeRaycastTarget(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
@@ -386,7 +403,7 @@ function update(dt){if(!started||dead)return;elapsed+=dt;if(playerRespawnAt&&ela
 function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastHit=-10;playerRespawnAt=0;player.pos.set(0,0,22);yaw=0;pitch=0;document.querySelector('#hp').textContent='100';document.querySelector('#paper').textContent='0';document.querySelector('#status').textContent='';document.querySelector('#overlay').style.display='none';for(let i=0;i<pickups.length;i++)scene.remove(pickups[i]);pickups.length=0;for(const p of [[-40,5],[-32,8],[-20,34],[-8,-30],[8,32],[20,8],[32,12],[40,-8],[-40,-8],[-16,0],[16,-2],[0,40]])addPickup(...p);actors.forEach((t,i)=>t.root.position.set([-36,36,0][i],0,-35));const reserved=[];survivors.forEach((s,i)=>{const spawn=findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,reserved);s.root.position.copy(spawn);s.root.visible=true;s.health=40;s.respawnAt=0;s.navVisited.clear();clearAgentSamples(s);reserved.push(spawn)});renderer.domElement.requestPointerLock?.()}
 document.querySelector('#start').addEventListener('click',reset);
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM'&&!e.repeat){window.showFloorMasks=!window.showFloorMasks;for(const rec of chunkRecords.values())if(rec.floorMask){rec.floorMask.visible=true;rec.floorMask.material.visible=true;rec.floorMask.material.transparent=true;rec.floorMask.material.opacity=window.showFloorMasks?.32:0;rec.floorMask.material.depthWrite=false;}console.log('FPE floor masks:',window.showFloorMasks?'ON':'OFF')};if(e.code==='KeyG'&&!e.repeat){window.showNavGizmos=!window.showNavGizmos;scene.traverse(o=>{if(o.geometry===navSampleGeo)o.visible=window.showNavGizmos})}if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM'&&!e.repeat){window.showFloorMasks=!window.showFloorMasks;if(fpeJoinedFloorMask){fpeJoinedFloorMask.visible=true;fpeJoinedFloorMask.material.visible=true;fpeJoinedFloorMask.material.opacity=window.showFloorMasks?.32:0;}console.log('FPE floor masks:',window.showFloorMasks?'ON':'OFF')};if(e.code==='KeyG'&&!e.repeat){window.showNavGizmos=!window.showNavGizmos;scene.traverse(o=>{if(o.geometry===navSampleGeo)o.visible=window.showNavGizmos})}if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
 addEventListener('keyup',e=>keys[e.code]=false);
 addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});

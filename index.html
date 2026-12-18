@@ -31,8 +31,6 @@ function fpeRebuildJoinedFloorMask(){
  for(const rec of records)for(const b of rec.bounds)holeRect(b.minX-.18,b.minZ-.18,b.maxX+.18,b.maxZ+.18);
  const merged=[];for(const source of acceptedHoleRects){let q={...source},changed=true;while(changed){changed=false;for(let i=merged.length-1;i>=0;i--){const a=merged[i];if(q.l<=a.r+.015&&q.r>=a.l-.015&&q.t<=a.b+.015&&q.b>=a.t-.015){q={l:Math.min(q.l,a.l),t:Math.min(q.t,a.t),r:Math.max(q.r,a.r),b:Math.max(q.b,a.b)};merged.splice(i,1);changed=true}}}merged.push(q)}
  for(const q of merged){const h=new THREE.Path();h.moveTo(q.l,-q.t);h.lineTo(q.l,-q.b);h.lineTo(q.r,-q.b);h.lineTo(q.r,-q.t);h.closePath();shape.holes.push(h)}
- for(let x=Math.min(...xs);x<=Math.max(...xs);x++)for(let z=Math.min(...zs);z<=Math.max(...zs);z++)if(!loaded.has(x+','+z))holeRect(x*CHUNK-CHUNK/2,z*CHUNK-CHUNK/2,(x+.5)*CHUNK,(z+.5)*CHUNK);
- for(const rec of records)for(const b of rec.bounds)holeRect(b.minX-.18,b.minZ-.18,b.maxX+.18,b.maxZ+.18);
  const geo=new THREE.ShapeGeometry(shape);geo.rotateX(-Math.PI/2);geo.translate(0,.04,0);
  if(!fpeJoinedFloorMask){fpeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:window.showFloorMasks?.32:0,depthWrite:false}));fpeJoinedFloorMask.name='FPE_SingleGroundPlane_WithCutouts';Object.assign(fpeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});fpeJoinedFloorMask.frustumCulled=false;scene.add(fpeJoinedFloorMask)}else{fpeJoinedFloorMask.geometry.dispose();fpeJoinedFloorMask.geometry=geo}
 }

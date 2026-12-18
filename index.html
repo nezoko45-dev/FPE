@@ -46,7 +46,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  const forwardX=dx/dist,forwardZ=dz/dist;
  if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
  const cam=agent.navCamera;
- cam.position.set(p.x,1.35,p.z);cam.lookAt(target.x,1.25,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ cam.position.set(p.x,2.15,p.z);cam.lookAt(p.x+forwardX*7,.02,p.z+forwardZ*7);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
  let leftGap=1,rightGap=1,frontBlocked=false;
  for(const b of obstacles){
   const pts=[];
@@ -95,25 +95,24 @@ function cameraSteerMove(agent,target,dt,r,speed){
  }
  const angles=frontBlocked?[0,35,-35,55,-55,75,-75,95,-95,125,-125,155,-155,180]:[0,25,-25,45,-45,70,-70];
  let best=null,bestScore=-Infinity;
- const lookDistance=Math.min(1.35,Math.max(.55,dist));
- for(const deg of angles){
-  const a=deg*Math.PI/180,c=Math.cos(a),sn=Math.sin(a);
-  const vx=forwardX*c+forwardZ*sn,vz=forwardZ*c-forwardX*sn;
-  const ex=p.x+vx*lookDistance,ez=p.z+vz*lookDistance;
-  if(!navClear(p.x,p.z,ex,ez,r))continue;
-  const screen=new THREE.Vector3(ex,1.25,ez).project(cam);
-  let clearance=1;
-  for(const b of obstacles){
-   const corners=[];
-   for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));
-   const v=corners.filter(q=>q.z>-.98&&q.z<1);if(!v.length)continue;
-   const minX=Math.min(...v.map(q=>q.x)),maxX=Math.max(...v.map(q=>q.x));
-   const minY=Math.min(...v.map(q=>q.y)),maxY=Math.max(...v.map(q=>q.y));
-   if(screen.x>minX-.12&&screen.x<maxX+.12&&screen.y>minY-.12&&screen.y<maxY+.12)clearance-=.45;
+ // Scan projected floor sectors from the downward camera. Each ray lands on the
+ // actual floor plane; collision clearance remains the final authority.
+ for(let i=0;i<25;i++){
+  const sx=-.96+i*.08,far=new THREE.Vector3(sx,-.78,.5).unproject(cam),ray=far.sub(cam.position);
+  if(ray.y>=-.015)continue;
+  const t=(0-cam.position.y)/ray.y;if(!Number.isFinite(t)||t<1||t>26)continue;
+  const ground=cam.position.clone().addScaledVector(ray,t),gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);
+  if(len<.35)continue;
+  const vx=gx/len,vz=gz/len,reach=Math.min(1.15,Math.max(.55,dist));
+  if(!navClear(p.x,p.z,p.x+vx*reach,p.z+vz*reach,r))continue;
+  const screen=ground.clone().setY(.12).project(cam);let clearance=1;
+  for(const box of obstacles){
+   const pts=[];for(const x of [box.minX,box.maxX])for(const y of [.12,2.4])for(const z of [box.minZ,box.maxZ])pts.push(new THREE.Vector3(x,y,z).project(cam));
+   const visible=pts.filter(q=>q.z>-.98&&q.z<1);if(!visible.length)continue;
+   const minX=Math.min(...visible.map(q=>q.x)),maxX=Math.max(...visible.map(q=>q.x)),minY=Math.min(...visible.map(q=>q.y)),maxY=Math.max(...visible.map(q=>q.y));
+   if(screen.x>minX-.08&&screen.x<maxX+.08&&screen.y>minY-.08&&screen.y<maxY+.08)clearance-=.5;
   }
-  const alignment=(vx*forwardX+vz*forwardZ);
-  const sideBias=frontBlocked?(deg<0?leftGap:rightGap)*.08:0;
-  const score=alignment+clearance+sideBias-Math.abs(deg)*.0008;
+  const alignment=vx*forwardX+vz*forwardZ,score=alignment+clearance*1.25-Math.abs(sx)*.025;
   if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
  }
  if(edgeDirection)best=edgeDirection;

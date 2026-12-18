@@ -54,7 +54,7 @@ updateChunks();
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 
-const fpeFloorMaskRaycaster=new THREE.Raycaster();function fpeScreenFloorPosition(camera,sx,sy,floorY){fpeFloorMaskRaycaster.setFromCamera(new THREE.Vector2(sx,sy),camera);const masks=[];for(const rec of chunkRecords.values())if(rec.floorMask)masks.push(rec.floorMask);const hit=fpeFloorMaskRaycaster.intersectObjects(masks,false)[0];return hit?hit.point.clone():null}
+const fpeFloorMaskRaycaster=new THREE.Raycaster();function fpeScreenFloorPosition(camera,sx,sy,floorY){fpeFloorMaskRaycaster.setFromCamera(new THREE.Vector2(sx,sy),camera);const hit=fpeJoinedFloorMask?fpeFloorMaskRaycaster.intersectObject(fpeJoinedFloorMask,false)[0]:null;return hit?hit.point.clone():null}
 function fpeMoveNpcSafe(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;

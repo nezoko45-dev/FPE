@@ -40,6 +40,8 @@ function updateChunks(){
 updateChunks();
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
+
+function fpeScreenFloorPosition(camera,sx,sy,floorY){const f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3();camera.getWorldDirection(f);r.setFromMatrixColumn(camera.matrixWorld,0);u.setFromMatrixColumn(camera.matrixWorld,1);const t=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5)),d=f.addScaledVector(r,sx*t*camera.aspect).addScaledVector(u,sy*t).normalize();if(d.y>=-.001)return null;const n=(floorY-camera.position.y)/d.y;if(!Number.isFinite(n)||n<=0||n>60)return null;return camera.position.clone().addScaledVector(d,n)}
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return false;
@@ -103,8 +105,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
   const t=(0-cam.position.y)/ray.y;if(!Number.isFinite(t)||t<1||t>26)continue;
   const ground=cam.position.clone().addScaledVector(ray,t),gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);
   if(len<.35)continue;
-  const vx=gx/len,vz=gz/len,reach=Math.min(1.15,Math.max(.55,dist));
-  if(!navClear(p.x,p.z,p.x+vx*reach,p.z+vz*reach,r))continue;
+  const vx=gx/len,vz=gz/len,requestedReach=Math.min(1.15,Math.max(.55,dist));let reach=0;for(let d=.12;d<=requestedReach+.001;d+=.12){const step=Math.min(d,requestedReach);if(!navClear(p.x,p.z,p.x+vx*step,p.z+vz*step,r))break;reach=step}if(reach<.24)continue;
   const screen=ground.clone().setY(.12).project(cam);let clearance=1;
   for(const box of obstacles){
    const pts=[];for(const x of [box.minX,box.maxX])for(const y of [.12,2.4])for(const z of [box.minZ,box.maxZ])pts.push(new THREE.Vector3(x,y,z).project(cam));

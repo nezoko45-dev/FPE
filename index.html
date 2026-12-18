@@ -45,103 +45,45 @@ function fpeScreenFloorPosition(camera,sx,sy,floorY){const f=new THREE.Vector3()
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return false;
- const forwardX=dx/dist,forwardZ=dz/dist;
- if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
+ const fx=dx/dist,fz=dz/dist;
+ if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,60);
  const cam=agent.navCamera;
- cam.position.set(p.x,2.15,p.z);cam.lookAt(p.x+forwardX*7,.02,p.z+forwardZ*7);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- let leftGap=1,rightGap=1,frontBlocked=false;
- for(const b of obstacles){
-  const pts=[];
-  for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])pts.push(new THREE.Vector3(x,y,z).project(cam));
-  const visible=pts.filter(v=>v.z>-.98&&v.z<1);
-  if(!visible.length)continue;
-  const minX=Math.min(...visible.map(v=>v.x)),maxX=Math.max(...visible.map(v=>v.x));
-  const minY=Math.min(...visible.map(v=>v.y)),maxY=Math.max(...visible.map(v=>v.y));
-  if(minY<.32&&maxY>-.32&&minX<.24&&maxX>-.24){
-   frontBlocked=true;
-   if(maxX>0)rightGap=Math.min(rightGap,Math.max(0,minX));
-   if(minX<0)leftGap=Math.min(leftGap,Math.max(0,-maxX));
-  }
- }
- let edgeDirection=null;
- // Trace the nearest wall intersecting the target corridor. The camera chooses
- // which side to pass; the wall tangent is followed until its end opens LOS.
- if(frontBlocked&&!navClear(p.x,p.z,target.x,target.z,r)){
-  let hit=null,hitT=Infinity;
-  for(const b of obstacles){
-   const minX=b.minX-r-.16,maxX=b.maxX+r+.16,minZ=b.minZ-r-.16,maxZ=b.maxZ+r+.16;
-   let lo=0,hi=1,ok=true;
-   for(const [o,d,mn,mx] of [[p.x,dx,minX,maxX],[p.z,dz,minZ,maxZ]]){
-    if(Math.abs(d)<1e-8){if(o<mn||o>mx){ok=false;break}}
-    else{let a=(mn-o)/d,c=(mx-o)/d;if(a>c){const q=a;a=c;c=q}lo=Math.max(lo,a);hi=Math.min(hi,c);if(lo>hi){ok=false;break}}
-   }
-   if(ok&&lo>=0&&lo<hitT){hitT=lo;hit=b}
-  }
-  if(hit){
-   const center=new THREE.Vector3((hit.minX+hit.maxX)*.5,1.25,(hit.minZ+hit.maxZ)*.5).project(cam);
-   const cameraSide=center.x>=0?-1:1;
-   const tx=-forwardZ*cameraSide,tz=forwardX*cameraSide;
-   const options=[{x:tx,z:tz},{x:-tx,z:-tz},
-    {x:tx*.82+forwardX*.58,z:tz*.82+forwardZ*.58},
-    {x:-tx*.82+forwardX*.58,z:-tz*.82+forwardZ*.58}];
-   let edgeScore=-Infinity;
-   for(const v of options){
-    const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
-    const reach=Math.min(1.1,Math.max(.55,dist));
-    if(!navClear(p.x,p.z,p.x+vx*reach,p.z+vz*reach,r))continue;
-    const progress=vx*forwardX+vz*forwardZ;
-    const score=progress+(v.x*tx+v.z*tz)*.015;
-    if(score>edgeScore){edgeScore=score;edgeDirection={x:vx,z:vz}}
-   }
-  }
- }
- const angles=frontBlocked?[0,35,-35,55,-55,75,-75,95,-95,125,-125,155,-155,180]:[0,25,-25,45,-45,70,-70];
+ cam.position.set(p.x,2.15,p.z);
+ cam.lookAt(p.x+fx*7,.02,p.z+fz*7);
+ cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+ const directBlocked=!navClear(p.x,p.z,target.x,target.z,r);
+ const requestedReach=Math.min(1.5,Math.max(.65,dist));
  const candidates=[];
- // Keep every usable screen-derived floor position. If a projected position
- // lands in a cutout or its path reaches a bound, reject only that position
- // and continue evaluating the remaining positions from the same sweep.
- const screenY=-.78,screenStep=.02,requestedReach=Math.min(1.15,Math.max(.55,dist));
- for(let sx=-.98;sx<=.9801;sx+=screenStep){
-  const ground=fpeScreenFloorPosition(cam,sx,screenY,0);
-  if(!ground)continue;
-  const gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);
-  if(len<.35)continue;
-  const vx=gx/len,vz=gz/len;
-  let reach=0;
-  for(let d=.1;d<=requestedReach+.001;d+=.1){
-   const step=Math.min(d,requestedReach);
-   if(!navClear(p.x,p.z,p.x+vx*step,p.z+vz*step,r))break;
-   reach=step;
+ // Scan several lower-screen bands and project every screen position onto
+ // the floor. This exposes openings at different depths, not just one row.
+ const rows=[-.38,-.52,-.66,-.80,-.92];
+ for(const sy of rows){
+  for(let sx=-.98;sx<=.9801;sx+=.025){
+   const ground=fpeScreenFloorPosition(cam,sx,sy,0);
+   if(!ground)continue;
+   const gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);
+   if(len<.22)continue;
+   const vx=gx/len,vz=gz/len;
+   let reach=0;
+   for(let d=.08;d<=requestedReach+.001;d+=.08){
+    const step=Math.min(d,requestedReach);
+    if(!navClear(p.x,p.z,p.x+vx*step,p.z+vz*step,r))break;
+    reach=step;
+   }
+   if(reach<.20)continue;
+   const after=Math.hypot(target.x-(p.x+vx*reach),target.z-(p.z+vz*reach));
+   const progress=dist-after;
+   const lateral=Math.abs(vx*fz-vz*fx);
+   const score=progress*2.4+reach*1.25+(directBlocked?lateral*.48:0)-Math.abs(sx)*.003;
+   candidates.push({x:vx,z:vz,reach,score,screenX:sx,screenY:sy});
   }
-  if(reach<.24)continue;
-  const alignment=vx*forwardX+vz*forwardZ;
-  // When the target corridor is blocked, deliberately commit to the roomier
-  // screen side. This prevents the forward-alignment score from repeatedly
-  // selecting floor points that stop at the same wall face.
-  const preferredSide=leftGap>rightGap?-1:1;
-  const sideOpenness=Math.max(leftGap,rightGap);
-  const sideCommit=frontBlocked ? Math.max(0,sx*preferredSide)*2.8*sideOpenness : 0;
-  const score=alignment*.72+(reach/requestedReach)*1.65+sideCommit-Math.abs(sx)*.012;
-  candidates.push({x:vx,z:vz,reach,score,screenX:sx});
  }
- // If the straight target corridor is blocked, try the selected side's
- // screen positions before any forward-biased alternatives.
- if(frontBlocked){
-  const preferredSide=leftGap>rightGap?-1:1;
-  candidates.sort((a,b)=>{
-   const aside=Math.max(0,a.screenX*preferredSide),bside=Math.max(0,b.screenX*preferredSide);
-   return (b.score+ bside*.35)-(a.score+aside*.35);
-  });
- }else candidates.sort((a,b)=>b.score-a.score);
- const step=Math.min(speed*dt,dist),parts=Math.max(1,Math.ceil(step/.1));
- const startX=p.x,startZ=p.z;
- // Try the best remaining floor position first. A candidate that intersects
- // a cutout/bound during the actual movement is skipped without blocking the
- // other screen positions from being tried.
+ candidates.sort((a,b)=>b.score-a.score);
+ const moveStep=Math.min(speed*dt,dist),parts=Math.max(1,Math.ceil(moveStep/.06));
  for(const candidate of candidates){
-  const moveStep=Math.min(step,candidate.reach);
-  if(moveStep<.02)continue;
-  const sx=candidate.x*moveStep/parts,sz=candidate.z*moveStep/parts;
+  const amount=Math.min(moveStep,candidate.reach);
+  if(amount<.02)continue;
+  const sx=candidate.x*amount/parts,sz=candidate.z*amount/parts;
   let nx=p.x,nz=p.z,clear=true;
   for(let i=0;i<parts;i++){
    const tx=nx+sx,tz=nz+sz;
@@ -153,7 +95,13 @@ function cameraSteerMove(agent,target,dt,r,speed){
   agent.root.rotation.y=Math.atan2(candidate.x,candidate.z);
   return true;
  }
- return false;
+ // Keep the NPC moving if a diagonal candidate set is temporarily exhausted.
+ const amount=Math.min(moveStep,.12),mx=fx*amount,mz=fz*amount;
+ let moved=false;
+ if(!blocked(p.x+mx,p.z,r)){p.x+=mx;moved=true}
+ if(!blocked(p.x,p.z+mz,r)){p.z+=mz;moved=true}
+ if(moved)agent.root.rotation.y=Math.atan2(fx,fz);
+ return moved;
 }
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
 const navGlobalUsed=new Set();

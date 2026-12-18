@@ -25,8 +25,8 @@ function fpeRebuildJoinedFloorMask(){
  const records=[...chunkRecords.values()];if(!records.length)return;
  const xs=records.map(q=>q.cx),zs=records.map(q=>q.cz),minX=Math.min(...xs)*CHUNK-CHUNK/2,maxX=Math.max(...xs)*CHUNK+CHUNK/2,minZ=Math.min(...zs)*CHUNK-CHUNK/2,maxZ=Math.max(...zs)*CHUNK+CHUNK/2;
  const shape=new THREE.Shape();shape.moveTo(minX,-minZ);shape.lineTo(maxX,-minZ);shape.lineTo(maxX,-maxZ);shape.lineTo(minX,-maxZ);shape.closePath();
- const loaded=new Set(records.map(q=>q.cx+','+q.cz));
- const holeRect=(l,t,r,b)=>{l=Math.max(l,minX);r=Math.min(r,maxX);t=Math.max(t,minZ);b=Math.min(b,maxZ);if(r-l<.02||b-t<.02)return;const h=new THREE.Path();h.moveTo(l,-t);h.lineTo(l,-b);h.lineTo(r,-b);h.lineTo(r,-t);h.closePath();shape.holes.push(h)};
+ const loaded=new Set(records.map(q=>q.cx+','+q.cz)),acceptedHoleRects=[];
+ const holeRect=(l,t,r,b)=>{l=Math.max(l,minX);r=Math.min(r,maxX);t=Math.max(t,minZ);b=Math.min(b,maxZ);if(r-l<.02||b-t<.02)return;const pad=.015;if(acceptedHoleRects.some(q=>l<q.r-pad&&r>q.l+pad&&t<q.b-pad&&b>q.t+pad))return;acceptedHoleRects.push({l,t,r,b});const h=new THREE.Path();h.moveTo(l,-t);h.lineTo(l,-b);h.lineTo(r,-b);h.lineTo(r,-t);h.closePath();shape.holes.push(h)};
  for(let x=Math.min(...xs);x<=Math.max(...xs);x++)for(let z=Math.min(...zs);z<=Math.max(...zs);z++)if(!loaded.has(x+','+z))holeRect(x*CHUNK-CHUNK/2,z*CHUNK-CHUNK/2,(x+.5)*CHUNK,(z+.5)*CHUNK);
  for(const rec of records)for(const b of rec.bounds)holeRect(b.minX-.18,b.minZ-.18,b.maxX+.18,b.maxZ+.18);
  const geo=new THREE.ShapeGeometry(shape);geo.rotateX(-Math.PI/2);geo.translate(0,.04,0);

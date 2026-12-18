@@ -89,6 +89,19 @@ function fpeCornerEscape(agent,fx,fz,dt,r,speed){
  if(moved)agent.root.rotation.y=Math.atan2(best.x,best.z);
  return moved;
 }
+function fpeMoveNpcOnFloor(agent,dx,dz,r){
+ const p=agent.root.position,length=Math.hypot(dx,dz);
+ if(length<.0001)return false;
+ const steps=Math.max(1,Math.ceil(length/.035)),sx=dx/steps,sz=dz/steps;
+ let x=p.x,z=p.z;
+ for(let i=0;i<steps;i++){
+  const nx=x+sx,nz=z+sz;
+  if(blocked(nx,nz,Math.max(.1,r+.035)))return false;
+  x=nx;z=nz;
+ }
+ p.x=x;p.z=z;
+ return true;
+}
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return false;
@@ -130,7 +143,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  for(const candidate of candidates){
   const amount=Math.min(moveStep,candidate.reach);
   if(amount<.02)continue;
-  const moved=fpeMoveNpcSafe(agent,candidate.x*amount,candidate.z*amount,r);
+  const moved=fpeMoveNpcOnFloor(agent,candidate.x*amount,candidate.z*amount,r);
   if(!moved)continue;
   agent.root.rotation.y=Math.atan2(candidate.x,candidate.z);
   return true;

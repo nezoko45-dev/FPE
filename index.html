@@ -16,14 +16,14 @@ const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,130);camer
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=false;document.body.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xeaf3ff,0x655748,2));const sun=new THREE.DirectionalLight(0xffffff,1.8);sun.position.set(20,35,10);scene.add(sun);
 const mats={floor:new THREE.MeshLambertMaterial({color:0xbebbb1}),wall:new THREE.MeshLambertMaterial({color:0xd8d2c6}),trim:new THREE.MeshLambertMaterial({color:0x665c5b}),desk:new THREE.MeshLambertMaterial({color:0x79543b}),paper:new THREE.MeshLambertMaterial({color:0xf8efc9}),dark:new THREE.MeshLambertMaterial({color:0x292329}),cream:new THREE.MeshLambertMaterial({color:0xe9ded0})};
-const obstacles=[];const actors=[];const pickups=[];const keys={};let started=false,dead=false,hp=100,papers=0,elapsed=0,lastHit=-10,phase=0,yaw=0,pitch=0,playerRespawnAt=0;
+const obstacles=[];const navObstacleMeshes=[];const actors=[];const pickups=[];const keys={};let started=false,dead=false,hp=100,papers=0,elapsed=0,lastHit=-10,phase=0,yaw=0,pitch=0,playerRespawnAt=0;
 const player={pos:new THREE.Vector3(0,0,22),radius:.42};
-function solid(x,y,z,w,h,d,material=mats.wall){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);scene.add(mesh);const box={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(box);return mesh}
+function solid(x,y,z,w,h,d,material=mats.wall){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh);scene.add(mesh);const box={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(box);return mesh}
 const CHUNK=24,chunkRecords=new Map(),chunkQueue=[];let lastChunkCenter='';
 function addChunk(cx,cz){
  const key=cx+','+cz;if(chunkRecords.has(key))return;
  const meshes=[],bounds=[],x0=cx*CHUNK,z0=cz*CHUNK;
- const add=(x,y,z,w,h,d,m=mats.wall,solidFlag=true)=>{const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);scene.add(mesh);meshes.push(mesh);if(solidFlag){const b={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(b);bounds.push(b)}};
+ const add=(x,y,z,w,h,d,m=mats.wall,solidFlag=true)=>{const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);if(solidFlag){mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh)}scene.add(mesh);meshes.push(mesh);if(solidFlag){const b={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(b);bounds.push(b)}};
  add(x0,-.2,z0,CHUNK,.4,CHUNK,mats.floor,false);
  add(x0,3.25,z0,CHUNK,.18,CHUNK,mats.trim,false); // roof over every generated room
  for(const side of [-1,1]){add(x0+side*12,1.5,z0-7,.25,3,10);add(x0+side*12,1.5,z0+7,.25,3,10);add(x0-7,1.5,z0+side*12,10,3,.25);add(x0+7,1.5,z0+side*12,10,3,.25)}
@@ -39,7 +39,7 @@ function updateChunks(){
  const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;
  if(key!==lastChunkCenter){lastChunkCenter=key;for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)if(!chunkRecords.has(x+','+z)&&!chunkQueue.some(q=>q[0]===x&&q[1]===z))chunkQueue.push([x,z])}
  if(chunkQueue.length)addChunk(...chunkQueue.shift());
- for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}chunkRecords.delete(key)}}
+ for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}chunkRecords.delete(key)}}
 }
 updateChunks();
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
@@ -102,55 +102,82 @@ function fpeMoveNpcOnFloor(agent,dx,dz,r){
  p.x=x;p.z=z;
  return true;
 }
+const fpeNavigationRaycaster=new THREE.Raycaster();
+const fpeTargetRaycaster=new THREE.Raycaster();
+const fpeRayDown=new THREE.Vector3(0,-1,0);
+function fpeRaycastFloor(agent,dx,dz,reach){
+ const p=agent.root.position;
+ const origin=new THREE.Vector3(p.x,p.y+1.45,p.z);
+ const direction=new THREE.Vector3(dx,-.48,dz).normalize();
+ fpeNavigationRaycaster.set(origin,direction);
+ fpeNavigationRaycaster.near=0;
+ fpeNavigationRaycaster.far=Math.max(2,reach*1.45);
+ const masks=[];for(const rec of chunkRecords.values())if(rec.floorMask)masks.push(rec.floorMask);
+ return fpeNavigationRaycaster.intersectObjects(masks,false)[0]||null;
+}
+function fpeRaycastTarget(agent,target){
+ const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.001)return {clear:true,hit:null,dist};
+ const origin=new THREE.Vector3(p.x,.95,p.z);
+ fpeTargetRaycaster.set(origin,new THREE.Vector3(dx/dist,0,dz/dist));
+ fpeTargetRaycaster.near=.04;fpeTargetRaycaster.far=Math.max(.04,dist-.48);
+ const hits=fpeTargetRaycaster.intersectObjects(navObstacleMeshes,false);
+ return {clear:hits.length===0,hit:hits[0]||null,dist};
+}
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.001)return false;
- const fx=dx/dist,fz=dz/dist;
- if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,60);
- const cam=agent.navCamera;
- cam.position.set(p.x,2.15,p.z);
- cam.lookAt(p.x+fx*7,.02,p.z+fz*7);
- cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- const directBlocked=!navClear(p.x,p.z,target.x,target.z,r);
- const requestedReach=Math.min(1.5,Math.max(.65,dist));
- const candidates=[];
- // Scan several lower-screen bands and project every screen position onto
- // the floor. This exposes openings at different depths, not just one row.
- // Cover the complete normalized screen, not a handful of horizontal bands.
- for(let sy=-.98;sy<=.9801;sy+=.06){
-  for(let sx=-.98;sx<=.9801;sx+=.06){
-   const ground=fpeScreenFloorPosition(cam,sx,sy,0);
-   if(!ground)continue;
-   const gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);
-   if(len<.22)continue;
-   const vx=gx/len,vz=gz/len;
-   let reach=0;
-   for(let d=.08;d<=requestedReach+.001;d+=.08){
-    const step=Math.min(d,requestedReach);
-    if(!navClear(p.x,p.z,p.x+vx*step,p.z+vz*step,r))break;
-    reach=step;
-   }
-   if(reach<.20)continue;
-   const after=Math.hypot(target.x-(p.x+vx*reach),target.z-(p.z+vz*reach));
-   const progress=dist-after;
-   const lateral=Math.abs(vx*fz-vz*fx);
-   const score=progress*2.4+reach*1.25+(directBlocked?lateral*.48:0)-Math.abs(sx)*.003;
-   candidates.push({x:vx,z:vz,reach,score,screenX:sx,screenY:sy});
+ if(dist<.001||dt<=0)return false;
+ const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist);
+ const targetRay=fpeRaycastTarget(agent,target);
+ const tryDirection=(vx,vz,reach)=>{
+  const floorHit=fpeRaycastFloor(agent,vx,vz,reach);
+  if(!floorHit)return null;
+  const amount=Math.min(moveStep,reach,Math.max(.18,Math.hypot(floorHit.point.x-p.x,floorHit.point.z-p.z)));
+  if(amount<.02)return null;
+  const nx=p.x+vx*amount,nz=p.z+vz*amount;
+  if(blocked(nx,nz,Math.max(.1,r+.035))||!navClear(p.x,p.z,nx,nz,r))return null;
+  return {x:vx,z:vz,amount};
+ };
+ // Two independent rays: target visibility and walkable-floor confirmation.
+ // A clear target ray is followed directly only when the navigation ray also
+ // lands on the physical floor mask.
+ if(targetRay.clear){
+  const direct=tryDirection(fx,fz,Math.min(3.2,Math.max(.8,dist)));
+  if(direct){
+   p.x+=direct.x*direct.amount;p.z+=direct.z*direct.amount;
+   agent.root.rotation.y=Math.atan2(direct.x,direct.z);
+   agent.navSteeringMode='RAYCAST_DIRECT';
+   return true;
   }
  }
- candidates.sort((a,b)=>b.score-a.score);
- const moveStep=Math.min(speed*dt,dist),parts=Math.max(1,Math.ceil(moveStep/.06));
- for(const candidate of candidates){
-  const amount=Math.min(moveStep,candidate.reach);
-  if(amount<.02)continue;
-  const moved=fpeMoveNpcOnFloor(agent,candidate.x*amount,candidate.z*amount,r);
-  if(!moved)continue;
-  agent.root.rotation.y=Math.atan2(candidate.x,candidate.z);
-  return true;
+ // If either ray is blocked/misses its expected surface, derive tangent
+ // headings from the target-ray hit normal, then validate each with a fresh
+ // downward navigation ray against the cut-out floor mask.
+ const tangent=[];
+ if(targetRay.hit&&targetRay.hit.face){
+  const normal=targetRay.hit.face.normal.clone().transformDirection(targetRay.hit.object.matrixWorld);
+  const tx=-normal.z,tz=normal.x;
+  tangent.push({x:tx,z:tz},{x:-tx,z:-tz});
  }
- // No direct-chase or compass fallback: movement must be selected from
- // a reachable screen-position projected onto the floor.
- return false;
+ const base=Math.atan2(fz,fx);
+ for(const degrees of [35,-35,65,-65,90,-90,125,-125,155,-155,180]){
+  const a=base+degrees*Math.PI/180;
+  tangent.push({x:Math.cos(a),z:Math.sin(a)});
+ }
+ let best=null,bestScore=-Infinity;
+ for(const v of tangent){
+  const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
+  const candidate=tryDirection(vx,vz,Math.min(2.8,Math.max(.75,dist)));
+  if(!candidate)continue;
+  const progress=vx*fx+vz*fz;
+  const score=progress*2.2+candidate.amount*.25;
+  if(score>bestScore){bestScore=score;best=candidate}
+ }
+ if(!best){agent.navSteeringMode='RAYCAST_WAITING_FOR_FLOOR';return false}
+ p.x+=best.x*best.amount;p.z+=best.z*best.amount;
+ agent.root.rotation.y=Math.atan2(best.x,best.z);
+ agent.navSteeringMode='RAYCAST_TANGENT';
+ return true;
 }
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
 const navGlobalUsed=new Set();

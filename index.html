@@ -111,7 +111,7 @@ function fpeRaycastFloor(agent,dx,dz,reach){
  const direction=new THREE.Vector3(dx,-.48,dz).normalize();
  fpeNavigationRaycaster.set(origin,direction);
  fpeNavigationRaycaster.near=0;
- fpeNavigationRaycaster.far=Math.max(2,reach*1.45);
+ fpeNavigationRaycaster.far=Math.max(4.2,reach*1.45);
  const masks=[];for(const rec of chunkRecords.values())if(rec.floorMask)masks.push(rec.floorMask);
  return fpeNavigationRaycaster.intersectObjects(masks,false)[0]||null;
 }

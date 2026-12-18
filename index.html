@@ -31,6 +31,9 @@ function fpeMergeChunkFloorGeometry(meshes){
 function fpeRebuildJoinedFloorMask(){
  const sourceMasks=[...chunkRecords.values()].map(q=>q.floorMask).filter(Boolean);if(!sourceMasks.length)return;
  const geo=fpeMergeChunkFloorGeometry(sourceMasks);if(!geo)return;
+ // Source chunk masks remain as geometry inputs only. Render and raycast the
+ // single combined mesh so adjacent chunks cannot stack duplicate surfaces.
+ for(const source of sourceMasks){source.visible=false;source.userData.joinedIntoSingleMask=true}
  if(!fpeJoinedFloorMask){fpeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:window.showFloorMasks?.32:0,depthWrite:false}));fpeJoinedFloorMask.name='FPE_SingleGroundPlane_WithCutouts';Object.assign(fpeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});fpeJoinedFloorMask.frustumCulled=false;scene.add(fpeJoinedFloorMask)}else{fpeJoinedFloorMask.geometry.dispose();fpeJoinedFloorMask.geometry=geo}
 }
 

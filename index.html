@@ -153,8 +153,10 @@ function cameraSteerMove(agent,target,dt,r,speed){
   return {x:vx,z:vz,amount};
  };
  if(state.lockedHeading!==null){
-  const vx=Math.cos(state.lockedHeading),vz=Math.sin(state.lockedHeading),lockedFloor=fpeRaycastFloor(agent,vx,vz,Math.min(3.2,Math.max(.8,dist)));
-  if(lockedFloor){state.lockedHeading=null;state.side=0;state.angleIndex=0;}
+  const vx=Math.cos(state.lockedHeading),vz=Math.sin(state.lockedHeading);
+  if(state.lockPending){state.lockPending=false;const first=tryDirection(vx,vz,Math.min(3.2,Math.max(.8,dist)));if(first){p.x+=first.x*first.amount;p.z+=first.z*first.amount;agent.root.rotation.y=Math.atan2(first.x,first.z);agent.navSteeringMode='RAYCAST_LOCKED_TANGENT';return true}}
+  const lockedFloor=fpeRaycastFloor(agent,vx,vz,Math.min(3.2,Math.max(.8,dist)));
+  if(lockedFloor){state.lockedHeading=null;state.side=0;state.angleIndex=0;state.lockPending=false;}
   else{const locked=tryDirection(vx,vz,Math.min(3.2,Math.max(.8,dist)));if(locked){p.x+=locked.x*locked.amount;p.z+=locked.z*locked.amount;agent.root.rotation.y=Math.atan2(locked.x,locked.z);agent.navSteeringMode='RAYCAST_LOCKED_TANGENT';return true}agent.navSteeringMode='RAYCAST_LOCKED_BLOCKED';return false}
  }
  if(targetRay.clear){
@@ -192,7 +194,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  }
  if(!best){agent.navSteeringMode='RAYCAST_WAITING_FOR_FLOOR';return false}
  p.x+=best.x*best.amount;p.z+=best.z*best.amount;
- state.lockedHeading=Math.atan2(best.z,best.x);
+ state.lockedHeading=Math.atan2(best.z,best.x);state.lockPending=true;
  agent.root.rotation.y=Math.atan2(best.x,best.z);
  agent.navSteeringMode='RAYCAST_TANGENT_'+(state.side>0?'LEFT':'RIGHT');
  return true;

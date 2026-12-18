@@ -142,7 +142,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  if(dist<.001||dt<=0)return false;
  const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist);
  const targetRay=fpeRaycastTarget(agent,target);
- const state=agent.navTangentState||(agent.navTangentState={side:0,angleIndex:0,heading:0});
+ const state=agent.navTangentState||(agent.navTangentState={side:0,angleIndex:0,heading:0,lockedHeading:null});
  const tryDirection=(vx,vz,reach)=>{
   const floorHit=fpeRaycastFloor(agent,vx,vz,reach);
   if(!floorHit)return null;
@@ -152,6 +152,11 @@ function cameraSteerMove(agent,target,dt,r,speed){
   if(blocked(nx,nz,Math.max(.1,r+.035))||!navClear(p.x,p.z,nx,nz,r))return null;
   return {x:vx,z:vz,amount};
  };
+ if(state.lockedHeading!==null){
+  const vx=Math.cos(state.lockedHeading),vz=Math.sin(state.lockedHeading),lockedFloor=fpeRaycastFloor(agent,vx,vz,Math.min(3.2,Math.max(.8,dist)));
+  if(lockedFloor){state.lockedHeading=null;state.side=0;state.angleIndex=0;}
+  else{const locked=tryDirection(vx,vz,Math.min(3.2,Math.max(.8,dist)));if(locked){p.x+=locked.x*locked.amount;p.z+=locked.z*locked.amount;agent.root.rotation.y=Math.atan2(locked.x,locked.z);agent.navSteeringMode='RAYCAST_LOCKED_TANGENT';return true}agent.navSteeringMode='RAYCAST_LOCKED_BLOCKED';return false}
+ }
  if(targetRay.clear){
   const direct=tryDirection(fx,fz,Math.min(3.2,Math.max(.8,dist)));
   if(direct){
@@ -187,6 +192,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  }
  if(!best){agent.navSteeringMode='RAYCAST_WAITING_FOR_FLOOR';return false}
  p.x+=best.x*best.amount;p.z+=best.z*best.amount;
+ state.lockedHeading=Math.atan2(best.z,best.x);
  agent.root.rotation.y=Math.atan2(best.x,best.z);
  agent.navSteeringMode='RAYCAST_TANGENT_'+(state.side>0?'LEFT':'RIGHT');
  return true;

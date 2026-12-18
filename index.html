@@ -22,10 +22,15 @@ function solid(x,y,z,w,h,d,material=mats.wall){const mesh=new THREE.Mesh(new THR
 const CHUNK=24,chunkRecords=new Map(),chunkQueue=[];let lastChunkCenter='';
 let fpeJoinedFloorMask=null;
 function fpeRebuildJoinedFloorMask(){
- const sources=[...chunkRecords.values()].map(q=>q.floorMask).filter(Boolean),positions=[],indices=[],weld=new Map();
- for(const mesh of sources){mesh.updateWorldMatrix(true,false);const a=mesh.geometry.attributes.position,v=new THREE.Vector3(),ix=mesh.geometry.index,baseMap=[];for(let i=0;i<a.count;i++){v.fromBufferAttribute(a,i).applyMatrix4(mesh.matrixWorld);const key=[v.x,v.y,v.z].map(n=>Math.round(n*1e4)).join(',');let id=weld.get(key);if(id===undefined){id=positions.length/3;weld.set(key,id);positions.push(v.x,v.y,v.z)}baseMap.push(id)}if(ix)for(let i=0;i<ix.count;i++)indices.push(baseMap[ix.getX(i)]);else for(const id of baseMap)indices.push(id)}
- if(!positions.length)return;const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();
- if(!fpeJoinedFloorMask){fpeJoinedFloorMask=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:window.showFloorMasks?.32:0,depthWrite:false}));fpeJoinedFloorMask.name='FPE_JoinedConnectedFloorMask';Object.assign(fpeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});fpeJoinedFloorMask.frustumCulled=false;scene.add(fpeJoinedFloorMask)}else{fpeJoinedFloorMask.geometry.dispose();fpeJoinedFloorMask.geometry=geometry}
+ const records=[...chunkRecords.values()];if(!records.length)return;
+ const xs=records.map(q=>q.cx),zs=records.map(q=>q.cz),minX=Math.min(...xs)*CHUNK-CHUNK/2,maxX=Math.max(...xs)*CHUNK+CHUNK/2,minZ=Math.min(...zs)*CHUNK-CHUNK/2,maxZ=Math.max(...zs)*CHUNK+CHUNK/2;
+ const shape=new THREE.Shape();shape.moveTo(minX,-minZ);shape.lineTo(maxX,-minZ);shape.lineTo(maxX,-maxZ);shape.lineTo(minX,-maxZ);shape.closePath();
+ const loaded=new Set(records.map(q=>q.cx+','+q.cz));
+ const holeRect=(l,t,r,b)=>{l=Math.max(l,minX);r=Math.min(r,maxX);t=Math.max(t,minZ);b=Math.min(b,maxZ);if(r-l<.02||b-t<.02)return;const h=new THREE.Path();h.moveTo(l,-t);h.lineTo(l,-b);h.lineTo(r,-b);h.lineTo(r,-t);h.closePath();shape.holes.push(h)};
+ for(let x=Math.min(...xs);x<=Math.max(...xs);x++)for(let z=Math.min(...zs);z<=Math.max(...zs);z++)if(!loaded.has(x+','+z))holeRect(x*CHUNK-CHUNK/2,z*CHUNK-CHUNK/2,(x+.5)*CHUNK,(z+.5)*CHUNK);
+ for(const rec of records)for(const b of rec.bounds)holeRect(b.minX-.18,b.minZ-.18,b.maxX+.18,b.maxZ+.18);
+ const geo=new THREE.ShapeGeometry(shape);geo.rotateX(-Math.PI/2);geo.translate(0,.012,0);
+ if(!fpeJoinedFloorMask){fpeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:window.showFloorMasks?.32:0,depthWrite:false}));fpeJoinedFloorMask.name='FPE_SingleGroundPlane_WithCutouts';Object.assign(fpeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});fpeJoinedFloorMask.frustumCulled=false;scene.add(fpeJoinedFloorMask)}else{fpeJoinedFloorMask.geometry.dispose();fpeJoinedFloorMask.geometry=geo}
 }
 function addChunk(cx,cz){
  const key=cx+','+cz;if(chunkRecords.has(key))return;

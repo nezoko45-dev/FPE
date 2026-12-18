@@ -135,45 +135,23 @@ function fpeObstacleCorridorCheck(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  return {clear:dist<.001||navClear(p.x,p.z,target.x,target.z,.42),hit:null,dist};
 }
-function fpeMaskPathClear(agent,dx,dz){
- const p=agent.root.position,distance=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(distance/.16));
- for(let i=1;i<=steps;i++){const t=i/steps;if(!fpeMaskCoversPoint(p.x+dx*t,p.z+dz*t,p.y))return false}
- return true;
+function fpeMaskPathClear(agent,dx,dz){const p=agent.root.position;return fpeMaskTargetRayClear(p.x,p.z,p.x+dx,p.z+dz,p.y||0);}
+
+let fpeGeneratedMaskIndex=null;
+function fpeBuildMaskIndex(){
+ const mesh=fpeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return null;mesh.updateWorldMatrix(true,false);
+ const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
+ if(fpeGeneratedMaskIndex?.mesh===mesh&&fpeGeneratedMaskIndex.stamp===stamp)return fpeGeneratedMaskIndex;
+ const cell=.16,grid=new Map(),points=[],v0=new THREE(),v1=new THREE(),v2=new THREE(),add=(x,y,z)=>{const q={x,y,z};points.push(q);const k=Math.floor(x/cell)+','+Math.floor(z/cell);let b=grid.get(k);if(!b)grid.set(k,b=[]);b.push(q)};
+ const n=ix?ix.count:a.count;for(let i=0;i+2<n;i+=3){v0.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);v1.fromBufferAttribute(a,ix?ix.getX(i+1):i+1).applyMatrix4(mesh.matrixWorld);v2.fromBufferAttribute(a,ix?ix.getX(i+2):i+2).applyMatrix4(mesh.matrixWorld);const edge=Math.max(v0.distanceTo(v1),v1.distanceTo(v2),v2.distanceTo(v0)),steps=Math.max(1,Math.ceil(edge/cell));for(let u=0;u<=steps;u++)for(let v=0;v<=steps-u;v++){const b=u/steps,c=v/steps,d=1-b-c;add(v0.x*d+v1.x*b+v2.x*c,v0.y*d+v1.y*b+v2.y*c,v0.z*d+v1.z*c)}}
+ return fpeGeneratedMaskIndex={mesh,stamp,cell,grid,points};
 }
-function fpeCameraMaskSamples(agent,target){
- const p=agent.root.position,now=elapsed||0,cache=agent.cameraMaskCache;
- if(cache&&now-cache.at<.18&&cache.target&&Math.hypot(cache.target.x-target.x,cache.target.z-target.z)<1.2)return cache.points;
- const cam=agent.navCamera||(agent.navCamera=new THREE.PerspectiveCamera(96,1.35,.08,46));
- cam.position.set(p.x,p.y+1.35,p.z);cam.lookAt(target.x,.04,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- const mesh=fpeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return [];
- mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,ix=g.index,points=[];
- const near=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3(),pa=new THREE.Vector3(),pb=new THREE.Vector3(),pc=new THREE.Vector3();
- const step=.055;
- for(let i=0;i+2<(ix?ix.count:a.count);i+=3){
-  const ia=ix?ix.getX(i):i,ib=ix?ix.getX(i+1):i+1,ic=ix?ix.getX(i+2):i+2;
-  pa.fromBufferAttribute(a,ia).applyMatrix4(mesh.matrixWorld);pb.fromBufferAttribute(a,ib).applyMatrix4(mesh.matrixWorld);pc.fromBufferAttribute(a,ic).applyMatrix4(mesh.matrixWorld);
-  const sa=pa.clone().project(cam),sb=pb.clone().project(cam),sc=pc.clone().project(cam);
-  if(sa.z<=-1&&sb.z<=-1&&sc.z<=-1||sa.z>=1&&sb.z>=1&&sc.z>=1)continue;
-  const minX=Math.max(-1,Math.min(sa.x,sb.x,sc.x)),maxX=Math.min(1,Math.max(sa.x,sb.x,sc.x));
-  const minY=Math.max(-1,Math.min(sa.y,sb.y,sc.y)),maxY=Math.min(1,Math.max(sa.y,sb.y,sc.y));
-  const area=(sb.y-sc.y)*(sa.x-sc.x)+(sc.x-sb.x)*(sa.y-sc.y);if(Math.abs(area)<1e-8)continue;
-  for(let sy=Math.ceil(minY/step)*step;sy<=maxY;sy+=step)for(let sx=Math.ceil(minX/step)*step;sx<=maxX;sx+=step){
-   const u=((sb.y-sc.y)*(sx-sc.x)+(sc.x-sb.x)*(sy-sc.y))/area;
-   const v=((sc.y-sa.y)*(sx-sc.x)+(sa.x-sc.x)*(sy-sc.y))/area,w=1-u-v;
-   if(u<-.002||v<-.002||w<-.002)continue;
-   const q=new THREE.Vector3().copy(pa).multiplyScalar(u).addScaledVector(pb,v).addScaledVector(pc,w);
-   const projected=q.clone().project(cam);if(projected.z< -1||projected.z>1)continue;
-   points.push({x:q.x,y:q.y,z:q.z});
-  }
- }
- agent.cameraMaskCache={at:now,target:{x:target.x,z:target.z},points};
- return points;
-}
-function fpeNearestCameraMaskPoint(agent,target,maxDistance=4){
- const p=agent.root.position,points=fpeCameraMaskSamples(agent,target);let best=null,bestD=Infinity;
- for(const q of points){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d<bestD&&d<=maxDistance){bestD=d;best={x:q.x,z:q.z,distance:d}}}
- return best;
-}
+function fpeMaskPointAt(x,z,level=0,maxDistance=.24){const idx=fpeBuildMaskIndex();if(!idx)return null;const cx=Math.floor(x/idx.cell),cz=Math.floor(z/idx.cell),r=Math.ceil(maxDistance/idx.cell)+1;let best=null,bd=Infinity;for(let ix=cx-r;ix<=cx+r;ix++)for(let iz=cz-r;iz<=cz+r;iz++){const b=idx.grid.get(ix+','+iz);if(!b)continue;for(const q of b){const d=Math.hypot(q.x-x,q.z-z);if(d<=maxDistance&&Math.abs(q.y-level)<3.5&&d<bd){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}}return best}
+function fpeMaskTargetRayClear(x1,z1,x2,z2,level=0){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/.16));for(let i=1;i<=n;i++){const t=i/n;if(!fpeMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level,.23))return false}return true}
+function fpeAllMaskPositions(){return fpeBuildMaskIndex()?.points||[]}
+
+function fpeCameraMaskSamples(agent,target){return fpeAllMaskPositions();}
+function fpeNearestCameraMaskPoint(agent,target,maxDistance=4){const p=agent.root.position;let best=null,bd=Infinity;for(const q of fpeAllMaskPositions()){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d<bd&&d<=maxDistance){bd=d;best={x:q.x,z:q.z,distance:d}}}return best;}
 function fpeFindNearestMaskPoint(agent,maxDistance=4){
  const p=agent.root.position;let best=null,bestD=Infinity;
  // Recovery-only search: find the closest actual point on the remaining joined floor mask.

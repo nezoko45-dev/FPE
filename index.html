@@ -115,7 +115,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
   const alignment=vx*forwardX+vz*forwardZ,score=alignment+clearance*1.25-Math.abs(sx)*.025;
   if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
  }
- if(edgeDirection)best=edgeDirection;
+ // Floor-camera scan remains the primary steering decision; collision checks still guard movement.
  if(!best)return false;
  const step=Math.min(speed*dt,dist),parts=Math.max(1,Math.ceil(step/.1));
  const sx=best.x*step/parts,sz=best.z*step/parts,startX=p.x,startZ=p.z;

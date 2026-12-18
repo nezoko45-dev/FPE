@@ -42,6 +42,24 @@ function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 
 function fpeScreenFloorPosition(camera,sx,sy,floorY){const f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3();camera.getWorldDirection(f);r.setFromMatrixColumn(camera.matrixWorld,0);u.setFromMatrixColumn(camera.matrixWorld,1);const t=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5)),d=f.addScaledVector(r,sx*t*camera.aspect).addScaledVector(u,sy*t).normalize();if(d.y>=-.001)return null;const n=(floorY-camera.position.y)/d.y;if(!Number.isFinite(n)||n<=0||n>60)return null;return camera.position.clone().addScaledVector(d,n)}
+function fpeMoveNpcSafe(agent,dx,dz,r){
+ const p=agent.root.position;
+ // Give the full NPC body clearance, not just its center point.
+ const radius=Math.max(r,.78),length=Math.hypot(dx,dz);
+ if(length<.0001)return false;
+ const steps=Math.max(1,Math.ceil(length/.035)),sx=dx/steps,sz=dz/steps;
+ let moved=false;
+ for(let i=0;i<steps;i++){
+  const nx=p.x+sx,nz=p.z+sz;
+  if(!blocked(nx,nz,radius)){p.x=nx;p.z=nz;moved=true;continue}
+  // Slide along a wall only when the complete body remains outside it.
+  let slid=false;
+  if(Math.abs(sx)>1e-6&&!blocked(p.x+sx,p.z,radius)){p.x+=sx;moved=true;slid=true}
+  if(Math.abs(sz)>1e-6&&!blocked(p.x,p.z+sz,radius)){p.z+=sz;moved=true;slid=true}
+  if(!slid)break;
+ }
+ return moved;
+}
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return false;
@@ -83,23 +101,13 @@ function cameraSteerMove(agent,target,dt,r,speed){
  for(const candidate of candidates){
   const amount=Math.min(moveStep,candidate.reach);
   if(amount<.02)continue;
-  const sx=candidate.x*amount/parts,sz=candidate.z*amount/parts;
-  let nx=p.x,nz=p.z,clear=true;
-  for(let i=0;i<parts;i++){
-   const tx=nx+sx,tz=nz+sz;
-   if(blocked(tx,tz,r)){clear=false;break}
-   nx=tx;nz=tz;
-  }
-  if(!clear||Math.hypot(nx-p.x,nz-p.z)<.001)continue;
-  p.x=nx;p.z=nz;
+  const moved=fpeMoveNpcSafe(agent,candidate.x*amount,candidate.z*amount,r);
+  if(!moved)continue;
   agent.root.rotation.y=Math.atan2(candidate.x,candidate.z);
   return true;
  }
- // Keep the NPC moving if a diagonal candidate set is temporarily exhausted.
- const amount=Math.min(moveStep,.12),mx=fx*amount,mz=fz*amount;
- let moved=false;
- if(!blocked(p.x+mx,p.z,r)){p.x+=mx;moved=true}
- if(!blocked(p.x,p.z+mz,r)){p.z+=mz;moved=true}
+ // A direct fallback is still collision-tested with the same full-body sweep.
+ const moved=fpeMoveNpcSafe(agent,fx*Math.min(moveStep,.12),fz*Math.min(moveStep,.12),r);
  if(moved)agent.root.rotation.y=Math.atan2(fx,fz);
  return moved;
 }

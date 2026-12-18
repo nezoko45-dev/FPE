@@ -158,10 +158,11 @@ function fpeFindNearestMaskPoint(agent,maxDistance=4){
  for(let i=0;i<32;i++){const a=i*Math.PI*2/32,dx=Math.cos(a),dz=Math.sin(a);for(let d=.12;d<=maxDistance;d+=.12){const x=p.x+dx*d,z=p.z+dz*d;if(fpeMaskCoversPoint(x,z)){if(d<bestD){bestD=d;best={x,z,distance:d}}break}}}
  return best;
 }
-function fpeNearestMaskPointTo(x,z,level=0,maxDistance=8){let best=null,bd=Infinity;for(const q of fpeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}\nfunction cameraSteerMove(agent,target,dt,r,speed){
- const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+function fpeNearestMaskPointTo(x,z,level=0,maxDistance=8){let best=null,bd=Infinity;for(const q of fpeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}
+function cameraSteerMove(agent,target,dt,r,speed){
+ const p=agent.root.position,projected=fpeMaskPointAt(target.x,target.z,p.y||0,.24)?{x:target.x,z:target.z}:fpeNearestMaskPointTo(target.x,target.z,p.y||0,8),navTarget=projected||target,dx=navTarget.x-p.x,dz=navTarget.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001||dt<=0)return false;
- const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist),targetRay=fpeObstacleCorridorCheck(agent,target);
+ const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist),targetRay=fpeObstacleCorridorCheck(agent,target);targetRay.clear=targetRay.clear&&fpeMaskTargetRayClear(p.x,p.z,navTarget.x,navTarget.z,p.y||0);
  const state=agent.navTangentState||(agent.navTangentState={side:0,angleIndex:0,heading:0,lockedHeading:null,recoveryHeading:null});
  // If already outside the mask, actively steer toward the nearest surviving walkable surface.
  // This recovery search runs only off-mask; normal on-mask pursuit stays direct.

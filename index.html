@@ -29,7 +29,11 @@ function addChunk(cx,cz){
  for(const side of [-1,1]){add(x0+side*12,1.5,z0-7,.25,3,10);add(x0+side*12,1.5,z0+7,.25,3,10);add(x0-7,1.5,z0+side*12,10,3,.25);add(x0+7,1.5,z0+side*12,10,3,.25)}
  const seed=Math.abs((cx*73856093)^(cz*19349663));
  for(let n=0;n<6;n++){const dx=(seed+n*17)%17-8,dz=(seed+n*29)%17-8;if(Math.abs(dx)<3||Math.abs(dz)<3)continue;add(x0+dx,.55,z0+dz,1.7,.9,1.2,mats.desk)}
- chunkRecords.set(key,{meshes,bounds,cx,cz});
+ // Build a real walkable floor surface with polygon holes for every solid footprint.
+ const floorShape=new THREE.Shape();floorShape.moveTo(x0-12,-(z0-12));floorShape.lineTo(x0+12,-(z0-12));floorShape.lineTo(x0+12,-(z0+12));floorShape.lineTo(x0-12,-(z0+12));floorShape.closePath();
+ for(const b of bounds){const l=Math.max(x0-12,b.minX-.18),r=Math.min(x0+12,b.maxX+.18),t=Math.max(z0-12,b.minZ-.18),bt=Math.min(z0+12,b.maxZ+.18);if(r-l<.02||bt-t<.02)continue;const hole=new THREE.Path();hole.moveTo(l,-t);hole.lineTo(l,-bt);hole.lineTo(r,-bt);hole.lineTo(r,-t);hole.closePath();floorShape.holes.push(hole)}
+ const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide,visible:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.y=.012;floorMask.userData.navigationFloorMask=true;scene.add(floorMask);meshes.push(floorMask);
+ chunkRecords.set(key,{meshes,bounds,cx,cz,floorMask});
 }
 function updateChunks(){
  const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;
@@ -41,7 +45,7 @@ updateChunks();
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 
-function fpeScreenFloorPosition(camera,sx,sy,floorY){const f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3();camera.getWorldDirection(f);r.setFromMatrixColumn(camera.matrixWorld,0);u.setFromMatrixColumn(camera.matrixWorld,1);const t=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5)),d=f.addScaledVector(r,sx*t*camera.aspect).addScaledVector(u,sy*t).normalize();if(d.y>=-.001)return null;const n=(floorY-camera.position.y)/d.y;if(!Number.isFinite(n)||n<=0||n>60)return null;return camera.position.clone().addScaledVector(d,n)}
+const fpeFloorMaskRaycaster=new THREE.Raycaster();function fpeScreenFloorPosition(camera,sx,sy,floorY){fpeFloorMaskRaycaster.setFromCamera(new THREE.Vector2(sx,sy),camera);const masks=[];for(const rec of chunkRecords.values())if(rec.floorMask)masks.push(rec.floorMask);const hit=fpeFloorMaskRaycaster.intersectObjects(masks,false)[0];return hit?hit.point.clone():null}
 function fpeMoveNpcSafe(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;

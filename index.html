@@ -64,7 +64,7 @@ updateChunks();
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 
-const fpeFloorMaskRaycaster=new THREE.Raycaster();function fpeScreenFloorPosition(camera,sx,sy,floorY){fpeFloorMaskRaycaster.setFromCamera(new THREE.Vector2(sx,sy),camera);const hit=fpeJoinedFloorMask?fpeFloorMaskRaycaster.intersectObject(fpeJoinedFloorMask,false)[0]:null;return hit?hit.point.clone():null}
+function fpeScreenFloorPosition(camera,sx,sy,floorY){const near=new THREE.Vector3(sx,sy,-1).unproject(camera),far=new THREE.Vector3(sx,sy,1).unproject(camera),dir=far.sub(near);if(Math.abs(dir.y)<1e-7)return null;const t=(floorY-near.y)/dir.y;return t>=0?near.addScaledVector(dir,t):null}
 function fpeMoveNpcSafe(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;
@@ -131,7 +131,7 @@ function fpeMaskCoversPoint(x,z){
  }
  return false;
 }
-function fpeRaycastTarget(agent,target){
+function fpeTargetBlocker(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  return {clear:dist<.001||navClear(p.x,p.z,target.x,target.z,.42),hit:null,dist};
 }
@@ -149,7 +149,7 @@ function fpeFindNearestMaskPoint(agent,maxDistance=4){
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001||dt<=0)return false;
- const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist),targetRay=fpeRaycastTarget(agent,target);
+ const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist),targetRay=fpeTargetBlocker(agent,target);
  const state=agent.navTangentState||(agent.navTangentState={side:0,angleIndex:0,heading:0,lockedHeading:null,recoveryHeading:null});
  // If already outside the mask, actively steer toward the nearest surviving walkable surface.
  // This recovery search runs only off-mask; normal on-mask pursuit stays direct.

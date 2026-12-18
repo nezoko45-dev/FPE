@@ -131,10 +131,9 @@ function cameraSteerMove(agent,target,dt,r,speed){
   agent.root.rotation.y=Math.atan2(candidate.x,candidate.z);
   return true;
  }
- // A direct fallback is still collision-tested with the same full-body sweep.
- const moved=fpeMoveNpcSafe(agent,fx*Math.min(moveStep,.12),fz*Math.min(moveStep,.12),r);
- if(moved){agent.root.rotation.y=Math.atan2(fx,fz);return true}
- return fpeCornerEscape(agent,fx,fz,dt,r,speed);
+ // No direct-chase or compass fallback: movement must be selected from
+ // a reachable screen-position projected onto the floor.
+ return false;
 }
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
 const navGlobalUsed=new Set();

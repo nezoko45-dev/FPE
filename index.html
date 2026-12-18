@@ -158,7 +158,7 @@ function fpeFindNearestMaskPoint(agent,maxDistance=4){
  for(let i=0;i<32;i++){const a=i*Math.PI*2/32,dx=Math.cos(a),dz=Math.sin(a);for(let d=.12;d<=maxDistance;d+=.12){const x=p.x+dx*d,z=p.z+dz*d;if(fpeMaskCoversPoint(x,z)){if(d<bestD){bestD=d;best={x,z,distance:d}}break}}}
  return best;
 }
-function cameraSteerMove(agent,target,dt,r,speed){
+function fpeNearestMaskPointTo(x,z,level=0,maxDistance=8){let best=null,bd=Infinity;for(const q of fpeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}\nfunction cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001||dt<=0)return false;
  const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist),targetRay=fpeObstacleCorridorCheck(agent,target);

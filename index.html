@@ -129,6 +129,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  if(dist<.001||dt<=0)return false;
  const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist);
  const targetRay=fpeRaycastTarget(agent,target);
+ const state=agent.navTangentState||(agent.navTangentState={side:0,angleIndex:0,heading:0});
  const tryDirection=(vx,vz,reach)=>{
   const floorHit=fpeRaycastFloor(agent,vx,vz,reach);
   if(!floorHit)return null;
@@ -138,45 +139,43 @@ function cameraSteerMove(agent,target,dt,r,speed){
   if(blocked(nx,nz,Math.max(.1,r+.035))||!navClear(p.x,p.z,nx,nz,r))return null;
   return {x:vx,z:vz,amount};
  };
- // Two independent rays: target visibility and walkable-floor confirmation.
- // A clear target ray is followed directly only when the navigation ray also
- // lands on the physical floor mask.
  if(targetRay.clear){
   const direct=tryDirection(fx,fz,Math.min(3.2,Math.max(.8,dist)));
   if(direct){
    p.x+=direct.x*direct.amount;p.z+=direct.z*direct.amount;
    agent.root.rotation.y=Math.atan2(direct.x,direct.z);
+   state.side=0;state.angleIndex=0;state.heading=0;
    agent.navSteeringMode='RAYCAST_DIRECT';
    return true;
   }
  }
- // If either ray is blocked/misses its expected surface, derive tangent
- // headings from the target-ray hit normal, then validate each with a fresh
- // downward navigation ray against the cut-out floor mask.
- const tangent=[];
- if(targetRay.hit&&targetRay.hit.face){
-  const normal=targetRay.hit.face.normal.clone().transformDirection(targetRay.hit.object.matrixWorld);
-  const tx=-normal.z,tz=normal.x;
-  tangent.push({x:tx,z:tz},{x:-tx,z:-tz});
+ // A tangent side is selected once and retained until direct floor is valid again.
+ const offsets=[35,65,90,125,155,180];
+ if(!state.side){
+  if(targetRay.hit?.face){
+   const n=targetRay.hit.face.normal.clone().transformDirection(targetRay.hit.object.matrixWorld);
+   const cross=fx*n.z-fz*n.x;
+   state.side=cross>=0?1:-1;
+  }else state.side=1;
+  state.angleIndex=0;
  }
- const base=Math.atan2(fz,fx);
- for(const degrees of [35,-35,65,-65,90,-90,125,-125,155,-155,180]){
-  const a=base+degrees*Math.PI/180;
-  tangent.push({x:Math.cos(a),z:Math.sin(a)});
- }
- let best=null,bestScore=-Infinity;
- for(const v of tangent){
-  const len=Math.hypot(v.x,v.z)||1,vx=v.x/len,vz=v.z/len;
-  const candidate=tryDirection(vx,vz,Math.min(2.8,Math.max(.75,dist)));
-  if(!candidate)continue;
-  const progress=vx*fx+vz*fz;
-  const score=progress*2.2+candidate.amount*.25;
-  if(score>bestScore){bestScore=score;best=candidate}
+ const attemptSide=side=>{
+  for(let i=state.angleIndex;i<offsets.length;i++){
+   const a=Math.atan2(fz,fx)+side*offsets[i]*Math.PI/180,vx=Math.cos(a),vz=Math.sin(a);
+   const candidate=tryDirection(vx,vz,Math.min(2.8,Math.max(.75,dist)));
+   if(candidate){state.side=side;state.angleIndex=i;state.heading=a;return candidate}
+  }
+  return null;
+ };
+ let best=attemptSide(state.side);
+ if(!best){
+  state.side=-state.side;state.angleIndex=0;
+  best=attemptSide(state.side);
  }
  if(!best){agent.navSteeringMode='RAYCAST_WAITING_FOR_FLOOR';return false}
  p.x+=best.x*best.amount;p.z+=best.z*best.amount;
  agent.root.rotation.y=Math.atan2(best.x,best.z);
- agent.navSteeringMode='RAYCAST_TANGENT';
+ agent.navSteeringMode='RAYCAST_TANGENT_'+(state.side>0?'LEFT':'RIGHT');
  return true;
 }
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});

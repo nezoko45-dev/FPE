@@ -187,7 +187,8 @@ function cameraSteerMove(agent,target,dt,r,speed){
  const state=agent.navTangentState||(agent.navTangentState={side:0,angleIndex:0,heading:0,lockedHeading:null,recoveryHeading:null});
  // If already outside the mask, actively steer toward the nearest surviving walkable surface.
  // This recovery search runs only off-mask; normal on-mask pursuit stays direct.
- const cameraMaskPoint=fpeNearestCameraMaskPoint(agent,target,4.5);\n if(!cameraMaskPoint||cameraMaskPoint.distance>.48){
+ const cameraMaskPoint=fpeNearestCameraMaskPoint(agent,target,4.5);
+ if(!cameraMaskPoint||cameraMaskPoint.distance>.48){
   if(state.recoveryHeading===null){const nearest=cameraMaskPoint||fpeNearestCameraMaskPoint(agent,target,4.5);if(!nearest){agent.navSteeringMode='OFF_MASK_NO_REMAINING_FLOOR';return false}state.recoveryHeading=Math.atan2(nearest.z-p.z,nearest.x-p.x)}
   const rx=Math.cos(state.recoveryHeading),rz=Math.sin(state.recoveryHeading),amount=Math.min(moveStep,Math.max(.08,dist));
   const nx=p.x+rx*amount,nz=p.z+rz*amount;

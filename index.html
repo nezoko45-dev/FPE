@@ -139,46 +139,46 @@ function fpeRaycastTarget(agent,target){
  const hits=fpeTargetRaycaster.intersectObjects(navObstacleMeshes,false);
  return {clear:hits.length===0,hit:hits[0]||null,dist};
 }
+const fpeMaskPointRaycaster=new THREE.Raycaster();
+function fpeMaskCoversPoint(x,z,actorY){
+ if(!fpeJoinedFloorMask)return false;
+ fpeMaskPointRaycaster.set(new THREE.Vector3(x,Math.max(8,actorY+5),z),fpeRayDown);
+ fpeMaskPointRaycaster.near=0;fpeMaskPointRaycaster.far=20;
+ return fpeMaskPointRaycaster.intersectObject(fpeJoinedFloorMask,false).length>0;
+}
+function fpeMaskPathClear(agent,dx,dz){
+ const p=agent.root.position,distance=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(distance/.16));
+ for(let i=1;i<=steps;i++){const t=i/steps;if(!fpeMaskCoversPoint(p.x+dx*t,p.z+dz*t,p.y))return false}
+ return true;
+}
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001||dt<=0)return false;
- const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist);
- const targetRay=fpeRaycastTarget(agent,target);
+ const fx=dx/dist,fz=dz/dist,moveStep=Math.min(speed*dt,dist),targetRay=fpeRaycastTarget(agent,target);
  const state=agent.navTangentState||(agent.navTangentState={side:0,angleIndex:0,heading:0,lockedHeading:null});
  const tryDirection=(vx,vz,reach)=>{
-  const floorHit=fpeRaycastFloor(agent,vx,vz,reach);
-  if(!floorHit)return null;
-  const amount=Math.min(moveStep,reach,Math.max(.18,Math.hypot(floorHit.point.x-p.x,floorHit.point.z-p.z)));
+  const amount=Math.min(moveStep,reach,dist);
   if(amount<.02)return null;
-  const nx=p.x+vx*amount,nz=p.z+vz*amount;
-  if(blocked(nx,nz,Math.max(.1,r+.035))||!navClear(p.x,p.z,nx,nz,r))return null;
+  const sx=vx*amount,sz=vz*amount,nx=p.x+sx,nz=p.z+sz;
+  if(!fpeMaskPathClear(agent,sx,sz)||blocked(nx,nz,Math.max(.1,r+.035))||!navClear(p.x,p.z,nx,nz,r))return null;
   return {x:vx,z:vz,amount};
  };
  if(state.lockedHeading!==null){
   const vx=Math.cos(state.lockedHeading),vz=Math.sin(state.lockedHeading);
   if(state.lockPending){state.lockPending=false;const first=tryDirection(vx,vz,Math.min(3.2,Math.max(.8,dist)));if(first){p.x+=first.x*first.amount;p.z+=first.z*first.amount;agent.root.rotation.y=Math.atan2(first.x,first.z);agent.navSteeringMode='RAYCAST_LOCKED_TANGENT';return true}}
-  const lockedFloor=fpeRaycastFloor(agent,vx,vz,Math.min(3.2,Math.max(.8,dist)));
-  if(lockedFloor){state.lockedHeading=null;state.side=0;state.angleIndex=0;state.lockPending=false;}
+  const directAmount=Math.min(moveStep,dist);
+  const directClear=targetRay.clear&&fpeMaskPathClear(agent,fx*directAmount,fz*directAmount)&&navClear(p.x,p.z,p.x+fx*directAmount,p.z+fz*directAmount,r);
+  if(directClear){state.lockedHeading=null;state.side=0;state.angleIndex=0;state.lockPending=false;}
   else{const locked=tryDirection(vx,vz,Math.min(3.2,Math.max(.8,dist)));if(locked){p.x+=locked.x*locked.amount;p.z+=locked.z*locked.amount;agent.root.rotation.y=Math.atan2(locked.x,locked.z);agent.navSteeringMode='RAYCAST_LOCKED_TANGENT';return true}agent.navSteeringMode='RAYCAST_LOCKED_BLOCKED';return false}
  }
  if(targetRay.clear){
   const direct=tryDirection(fx,fz,Math.min(3.2,Math.max(.8,dist)));
-  if(direct){
-   p.x+=direct.x*direct.amount;p.z+=direct.z*direct.amount;
-   agent.root.rotation.y=Math.atan2(direct.x,direct.z);
-   state.side=0;state.angleIndex=0;state.heading=0;
-   agent.navSteeringMode='RAYCAST_DIRECT';
-   return true;
-  }
+  if(direct){p.x+=direct.x*direct.amount;p.z+=direct.z*direct.amount;agent.root.rotation.y=Math.atan2(direct.x,direct.z);state.side=0;state.angleIndex=0;state.heading=0;agent.navSteeringMode='RAYCAST_DIRECT';return true}
  }
- // A tangent side is selected once and retained until direct floor is valid again.
  const offsets=[35,65,90,125,155,180];
  if(!state.side){
-  if(targetRay.hit?.face){
-   const n=targetRay.hit.face.normal.clone().transformDirection(targetRay.hit.object.matrixWorld);
-   const cross=fx*n.z-fz*n.x;
-   state.side=cross>=0?1:-1;
-  }else state.side=1;
+  if(targetRay.hit?.face){const n=targetRay.hit.face.normal.clone().transformDirection(targetRay.hit.object.matrixWorld);const cross=fx*n.z-fz*n.x;state.side=cross>=0?1:-1}
+  else state.side=1;
   state.angleIndex=0;
  }
  const attemptSide=side=>{
@@ -190,16 +190,10 @@ function cameraSteerMove(agent,target,dt,r,speed){
   return null;
  };
  let best=attemptSide(state.side);
- if(!best){
-  state.side=-state.side;state.angleIndex=0;
-  best=attemptSide(state.side);
- }
+ if(!best){state.side=-state.side;state.angleIndex=0;best=attemptSide(state.side)}
  if(!best){agent.navSteeringMode='RAYCAST_WAITING_FOR_FLOOR';return false}
- p.x+=best.x*best.amount;p.z+=best.z*best.amount;
- state.lockedHeading=Math.atan2(best.z,best.x);state.lockPending=true;
- agent.root.rotation.y=Math.atan2(best.x,best.z);
- agent.navSteeringMode='RAYCAST_TANGENT_'+(state.side>0?'LEFT':'RIGHT');
- return true;
+ p.x+=best.x*best.amount;p.z+=best.z*best.amount;state.lockedHeading=Math.atan2(best.z,best.x);state.lockPending=true;
+ agent.root.rotation.y=Math.atan2(best.x,best.z);agent.navSteeringMode='RAYCAST_TANGENT_'+(state.side>0?'LEFT':'RIGHT');return true;
 }
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
 const navGlobalUsed=new Set();

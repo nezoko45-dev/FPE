@@ -97,24 +97,36 @@ function cameraSteerMove(agent,target,dt,r,speed){
  }
  const angles=frontBlocked?[0,35,-35,55,-55,75,-75,95,-95,125,-125,155,-155,180]:[0,25,-25,45,-45,70,-70];
  let best=null,bestScore=-Infinity;
- // Scan projected floor sectors from the downward camera. Each ray lands on the
- // actual floor plane; collision clearance remains the final authority.
- for(let i=0;i<25;i++){
-  const sx=-.96+i*.08,far=new THREE.Vector3(sx,-.78,.5).unproject(cam),ray=far.sub(cam.position);
-  if(ray.y>=-.015)continue;
-  const t=(0-cam.position.y)/ray.y;if(!Number.isFinite(t)||t<1||t>26)continue;
-  const ground=cam.position.clone().addScaledVector(ray,t),gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);
+ // Continuously sweep horizontal screen positions and calculate each floor
+ // intersection directly from camera position/basis vectors (no unprojected rays).
+ const screenY=-.78,screenStep=.02,requestedReach=Math.min(1.15,Math.max(.55,dist));
+ for(let sx=-.98;sx<=.9801;sx+=screenStep){
+  const ground=fpeScreenFloorPosition(cam,sx,screenY,0);
+  if(!ground)continue;
+  const gx=ground.x-p.x,gz=ground.z-p.z,len=Math.hypot(gx,gz);
   if(len<.35)continue;
-  const vx=gx/len,vz=gz/len,requestedReach=Math.min(1.15,Math.max(.55,dist));let reach=0;for(let d=.12;d<=requestedReach+.001;d+=.12){const step=Math.min(d,requestedReach);if(!navClear(p.x,p.z,p.x+vx*step,p.z+vz*step,r))break;reach=step}if(reach<.24)continue;
-  const screen=ground.clone().setY(.12).project(cam);let clearance=1;
+  const vx=gx/len,vz=gz/len;
+  let reach=0;
+  for(let d=.1;d<=requestedReach+.001;d+=.1){
+   const step=Math.min(d,requestedReach);
+   if(!navClear(p.x,p.z,p.x+vx*step,p.z+vz*step,r))break;
+   reach=step;
+  }
+  if(reach<.24)continue;
+  const screen=ground.clone().setY(.12).project(cam);
+  let clearance=1;
   for(const box of obstacles){
-   const pts=[];for(const x of [box.minX,box.maxX])for(const y of [.12,2.4])for(const z of [box.minZ,box.maxZ])pts.push(new THREE.Vector3(x,y,z).project(cam));
-   const visible=pts.filter(q=>q.z>-.98&&q.z<1);if(!visible.length)continue;
-   const minX=Math.min(...visible.map(q=>q.x)),maxX=Math.max(...visible.map(q=>q.x)),minY=Math.min(...visible.map(q=>q.y)),maxY=Math.max(...visible.map(q=>q.y));
+   const pts=[];
+   for(const x of [box.minX,box.maxX])for(const y of [.12,2.4])for(const z of [box.minZ,box.maxZ])pts.push(new THREE.Vector3(x,y,z).project(cam));
+   const visible=pts.filter(q=>q.z>-.98&&q.z<1);
+   if(!visible.length)continue;
+   const minX=Math.min(...visible.map(q=>q.x)),maxX=Math.max(...visible.map(q=>q.x));
+   const minY=Math.min(...visible.map(q=>q.y)),maxY=Math.max(...visible.map(q=>q.y));
    if(screen.x>minX-.08&&screen.x<maxX+.08&&screen.y>minY-.08&&screen.y<maxY+.08)clearance-=.5;
   }
-  const alignment=vx*forwardX+vz*forwardZ,score=alignment+clearance*1.25-Math.abs(sx)*.025;
-  if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
+  const alignment=vx*forwardX+vz*forwardZ;
+  const score=alignment+clearance*1.25-Math.abs(sx)*.025;
+  if(score>bestScore){bestScore=score;best={x:vx,z:vz,screenX:sx,screenY,reach}}
  }
  // Floor-camera scan remains the primary steering decision; collision checks still guard movement.
  if(!best)return false;

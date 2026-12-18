@@ -187,8 +187,11 @@ function cameraSteerMove(agent,target,dt,r,speed){
  const state=agent.navTangentState||(agent.navTangentState={side:0,angleIndex:0,heading:0,lockedHeading:null,recoveryHeading:null});
  // If already outside the mask, actively steer toward the nearest surviving walkable surface.
  // This recovery search runs only off-mask; normal on-mask pursuit stays direct.
- const cameraMaskPoint=fpeNearestCameraMaskPoint(agent,target,4.5);
- if(!cameraMaskPoint||cameraMaskPoint.distance>.48){
+ const cameraMaskPoint=fpeNearestCameraMaskPoint(agent,target,4.5),rawOnMask=!!cameraMaskPoint&&cameraMaskPoint.distance<.48;
+ if(state.maskOn===undefined)state.maskOn=rawOnMask;
+ if(rawOnMask){state.maskHitFrames=(state.maskHitFrames||0)+1;state.maskMissFrames=0;if(state.maskHitFrames>=2)state.maskOn=true}
+ else{state.maskMissFrames=(state.maskMissFrames||0)+1;state.maskHitFrames=0;if(state.maskMissFrames>=4)state.maskOn=false}
+ if(!state.maskOn){
   if(state.recoveryHeading===null){const nearest=cameraMaskPoint||fpeNearestCameraMaskPoint(agent,target,4.5);if(!nearest){agent.navSteeringMode='OFF_MASK_NO_REMAINING_FLOOR';return false}state.recoveryHeading=Math.atan2(nearest.z-p.z,nearest.x-p.x)}
   const rx=Math.cos(state.recoveryHeading),rz=Math.sin(state.recoveryHeading),amount=Math.min(moveStep,Math.max(.08,dist));
   const nx=p.x+rx*amount,nz=p.z+rz*amount;
@@ -214,7 +217,8 @@ function cameraSteerMove(agent,target,dt,r,speed){
   if(state.lockPending){state.lockPending=false;const first=tryDirection(vx,vz,Math.min(3.2,Math.max(.8,dist)));if(first){p.x+=first.x*first.amount;p.z+=first.z*first.amount;agent.root.rotation.y=Math.atan2(first.x,first.z);agent.navSteeringMode='GEOMETRY_LOCKED_TANGENT';return true}}
   const directAmount=Math.min(moveStep,dist);
   const directClear=targetRay.clear&&fpeMaskPathClear(agent,fx*directAmount,fz*directAmount)&&navClear(p.x,p.z,p.x+fx*directAmount,p.z+fz*directAmount,r);
-  if(directClear){state.lockedHeading=null;state.side=0;state.angleIndex=0;state.lockPending=false;}
+  if(directClear){state.directClearFrames=(state.directClearFrames||0)+1;}else state.directClearFrames=0;
+  if(directClear&&state.directClearFrames>=3){state.lockedHeading=null;state.side=0;state.angleIndex=0;state.lockPending=false;state.directClearFrames=0;}
   else{const locked=tryDirection(vx,vz,Math.min(3.2,Math.max(.8,dist)));if(locked){p.x+=locked.x*locked.amount;p.z+=locked.z*locked.amount;agent.root.rotation.y=Math.atan2(locked.x,locked.z);agent.navSteeringMode='GEOMETRY_LOCKED_TANGENT';return true}agent.navSteeringMode='GEOMETRY_LOCKED_BLOCKED';return false}
  }
  if(targetRay.clear){

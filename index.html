@@ -115,12 +115,24 @@ function cameraSteerMove(agent,target,dt,r,speed){
   }
   if(reach<.24)continue;
   const alignment=vx*forwardX+vz*forwardZ;
-  // Favor positions with a longer clear floor corridor, while still
-  // preferring directions that make progress toward the current target.
-  const score=alignment*1.35+(reach/requestedReach)*1.8-Math.abs(sx)*.025;
-  candidates.push({x:vx,z:vz,reach,score});
+  // When the target corridor is blocked, deliberately commit to the roomier
+  // screen side. This prevents the forward-alignment score from repeatedly
+  // selecting floor points that stop at the same wall face.
+  const preferredSide=leftGap>rightGap?-1:1;
+  const sideOpenness=Math.max(leftGap,rightGap);
+  const sideCommit=frontBlocked ? Math.max(0,sx*preferredSide)*2.8*sideOpenness : 0;
+  const score=alignment*.72+(reach/requestedReach)*1.65+sideCommit-Math.abs(sx)*.012;
+  candidates.push({x:vx,z:vz,reach,score,screenX:sx});
  }
- candidates.sort((a,b)=>b.score-a.score);
+ // If the straight target corridor is blocked, try the selected side's
+ // screen positions before any forward-biased alternatives.
+ if(frontBlocked){
+  const preferredSide=leftGap>rightGap?-1:1;
+  candidates.sort((a,b)=>{
+   const aside=Math.max(0,a.screenX*preferredSide),bside=Math.max(0,b.screenX*preferredSide);
+   return (b.score+ bside*.35)-(a.score+aside*.35);
+  });
+ }else candidates.sort((a,b)=>b.score-a.score);
  const step=Math.min(speed*dt,dist),parts=Math.max(1,Math.ceil(step/.1));
  const startX=p.x,startZ=p.z;
  // Try the best remaining floor position first. A candidate that intersects

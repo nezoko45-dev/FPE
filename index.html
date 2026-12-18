@@ -43,21 +43,46 @@ function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.
 
 function fpeScreenFloorPosition(camera,sx,sy,floorY){const f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3();camera.getWorldDirection(f);r.setFromMatrixColumn(camera.matrixWorld,0);u.setFromMatrixColumn(camera.matrixWorld,1);const t=Math.tan(THREE.MathUtils.degToRad(camera.fov*.5)),d=f.addScaledVector(r,sx*t*camera.aspect).addScaledVector(u,sy*t).normalize();if(d.y>=-.001)return null;const n=(floorY-camera.position.y)/d.y;if(!Number.isFinite(n)||n<=0||n>60)return null;return camera.position.clone().addScaledVector(d,n)}
 function fpeMoveNpcSafe(agent,dx,dz,r){
- const p=agent.root.position;
- // Give the full NPC body clearance, not just its center point.
- const radius=Math.max(r,.78),length=Math.hypot(dx,dz);
+ const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;
- const steps=Math.max(1,Math.ceil(length/.035)),sx=dx/steps,sz=dz/steps;
- let moved=false;
+ const radius=Math.max(.1,r+.035),steps=Math.max(1,Math.ceil(length/.025)),sx=dx/steps,sz=dz/steps;
+ let nx=p.x,nz=p.z,moved=false;
  for(let i=0;i<steps;i++){
-  const nx=p.x+sx,nz=p.z+sz;
-  if(!blocked(nx,nz,radius)){p.x=nx;p.z=nz;moved=true;continue}
-  // Slide along a wall only when the complete body remains outside it.
-  let slid=false;
-  if(Math.abs(sx)>1e-6&&!blocked(p.x+sx,p.z,radius)){p.x+=sx;moved=true;slid=true}
-  if(Math.abs(sz)>1e-6&&!blocked(p.x,p.z+sz,radius)){p.z+=sz;moved=true;slid=true}
-  if(!slid)break;
+  if(!blocked(nx+sx,nz+sz,radius)){nx+=sx;nz+=sz;moved=true;continue}
+  // Try each wall tangent independently; never push diagonally into a corner.
+  const options=[];
+  if(Math.abs(sx)>1e-6&&!blocked(nx+sx,nz,radius))options.push({x:sx,z:0});
+  if(Math.abs(sz)>1e-6&&!blocked(nx,nz+sz,radius))options.push({x:0,z:sz});
+  if(!options.length)break;
+  options.sort((a,b)=>((a.x*dx+a.z*dz)-(b.x*dx+b.z*dz)));
+  const chosen=options[options.length-1];
+  nx+=chosen.x;nz+=chosen.z;moved=true;
  }
+ if(moved){p.x=nx;p.z=nz}
+ return moved;
+}
+function fpeCornerEscape(agent,fx,fz,dt,r,speed){
+ const p=agent.root.position,step=Math.min(Math.max(speed*dt,.12),.28),radius=Math.max(.1,r+.035);
+ let best=null,bestScore=-Infinity;
+ // Search around the complete compass, so a trapped NPC can back out of a corner
+ // instead of repeatedly selecting the blocked forward/tangent directions.
+ for(let i=0;i<48;i++){
+  const a=i*Math.PI*2/48,vx=Math.cos(a),vz=Math.sin(a);
+  let clear=true;
+  for(let d=.025;d<=step+.001;d+=.025)if(blocked(p.x+vx*Math.min(d,step),p.z+vz*Math.min(d,step),radius)){clear=false;break}
+  if(!clear)continue;
+  const progress=vx*fx+vz*fz;
+  let clearance=2;
+  for(const b of obstacles){
+   const qx=Math.max(b.minX,Math.min(p.x+vx*step,b.maxX)),qz=Math.max(b.minZ,Math.min(p.z+vz*step,b.maxZ));
+   clearance=Math.min(clearance,Math.hypot(p.x+vx*step-qx,p.z+vz*step-qz));
+  }
+  const score=progress*1.8+Math.min(clearance,1)*.22;
+  if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
+ }
+ if(!best)return false;
+ const moved=fpeMoveNpcSafe(agent,best.x*step,best.z*step,r);
+ if(moved)agent.root.rotation.y=Math.atan2(best.x,best.z);
  return moved;
 }
 function cameraSteerMove(agent,target,dt,r,speed){
@@ -108,8 +133,8 @@ function cameraSteerMove(agent,target,dt,r,speed){
  }
  // A direct fallback is still collision-tested with the same full-body sweep.
  const moved=fpeMoveNpcSafe(agent,fx*Math.min(moveStep,.12),fz*Math.min(moveStep,.12),r);
- if(moved)agent.root.rotation.y=Math.atan2(fx,fz);
- return moved;
+ if(moved){agent.root.rotation.y=Math.atan2(fx,fz);return true}
+ return fpeCornerEscape(agent,fx,fz,dt,r,speed);
 }
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
 const navGlobalUsed=new Set();

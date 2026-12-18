@@ -29,7 +29,7 @@ function fpeRebuildJoinedFloorMask(){
  const holeRect=(l,t,r,b)=>{l=Math.max(l,minX);r=Math.min(r,maxX);t=Math.max(t,minZ);b=Math.min(b,maxZ);if(r-l<.02||b-t<.02)return;const h=new THREE.Path();h.moveTo(l,-t);h.lineTo(l,-b);h.lineTo(r,-b);h.lineTo(r,-t);h.closePath();shape.holes.push(h)};
  for(let x=Math.min(...xs);x<=Math.max(...xs);x++)for(let z=Math.min(...zs);z<=Math.max(...zs);z++)if(!loaded.has(x+','+z))holeRect(x*CHUNK-CHUNK/2,z*CHUNK-CHUNK/2,(x+.5)*CHUNK,(z+.5)*CHUNK);
  for(const rec of records)for(const b of rec.bounds)holeRect(b.minX-.18,b.minZ-.18,b.maxX+.18,b.maxZ+.18);
- const geo=new THREE.ShapeGeometry(shape);geo.rotateX(-Math.PI/2);geo.translate(0,.012,0);
+ const geo=new THREE.ShapeGeometry(shape);geo.rotateX(-Math.PI/2);geo.translate(0,.04,0);
  if(!fpeJoinedFloorMask){fpeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:window.showFloorMasks?.32:0,depthWrite:false}));fpeJoinedFloorMask.name='FPE_SingleGroundPlane_WithCutouts';Object.assign(fpeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});fpeJoinedFloorMask.frustumCulled=false;scene.add(fpeJoinedFloorMask)}else{fpeJoinedFloorMask.geometry.dispose();fpeJoinedFloorMask.geometry=geo}
 }
 function addChunk(cx,cz){
@@ -44,7 +44,7 @@ function addChunk(cx,cz){
  // Build a real walkable floor surface with polygon holes for every solid footprint.
  const floorShape=new THREE.Shape();floorShape.moveTo(x0-12,-(z0-12));floorShape.lineTo(x0+12,-(z0-12));floorShape.lineTo(x0+12,-(z0+12));floorShape.lineTo(x0-12,-(z0+12));floorShape.closePath();
  for(const b of bounds){const l=Math.max(x0-12,b.minX-.18),r=Math.min(x0+12,b.maxX+.18),t=Math.max(z0-12,b.minZ-.18),bt=Math.min(z0+12,b.maxZ+.18);if(r-l<.02||bt-t<.02)continue;const hole=new THREE.Path();hole.moveTo(l,-t);hole.lineTo(l,-bt);hole.lineTo(r,-bt);hole.lineTo(r,-t);hole.closePath();floorShape.holes.push(hole)}
- const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.y=.012;floorMask.userData.navigationFloorMask=true;floorMask.userData.navigationOnly=true;floorMask.userData.noCollision=true;floorMask.userData.raycastOnly=true;floorMask.frustumCulled=false;scene.add(floorMask);meshes.push(floorMask);
+ const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.y=.04;floorMask.userData.navigationFloorMask=true;floorMask.userData.navigationOnly=true;floorMask.userData.noCollision=true;floorMask.userData.raycastOnly=true;floorMask.frustumCulled=false;scene.add(floorMask);meshes.push(floorMask);
  chunkRecords.set(key,{meshes,bounds,cx,cz,floorMask});fpeRebuildJoinedFloorMask();
 }
 function updateChunks(){

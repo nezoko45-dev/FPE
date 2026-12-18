@@ -121,33 +121,19 @@ function fpeMoveNpcOnFloor(agent,dx,dz,r){
  p.x=x;p.z=z;
  return true;
 }
-const fpeNavigationRaycaster=new THREE.Raycaster();
-const fpeTargetRaycaster=new THREE.Raycaster();
-const fpeRayDown=new THREE.Vector3(0,-1,0);
-function fpeRaycastFloor(agent,dx,dz,reach){
- const p=agent.root.position;
- const origin=new THREE.Vector3(p.x,p.y+1.45,p.z);
- const direction=new THREE.Vector3(dx,-.48,dz).normalize();
- fpeNavigationRaycaster.set(origin,direction);
- fpeNavigationRaycaster.near=0;
- fpeNavigationRaycaster.far=Math.max(4.2,reach*1.45);
- return fpeJoinedFloorMask?fpeNavigationRaycaster.intersectObject(fpeJoinedFloorMask,false)[0]||null:null;
+function fpeMaskCoversPoint(x,z){
+ const eps=1e-4;
+ for(const rec of chunkRecords.values()){
+  const minX=rec.cx*CHUNK-CHUNK/2,maxX=minX+CHUNK,minZ=rec.cz*CHUNK-CHUNK/2,maxZ=minZ+CHUNK;
+  if(x<minX-eps||x>maxX+eps||z<minZ-eps||z>maxZ+eps)continue;
+  let cutout=false;for(const box of rec.bounds){if(x>box.minX-eps&&x<box.maxX+eps&&z>box.minZ-eps&&z<box.maxZ+eps){cutout=true;break}}
+  if(!cutout)return true;
+ }
+ return false;
 }
 function fpeRaycastTarget(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.001)return {clear:true,hit:null,dist};
- const origin=new THREE.Vector3(p.x,.95,p.z);
- fpeTargetRaycaster.set(origin,new THREE.Vector3(dx/dist,0,dz/dist));
- fpeTargetRaycaster.near=.04;fpeTargetRaycaster.far=Math.max(.04,dist-.48);
- const hits=fpeTargetRaycaster.intersectObjects(navObstacleMeshes,false);
- return {clear:hits.length===0,hit:hits[0]||null,dist};
-}
-const fpeMaskPointRaycaster=new THREE.Raycaster();
-function fpeMaskCoversPoint(x,z,actorY){
- if(!fpeJoinedFloorMask)return false;
- fpeMaskPointRaycaster.set(new THREE.Vector3(x,Math.max(8,actorY+5),z),fpeRayDown);
- fpeMaskPointRaycaster.near=0;fpeMaskPointRaycaster.far=20;
- return fpeMaskPointRaycaster.intersectObject(fpeJoinedFloorMask,false).length>0;
+ return {clear:dist<.001||navClear(p.x,p.z,target.x,target.z,.42),hit:null,dist};
 }
 function fpeMaskPathClear(agent,dx,dz){
  const p=agent.root.position,distance=Math.hypot(dx,dz),steps=Math.max(1,Math.ceil(distance/.16));
@@ -157,7 +143,7 @@ function fpeMaskPathClear(agent,dx,dz){
 function fpeFindNearestMaskPoint(agent,maxDistance=4){
  const p=agent.root.position;let best=null,bestD=Infinity;
  // Recovery-only search: find the closest actual point on the remaining joined floor mask.
- for(let i=0;i<32;i++){const a=i*Math.PI*2/32,dx=Math.cos(a),dz=Math.sin(a);for(let d=.12;d<=maxDistance;d+=.12){const x=p.x+dx*d,z=p.z+dz*d;if(fpeMaskCoversPoint(x,z,p.y)){if(d<bestD){bestD=d;best={x,z,distance:d}}break}}}
+ for(let i=0;i<32;i++){const a=i*Math.PI*2/32,dx=Math.cos(a),dz=Math.sin(a);for(let d=.12;d<=maxDistance;d+=.12){const x=p.x+dx*d,z=p.z+dz*d;if(fpeMaskCoversPoint(x,z)){if(d<bestD){bestD=d;best={x,z,distance:d}}break}}}
  return best;
 }
 function cameraSteerMove(agent,target,dt,r,speed){
@@ -167,7 +153,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  const state=agent.navTangentState||(agent.navTangentState={side:0,angleIndex:0,heading:0,lockedHeading:null,recoveryHeading:null});
  // If already outside the mask, actively steer toward the nearest surviving walkable surface.
  // This recovery search runs only off-mask; normal on-mask pursuit stays direct.
- if(!fpeMaskCoversPoint(p.x,p.z,p.y)){
+ if(!fpeMaskCoversPoint(p.x,p.z)){
   if(state.recoveryHeading===null){const nearest=fpeFindNearestMaskPoint(agent,4.5);if(!nearest){agent.navSteeringMode='OFF_MASK_NO_REMAINING_FLOOR';return false}state.recoveryHeading=Math.atan2(nearest.z-p.z,nearest.x-p.x)}
   const rx=Math.cos(state.recoveryHeading),rz=Math.sin(state.recoveryHeading),amount=Math.min(moveStep,Math.max(.08,dist));
   const nx=p.x+rx*amount,nz=p.z+rz*amount;
@@ -190,7 +176,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  };
  if(state.lockedHeading!==null){
   const vx=Math.cos(state.lockedHeading),vz=Math.sin(state.lockedHeading);
-  if(state.lockPending){state.lockPending=false;const first=tryDirection(vx,vz,Math.min(3.2,Math.max(.8,dist)));if(first){p.x+=first.x*first.amount;p.z+=first.z*first.amount;agent.root.rotation.y=Math.atan2(first.x,first.z);agent.navSteeringMode='RAYCAST_LOCKED_TANGENT';return true}}
+  if(state.lockPending){state.lockPending=false;const first=tryDirection(vx,vz,Math.min(3.2,Math.max(.8,dist)));if(first){p.x+=first.x*first.amount;p.z+=first.z*first.amount;agent.root.rotation.y=Math.atan2(first.x,first.z);agent.navSteeringMode='GEOMETRY_LOCKED_TANGENT';return true}}
   const directAmount=Math.min(moveStep,dist);
   const directClear=targetRay.clear&&fpeMaskPathClear(agent,fx*directAmount,fz*directAmount)&&navClear(p.x,p.z,p.x+fx*directAmount,p.z+fz*directAmount,r);
   if(directClear){state.lockedHeading=null;state.side=0;state.angleIndex=0;state.lockPending=false;}

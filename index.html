@@ -48,7 +48,7 @@ function addChunk(cx,cz){
  for(let n=0;n<6;n++){const dx=(seed+n*17)%17-8,dz=(seed+n*29)%17-8;if(Math.abs(dx)<3||Math.abs(dz)<3)continue;add(x0+dx,.55,z0+dz,1.7,.9,1.2,mats.desk)}
  // Build a real walkable floor surface with polygon holes for every solid footprint.
  const floorShape=new THREE.Shape();floorShape.moveTo(x0-12,-(z0-12));floorShape.lineTo(x0+12,-(z0-12));floorShape.lineTo(x0+12,-(z0+12));floorShape.lineTo(x0-12,-(z0+12));floorShape.closePath();
- for(const b of bounds){const l=Math.max(x0-12,b.minX-.12),r=Math.min(x0+12,b.maxX+.12),t=Math.max(z0-12,b.minZ-.12),bt=Math.min(z0+12,b.maxZ+.12);if(r-l<.02||bt-t<.02)continue;const hole=new THREE.Path();hole.moveTo(l,-t);hole.lineTo(l,-bt);hole.lineTo(r,-bt);hole.lineTo(r,-t);hole.closePath();floorShape.holes.push(hole)}
+ for(const b of bounds){const l=Math.max(x0-12,b.minX-.47),r=Math.min(x0+12,b.maxX+.47),t=Math.max(z0-12,b.minZ-.47),bt=Math.min(z0+12,b.maxZ+.47);if(r-l<.02||bt-t<.02)continue;const hole=new THREE.Path();hole.moveTo(l,-t);hole.lineTo(l,-bt);hole.lineTo(r,-bt);hole.lineTo(r,-t);hole.closePath();floorShape.holes.push(hole)}
  const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.y=.04;floorMask.userData.navigationFloorMask=true;floorMask.userData.navigationOnly=true;floorMask.userData.noCollision=true;floorMask.userData.raycastOnly=true;floorMask.frustumCulled=false;scene.add(floorMask);meshes.push(floorMask);
  chunkRecords.set(key,{meshes,bounds,cx,cz,floorMask});fpeRebuildJoinedFloorMask();
 }

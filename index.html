@@ -198,7 +198,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  if(!blocked(p.x+mx,p.z+mz,r+.04)){p.x+=mx;p.z+=mz}else{if(!blocked(p.x+mx,p.z,r+.04))p.x+=mx;if(!blocked(p.x,p.z+mz,r+.04))p.z+=mz}
  const moved=Math.hypot(p.x-ox,p.z-oz);if(moved>.0001){agent.root.rotation.y=Math.atan2(p.x-ox,p.z-oz);agent.navSteeringMode=mode;return true}agent.navSteeringMode='MIDPOINT_BLOCKED';return false;
 }
-const navSampleGeo=const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
+const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
 const navGlobalUsed=new Set();
 function navKey(q){return Math.round(q.x*2)+','+Math.round(q.z*2)}
 function navGlobalKey(x,z){return Math.round(x)+','+Math.round(z)}

@@ -188,7 +188,7 @@ function fpeBlueNearestTriangle(x,z,nav){let best=-1,d2=Infinity;for(const n of 
 function cameraSteerMove(agent,target,dt,r,speed){
  const nav=fpeGetBlueMeshNav(),p=agent.root.position;if(!nav||!target||dt<=0||speed<=0)return false;
  const state=agent.blueMeshFollow||(agent.blueMeshFollow={current:-1,next:-1,previous:-1,edge:null});
- let current=fpeBlueTriangleAt(p.x,p.z,nav);if(current<0)current=state.current>=0?state.current:fpeBlueNearestTriangle(p.x,p.z,nav);
+ let current=fpeBlueTriangleAt(p.x,p.z,nav);if(state.current>=0&&state.lastEdge&&current===state.previous&&Math.hypot(p.x-state.lastEdge.x,p.z-state.lastEdge.z)<.35)current=state.current;if(current<0)current=state.current>=0?state.current:fpeBlueNearestTriangle(p.x,p.z,nav);
  const targetTri=fpeBlueTriangleAt(target.x,target.z,nav),goal=targetTri>=0?nav.nodes[targetTri]:nav.nodes[fpeBlueNearestTriangle(target.x,target.z,nav)];
  if(current<0||!goal)return false;
  if(state.current!==current){state.current=current;state.next=-1;state.edge=null}
@@ -199,7 +199,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
   if(!best)return false;state.next=best.id;state.edge={x:best.x,z:best.z};
  }
  const dx=state.edge.x-p.x,dz=state.edge.z-p.z,d=Math.hypot(dx,dz);
- if(d<=Math.max(.12,speed*dt)){p.x=state.edge.x;p.z=state.edge.z;state.previous=current;state.current=state.next;state.next=-1;state.edge=null;agent.navSteeringMode='BLUE_MESH_NEXT_TRIANGLE';return true}
+ if(d<=Math.max(.12,speed*dt)){p.x=state.edge.x;p.z=state.edge.z;state.previous=current;state.lastEdge=state.edge;state.current=state.next;state.next=-1;state.edge=null;agent.navSteeringMode='BLUE_MESH_NEXT_TRIANGLE';return true}
  const step=Math.min(speed*dt,d),vx=dx/d,vz=dz/d;p.x+=vx*step;p.z+=vz*step;agent.root.rotation.y=Math.atan2(vx,vz);agent.navSteeringMode='BLUE_MESH_TRIANGLE_FOLLOW';return true;
 }
 const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});

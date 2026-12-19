@@ -185,10 +185,37 @@ function fpeBlueTriangleAt(x,z,nav){
  }return -1;
 }
 function fpeBlueNearestTriangle(x,z,nav){let best=-1,d2=Infinity;for(const n of nav.nodes){const d=(n.x-x)**2+(n.z-z)**2;if(d<d2){d2=d;best=n.id}}return best}
+const fpeFixedRayAnchors=new WeakMap();
+function fpeFixedMaskRayGuide(agent,target,r){
+ const p=agent.root.position,spacing=3.5,gx=Math.round(p.x/spacing),gz=Math.round(p.z/spacing);
+ let anchors=fpeFixedRayAnchors.get(agent);if(!anchors)fpeFixedRayAnchors.set(agent,anchors=new Map());
+ const active=new Set(),dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return null;
+ const candidates=[];
+ for(let oz=-2;oz<=2;oz++)for(let ox=-2;ox<=2;ox++){
+  const ax=gx+ox,az=gz+oz,x=ax*spacing,z=az*spacing;
+  if(Math.hypot(x-p.x,z-p.z)>7.25)continue;
+  const key=ax+','+az;active.add(key);
+  let anchor=anchors.get(key);
+  if(!anchor){const hit=fpeMaskPointAt(x,z,p.y||0,.24);if(!hit)continue;anchor={x:hit.x,y:hit.y,z:hit.z};anchors.set(key,anchor)}
+  const rx=p.x-anchor.x,rz=p.z-anchor.z,len=Math.hypot(rx,rz);if(len<.2)continue;
+  const vx=-rx/len,vz=-rz/len,progress=(vx*dx+vz*dz)/dist;
+  if(progress<=.04)continue;
+  candidates.push({x:vx,z:vz,len,score:progress*len});
+ }
+ for(const key of anchors.keys())if(!active.has(key))anchors.delete(key);
+ candidates.sort((a,b)=>b.score-a.score);
+ for(const c of candidates){
+  const step=Math.min(3.5,c.len),tx=p.x+c.x*step,tz=p.z+c.z*step;
+  if(!fpeMaskTargetRayClear(p.x,p.z,tx,tz,p.y||0))continue;
+  if(!navClear(p.x,p.z,tx,tz,r+.04))continue;
+  return {x:c.x,z:c.z};
+ }
+ return null;
+}
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
- const fx=dx/dist,fz=dz/dist,lx=-fz,lz=fx,nearby=[];
+ const rayGuide=fpeFixedMaskRayGuide(agent,target,r),fx=rayGuide?.x??dx/dist,fz=rayGuide?.z??dz/dist,lx=-fz,lz=fx,nearby=[];
  for(const b of obstacles){const cx=Math.max(b.minX,Math.min(p.x,b.maxX)),cz=Math.max(b.minZ,Math.min(p.z,b.maxZ)),d=Math.hypot(cx-p.x,cz-p.z);if(d>8)continue;const ox=(b.minX+b.maxX)*.5-p.x,oz=(b.minZ+b.maxZ)*.5-p.z,forward=ox*fx+oz*fz,side=ox*lx+oz*lz;if(forward>=-1.25)nearby.push({b,d,side})}
  let left=null,right=null;for(const q of nearby){if(q.side>0&&(!left||q.d<left.d))left=q;else if(q.side<0&&(!right||q.d<right.d))right=q}
  let vx=fx,vz=fz,mode='MIDPOINT_CHASE';

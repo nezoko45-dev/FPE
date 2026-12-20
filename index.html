@@ -37,6 +37,8 @@ function updateChunks(){
  if(chunkQueue.length)addChunk(...chunkQueue.shift());
  for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}chunkRecords.delete(key)}}
 }
+// Ensure the spawn tile exists before the first rendered frame.
+addChunk(0,1);
 updateChunks();
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}

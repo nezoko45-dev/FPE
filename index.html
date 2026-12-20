@@ -20,23 +20,6 @@ const obstacles=[];const navObstacleMeshes=[];const actors=[];const pickups=[];c
 const player={pos:new THREE.Vector3(0,0,22),radius:.42};
 function solid(x,y,z,w,h,d,material=mats.wall){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh);scene.add(mesh);const box={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(box);return mesh}
 const CHUNK=24,chunkRecords=new Map(),chunkQueue=[];let lastChunkCenter='';
-let fpeJoinedFloorMask=null;
-function fpeMergeChunkFloorGeometry(meshes){
- const positions=[];const v=new THREE.Vector3();
- for(const mesh of meshes){if(!mesh?.geometry?.attributes?.position)continue;mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,idx=g.index;
-  const count=idx?idx.count:a.count;for(let i=0;i+2<count;i+=3){for(let k=0;k<3;k++){const vi=idx?idx.getX(i+k):i+k;v.fromBufferAttribute(a,vi).applyMatrix4(mesh.matrixWorld);positions.push(v.x,v.y,v.z)}}
- }
- if(!positions.length)return null;const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.computeVertexNormals();geo.computeBoundingBox();geo.computeBoundingSphere();return geo;
-}
-function fpeRebuildJoinedFloorMask(){
- const sourceMasks=[...chunkRecords.values()].map(q=>q.floorMask).filter(Boolean);if(!sourceMasks.length)return;
- const geo=fpeMergeChunkFloorGeometry(sourceMasks);if(!geo)return;
- // Source chunk masks remain as geometry inputs only. Render and raycast the
- // single combined mesh so adjacent chunks cannot stack duplicate surfaces.
- for(const source of sourceMasks){source.visible=false;source.userData.joinedIntoSingleMask=true}
- if(!fpeJoinedFloorMask){fpeJoinedFloorMask=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:window.showFloorMasks?.32:0,depthWrite:false}));fpeJoinedFloorMask.name='FPE_SingleGroundPlane_WithCutouts';Object.assign(fpeJoinedFloorMask.userData,{navigationFloorMask:true,navigationOnly:true,noCollision:true,raycastOnly:true});fpeJoinedFloorMask.frustumCulled=false;scene.add(fpeJoinedFloorMask)}else{fpeJoinedFloorMask.geometry.dispose();fpeJoinedFloorMask.geometry=geo}
-}
-
 function addChunk(cx,cz){
  const key=cx+','+cz;if(chunkRecords.has(key))return;
  const meshes=[],bounds=[],x0=cx*CHUNK,z0=cz*CHUNK;
@@ -46,19 +29,13 @@ function addChunk(cx,cz){
  for(const side of [-1,1]){add(x0+side*12,1.5,z0-7,.25,3,10);add(x0+side*12,1.5,z0+7,.25,3,10);add(x0-7,1.5,z0+side*12,10,3,.25);add(x0+7,1.5,z0+side*12,10,3,.25)}
  const seed=Math.abs((cx*73856093)^(cz*19349663));
  for(let n=0;n<6;n++){const dx=(seed+n*17)%17-8,dz=(seed+n*29)%17-8;if(Math.abs(dx)<3||Math.abs(dz)<3)continue;add(x0+dx,.55,z0+dz,1.7,.9,1.2,mats.desk)}
- // Build a real walkable floor surface with polygon holes for every solid footprint.
- const floorShape=new THREE.Shape();floorShape.moveTo(x0-12,-(z0-12));floorShape.lineTo(x0+12,-(z0-12));floorShape.lineTo(x0+12,-(z0+12));floorShape.lineTo(x0-12,-(z0+12));floorShape.closePath();
- for(const b of bounds){const l=Math.max(x0-12,b.minX-.47),r=Math.min(x0+12,b.maxX+.47),t=Math.max(z0-12,b.minZ-.47),bt=Math.min(z0+12,b.maxZ+.47);if(r-l<.02||bt-t<.02)continue;const hole=new THREE.Path();hole.moveTo(l,-t);hole.lineTo(l,-bt);hole.lineTo(r,-bt);hole.lineTo(r,-t);hole.closePath();floorShape.holes.push(hole)}
- const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x55e6ff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));floorMask.rotation.x=-Math.PI/2;floorMask.position.y=.04;floorMask.userData.navigationFloorMask=true;floorMask.userData.navigationOnly=true;floorMask.userData.noCollision=true;floorMask.userData.raycastOnly=true;floorMask.frustumCulled=false;scene.add(floorMask);meshes.push(floorMask);
- chunkRecords.set(key,{meshes,bounds,cx,cz,floorMask});fpeRebuildJoinedFloorMask();
+ chunkRecords.set(key,{meshes,bounds,cx,cz});
 }
 function updateChunks(){
- let removedFloorChunk=false;
  const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;
  if(key!==lastChunkCenter){lastChunkCenter=key;for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)if(!chunkRecords.has(x+','+z)&&!chunkQueue.some(q=>q[0]===x&&q[1]===z))chunkQueue.push([x,z])}
  if(chunkQueue.length)addChunk(...chunkQueue.shift());
- for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}chunkRecords.delete(key);removedFloorChunk=true}}
- if(removedFloorChunk)fpeRebuildJoinedFloorMask();
+ for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}chunkRecords.delete(key)}}
 }
 updateChunks();
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
@@ -121,70 +98,10 @@ function fpeMoveNpcOnFloor(agent,dx,dz,r){
  p.x=x;p.z=z;
  return true;
 }
-function fpeMaskCoversPoint(x,z){
- const eps=1e-4;
- for(const rec of chunkRecords.values()){
-  const minX=rec.cx*CHUNK-CHUNK/2,maxX=minX+CHUNK,minZ=rec.cz*CHUNK-CHUNK/2,maxZ=minZ+CHUNK;
-  if(x<minX-eps||x>maxX+eps||z<minZ-eps||z>maxZ+eps)continue;
-  let cutout=false;for(const box of rec.bounds){if(x>box.minX-eps&&x<box.maxX+eps&&z>box.minZ-eps&&z<box.maxZ+eps){cutout=true;break}}
-  if(!cutout)return true;
- }
- return false;
-}
 function fpeObstacleCorridorCheck(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  return {clear:dist<.001||navClear(p.x,p.z,target.x,target.z,.42),hit:null,dist};
 }
-function fpeMaskPathClear(agent,dx,dz){const p=agent.root.position;return fpeMaskTargetRayClear(p.x,p.z,p.x+dx,p.z+dz,p.y||0);}
-
-let fpeGeneratedMaskIndex=null;
-function fpeBuildMaskIndex(){
- const mesh=fpeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return null;mesh.updateWorldMatrix(true,false);
- const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
- if(fpeGeneratedMaskIndex?.mesh===mesh&&fpeGeneratedMaskIndex.stamp===stamp)return fpeGeneratedMaskIndex;
- const cell=.16,grid=new Map(),points=[],v0=new THREE(),v1=new THREE(),v2=new THREE(),add=(x,y,z)=>{const q={x,y,z};points.push(q);const k=Math.floor(x/cell)+','+Math.floor(z/cell);let b=grid.get(k);if(!b)grid.set(k,b=[]);b.push(q)};
- const n=ix?ix.count:a.count;for(let i=0;i+2<n;i+=3){v0.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(mesh.matrixWorld);v1.fromBufferAttribute(a,ix?ix.getX(i+1):i+1).applyMatrix4(mesh.matrixWorld);v2.fromBufferAttribute(a,ix?ix.getX(i+2):i+2).applyMatrix4(mesh.matrixWorld);const edge=Math.max(v0.distanceTo(v1),v1.distanceTo(v2),v2.distanceTo(v0)),steps=Math.max(1,Math.ceil(edge/cell));for(let u=0;u<=steps;u++)for(let v=0;v<=steps-u;v++){const b=u/steps,c=v/steps,d=1-b-c;add(v0.x*d+v1.x*b+v2.x*c,v0.y*d+v1.y*b+v2.y*c,v0.z*d+v1.z*c)}}
- return fpeGeneratedMaskIndex={mesh,stamp,cell,grid,points};
-}
-function fpeMaskPointAt(x,z,level=0,maxDistance=.24){const idx=fpeBuildMaskIndex();if(!idx)return null;const cx=Math.floor(x/idx.cell),cz=Math.floor(z/idx.cell),r=Math.ceil(maxDistance/idx.cell)+1;let best=null,bd=Infinity;for(let ix=cx-r;ix<=cx+r;ix++)for(let iz=cz-r;iz<=cz+r;iz++){const b=idx.grid.get(ix+','+iz);if(!b)continue;for(const q of b){const d=Math.hypot(q.x-x,q.z-z);if(d<=maxDistance&&Math.abs(q.y-level)<3.5&&d<bd){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}}return best}
-function fpeMaskTargetRayClear(x1,z1,x2,z2,level=0){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(1,Math.ceil(d/.16));for(let i=1;i<=n;i++){const t=i/n;if(!fpeMaskPointAt(x1+(x2-x1)*t,z1+(z2-z1)*t,level,.23))return false}return true}
-function fpeAllMaskPositions(){return fpeBuildMaskIndex()?.points||[]}
-
-function fpeCameraMaskSamples(agent,target){return fpeAllMaskPositions();}
-function fpeNearestCameraMaskPoint(agent,target,maxDistance=4){const p=agent.root.position;let best=null,bd=Infinity;for(const q of fpeAllMaskPositions()){const d=Math.hypot(q.x-p.x,q.z-p.z);if(d<bd&&d<=maxDistance){bd=d;best={x:q.x,z:q.z,distance:d}}}return best;}
-function fpeFindNearestMaskPoint(agent,maxDistance=4){
- const p=agent.root.position;let best=null,bestD=Infinity;
- // Recovery-only search: find the closest actual point on the remaining joined floor mask.
- for(let i=0;i<32;i++){const a=i*Math.PI*2/32,dx=Math.cos(a),dz=Math.sin(a);for(let d=.12;d<=maxDistance;d+=.12){const x=p.x+dx*d,z=p.z+dz*d;if(fpeMaskCoversPoint(x,z)){if(d<bestD){bestD=d;best={x,z,distance:d}}break}}}
- return best;
-}
-function fpeNearestMaskPointTo(x,z,level=0,maxDistance=8){let best=null,bd=Infinity;for(const q of fpeAllMaskPositions()){const d=Math.hypot(q.x-x,q.z-z);if(d<bd&&d<=maxDistance&&Math.abs(q.y-level)<3.5){bd=d;best={x:q.x,y:q.y,z:q.z,distance:d}}}return best}
-let fpeBlueMeshNav=null;
-function fpeGetBlueMeshNav(){
- const mesh=fpeJoinedFloorMask;if(!mesh?.geometry?.attributes?.position)return null;
- mesh.updateWorldMatrix(true,false);const g=mesh.geometry,a=g.attributes.position,ix=g.index,stamp=[g.id,a.count,a.version,ix?.count||0,ix?.version||0].join(':');
- if(fpeBlueMeshNav?.mesh===mesh&&fpeBlueMeshNav.stamp===stamp)return fpeBlueMeshNav;
- const nodes=[],edges=new Map(),cell=2,grid=new Map(),v=new THREE.Vector3();
- const ek=(a,b)=>{const p=[Math.round(a.x*1000),Math.round(a.z*1000)],q=[Math.round(b.x*1000),Math.round(b.z*1000)];return p[0]<q[0]||p[0]===q[0]&&p[1]<=q[1]?p.join(',')+'|'+q.join(','):q.join(',')+'|'+p.join(',')};
- const count=ix?ix.count:a.count;
- for(let i=0;i+2<count;i+=3){
-  const tri=[];for(let k=0;k<3;k++){const vi=ix?ix.getX(i+k):i+k;tri.push(new THREE.Vector3().fromBufferAttribute(a,vi).applyMatrix4(mesh.matrixWorld))}
-  const [p,q,r]=tri;if(Math.abs((q.x-p.x)*(r.z-p.z)-(q.z-p.z)*(r.x-p.x))<1e-8)continue;
-  const node={id:nodes.length,tri,x:(p.x+q.x+r.x)/3,z:(p.z+q.z+r.z)/3,edges:[],minX:Math.min(p.x,q.x,r.x),maxX:Math.max(p.x,q.x,r.x),minZ:Math.min(p.z,q.z,r.z),maxZ:Math.max(p.z,q.z,r.z)};nodes.push(node);
-  for(const [u,w] of [[p,q],[q,r],[r,p]]){const key=ek(u,w),prior=edges.get(key),mx=(u.x+w.x)/2,mz=(u.z+w.z)/2;if(prior!==undefined){const other=nodes[prior];node.edges.push({id:prior,x:mx,z:mz});other.edges.push({id:node.id,x:mx,z:mz})}else edges.set(key,node.id)}
-  for(let x=Math.floor(node.minX/cell);x<=Math.floor(node.maxX/cell);x++)for(let z=Math.floor(node.minZ/cell);z<=Math.floor(node.maxZ/cell);z++){const key=x+','+z;if(!grid.has(key))grid.set(key,[]);grid.get(key).push(node.id)}
- }
- return fpeBlueMeshNav={mesh,stamp,nodes,grid,cell};
-}
-function fpeBlueTriangleAt(x,z,nav){
- const key=Math.floor(x/nav.cell)+','+Math.floor(z/nav.cell);
- for(const id of nav.grid.get(key)||[]){const n=nav.nodes[id],[a,b,c]=n.tri;
-  const den=(b.z-c.z)*(a.x-c.x)+(c.x-b.x)*(a.z-c.z);if(Math.abs(den)<1e-10)continue;
-  const u=((b.z-c.z)*(x-c.x)+(c.x-b.x)*(z-c.z))/den,v=((c.z-a.z)*(x-c.x)+(a.x-c.x)*(z-c.z))/den,w=1-u-v;
-  if(u>=-1e-5&&v>=-1e-5&&w>=-1e-5)return id;
- }return -1;
-}
-function fpeBlueNearestTriangle(x,z,nav){let best=-1,d2=Infinity;for(const n of nav.nodes){const d=(n.x-x)**2+(n.z-z)**2;if(d<d2){d2=d;best=n.id}}return best}
 const fpeFixedRayAnchors=new WeakMap();
 function createObjectRayGizmos(parent,maxRays=40){
  const positions=new Float32Array(maxRays*6),colors=new Float32Array(maxRays*6),geometry=new THREE.BufferGeometry();
@@ -422,7 +339,7 @@ function update(dt){if(!started||dead)return;elapsed+=dt;if(playerRespawnAt&&ela
 function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastHit=-10;playerRespawnAt=0;player.pos.set(0,0,22);yaw=0;pitch=0;document.querySelector('#hp').textContent='100';document.querySelector('#paper').textContent='0';document.querySelector('#status').textContent='';document.querySelector('#overlay').style.display='none';for(let i=0;i<pickups.length;i++)scene.remove(pickups[i]);pickups.length=0;for(const p of [[-40,5],[-32,8],[-20,34],[-8,-30],[8,32],[20,8],[32,12],[40,-8],[-40,-8],[-16,0],[16,-2],[0,40]])addPickup(...p);actors.forEach((t,i)=>t.root.position.set([-36,36,0][i],0,-35));const reserved=[];survivors.forEach((s,i)=>{const spawn=findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,reserved);s.root.position.copy(spawn);s.root.visible=true;s.health=40;s.respawnAt=0;s.navVisited.clear();clearAgentSamples(s);reserved.push(spawn)});renderer.domElement.requestPointerLock?.()}
 document.querySelector('#start').addEventListener('click',reset);
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM'&&!e.repeat){window.showFloorMasks=!window.showFloorMasks;if(fpeJoinedFloorMask){fpeJoinedFloorMask.visible=true;fpeJoinedFloorMask.material.visible=true;fpeJoinedFloorMask.material.opacity=window.showFloorMasks?.32:0;}console.log('FPE floor masks:',window.showFloorMasks?'ON':'OFF')};if(e.code==='KeyG'&&!e.repeat){window.showNavGizmos=!window.showNavGizmos;scene.traverse(o=>{if(o.geometry===navSampleGeo)o.visible=window.showNavGizmos});fpeObjectGizmos.toggle()}if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){window.showNavGizmos=!window.showNavGizmos;scene.traverse(o=>{if(o.geometry===navSampleGeo)o.visible=window.showNavGizmos});fpeObjectGizmos.toggle()}if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
 addEventListener('keyup',e=>keys[e.code]=false);
 addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});

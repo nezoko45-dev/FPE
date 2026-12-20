@@ -102,22 +102,6 @@ function fpeObstacleCorridorCheck(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  return {clear:dist<.001||navClear(p.x,p.z,target.x,target.z,.42),hit:null,dist};
 }
-const fpeFixedRayAnchors=new WeakMap();
-function createObjectRayGizmos(parent,maxRays=40){
- const positions=new Float32Array(maxRays*6),colors=new Float32Array(maxRays*6),geometry=new THREE.BufferGeometry();
- geometry.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
- geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
- const material=new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.92,depthTest:true});
- const lines=new THREE.LineSegments(geometry,material);lines.frustumCulled=false;lines.visible=false;parent.add(lines);
- let count=0,enabled=false;
- return {begin(){count=0},add(a,b,clear){if(count>=maxRays)return;const i=count++*6;
-  positions[i]=a.x;positions[i+1]=a.y;positions[i+2]=a.z;positions[i+3]=b.x;positions[i+4]=b.y;positions[i+5]=b.z;
-  const r=clear?.12:1,g=clear?1:.12,bv=clear?.22:.12;
-  colors[i]=r;colors[i+1]=g;colors[i+2]=bv;colors[i+3]=r;colors[i+4]=g;colors[i+5]=bv;
- },end(){geometry.attributes.position.needsUpdate=true;geometry.attributes.color.needsUpdate=true;geometry.setDrawRange(0,count*2)},toggle(){enabled=!enabled;lines.visible=enabled;return enabled},setVisible(v){enabled=!!v;lines.visible=enabled}};
-}
-const fpeObjectGizmos=createObjectRayGizmos(scene);
-const fpeObjectRaycaster=new THREE.Raycaster(),fpeObjectRayBox=new THREE.Box3(),fpeObjectRayNpc=new THREE.Vector3(),fpeObjectRayOrigin=new THREE.Vector3(),fpeObjectRayDir=new THREE.Vector3(),fpeObjectRaySum=new THREE.Vector3();
 function fpePerlinHash(ix,iz,seed){let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;}
 function fpePerlinNoise(x,z,seed){const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,fade=t=>t*t*t*(t*(t*6-15)+10),grad=(gx,gz,dx,dz)=>{const h=fpePerlinHash(gx,gz,seed)*8|0,dirs=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[.707,-.707],[-.707,-.707]],v=dirs[h];return v[0]*dx+v[1]*dz},u=fade(fx),v=fade(fz),a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),d=grad(ix,iz+1,fx,fz-1),e=grad(ix+1,iz+1,fx-1,fz-1),lerp=(a,b,t)=>a+(b-a)*t;return lerp(lerp(a,b,u),lerp(d,e,u),v)*1.65;}
 function fpeObjectRaySteer(position,target,meshes,range=14){const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz);if(dist<1e-7)return new THREE.Vector3();const fx=dx/dist,fz=dz/dist,look=Math.min(range,Math.max(3.2,dist));let nearest=Infinity;for(const b of obstacles){const x=THREE.MathUtils.clamp(position.x,b.minX,b.maxX),z=THREE.MathUtils.clamp(position.z,b.minZ,b.maxZ);nearest=Math.min(nearest,Math.hypot(position.x-x,position.z-z))}const weight=Number.isFinite(nearest)?THREE.MathUtils.clamp((6-nearest)/6,0,1)*.52:0,time=(typeof elapsed==='number'?elapsed:0)*.035,seed=551,angles=[0];for(let a=15;a<=165;a+=15)angles.push(a,-a);let best=null,bestScore=-Infinity;for(const degrees of angles){const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=fx*c-fz*s,vz=fx*s+fz*c,ex=position.x+vx*look,ez=position.z+vz*look;if(!navClear(position.x,position.z,ex,ez,.42))continue;const noise=fpePerlinNoise(ex*.17+time,ez*.17-time,seed),alignment=vx*fx+vz*fz,score=alignment*2.2+noise*weight;if(score>bestScore){bestScore=score;best={x:vx,z:vz,noise,degrees}}}if(!best)return new THREE.Vector3();position.fpeNoiseValue=best.noise;position.fpeNoiseTurn=best.degrees;return new THREE.Vector3(best.x,0,best.z);}
@@ -130,166 +114,6 @@ function cameraSteerMove(agent,target,dt,r,speed){
  const n=Math.hypot(vx,vz)||1;vx/=n;vz/=n;const step=Math.min(speed*fd,dist),mx=vx*step,mz=vz*step,ox=p.x,oz=p.z;
  if(!blocked(p.x+mx,p.z+mz,r+.04)){p.x+=mx;p.z+=mz}else{if(!blocked(p.x+mx,p.z,r+.04))p.x+=mx;if(!blocked(p.x,p.z+mz,r+.04))p.z+=mz}
  const moved=Math.hypot(p.x-ox,p.z-oz);if(moved>.0001){agent.root.rotation.y=Math.atan2(p.x-ox,p.z-oz);agent.navSteeringMode=mode;return true}agent.navSteeringMode='MIDPOINT_BLOCKED';return false;
-}
-const navSampleGeo=new THREE.SphereGeometry(.11,7,5),navSampleMat=new THREE.MeshBasicMaterial({color:0x35e6ff,depthTest:false});
-const navGlobalUsed=new Set();
-function navKey(q){return Math.round(q.x*2)+','+Math.round(q.z*2)}
-function navGlobalKey(x,z){return Math.round(x)+','+Math.round(z)}
-function navGlobalTaken(x,z){const gx=Math.round(x),gz=Math.round(z);for(let ix=-1;ix<=1;ix++)for(let iz=-1;iz<=1;iz++)if(navGlobalUsed.has((gx+ix)+','+(gz+iz)))return true;return false}
-function navClear(x1,z1,x2,z2,r){const d=Math.hypot(x2-x1,z2-z1),n=Math.max(2,Math.ceil(d/.22));for(let i=1;i<n;i++){const k=i/n;if(blocked(x1+(x2-x1)*k,z1+(z2-z1)*k,r))return false}return !blocked(x2,z2,r)}
-function navRemove(agent,q){const i=agent.navSamples.indexOf(q);if(i>=0)agent.navSamples.splice(i,1);agent.navUsed.add(navKey(q));if(!agent.navConsumed)agent.navConsumed=[];agent.navConsumed.push({x:q.x,z:q.z});if(q.mesh){scene.remove(q.mesh);q.mesh=null}if(agent.navChoice===q)agent.navChoice=null}
-function navGenerate(agent,target,r){
- const p=agent.root.position;
- if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
- const cam=agent.navCamera;
- cam.position.set(p.x,1.35,p.z);cam.lookAt(target.x,1.25,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- // Fill the NPC camera's whole forward view with a ground-level waypoint grid.
- // The grid is independent of obstacles; obstacle perimeter clusters are added as bonus routes below.
- const forward=new THREE.Vector3(target.x-p.x,0,target.z-p.z);
- if(forward.lengthSq()<.0001)forward.set(0,0,1);
- forward.normalize();
- const right=new THREE.Vector3(forward.z,0,-forward.x).normalize();
- const fovHalf=Math.tan(THREE.MathUtils.degToRad(cam.fov*.5));
- const gridDepths=[2.4,4,6.5,9.5,13.5,18.5,24,30];
- for(let row=0;row<gridDepths.length;row++){
-  const depth=gridDepths[row],halfWidth=depth*fovHalf*cam.aspect*.86;
-  for(let col=0;col<9;col++){
-   const lateral=((col/8)*2-1)*halfWidth;
-   const x=p.x+forward.x*depth+right.x*lateral;
-   const z=p.z+forward.z*depth+right.z*lateral;
-   const projected=new THREE.Vector3(x,1.25,z).project(cam);
-   if(projected.z<=-.98||projected.z>=1||projected.x<-.98||projected.x>.98||projected.y<-.98||projected.y>.98||blocked(x,z,r))continue;
-   const q={x,z,clusterId:"camera-grid:"+row+":"+col};
-   const key=navKey(q);
-   if(agent.navSamples.some(v=>navKey(v)===key)||(agent.navConsumed||[]).some(v=>navKey(v)===key))continue;
-   navGlobalUsed.add(navGlobalKey(x,z));
-   q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(x,.22,z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
-  }
- }
- for(const b of obstacles){
-  const corners=[];
-  for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));
-  const visible=corners.filter(v=>v.z>-.98&&v.z<1&&v.x>-1.08&&v.x<1.08&&v.y>-1.08&&v.y<1.08);
-  if(!visible.length)continue;
-  // Every obstacle visible anywhere inside this NPC's own camera receives a surrounding sample ring.
-  const mx=(b.minX+b.maxX)/2,mz=(b.minZ+b.maxZ)/2;
-  const ox=(b.maxX-b.minX)/2+r+.48,oz=(b.maxZ-b.minZ)/2+r+.48;
-  const perimeter=4*(ox+oz),clusterCount=20,slot=(Number.isFinite(agent.navSlot)?agent.navSlot:0);
-  // Twenty separate clusters are distributed evenly around the visible obstacle perimeter.
-  for(let c=0;c<clusterCount;c++){
-   const d=(perimeter*(c/clusterCount+slot/32))%perimeter;
-   let ax,az,tx,tz;
-   if(d<2*ox){ax=mx-ox+d;az=mz-oz;tx=1;tz=0}
-   else if(d<2*ox+2*oz){const v=d-2*ox;ax=mx+ox;az=mz-oz+v;tx=0;tz=1}
-   else if(d<4*ox+2*oz){const v=d-(2*ox+2*oz);ax=mx+ox-v;az=mz+oz;tx=-1;tz=0}
-   else{const v=d-(4*ox+2*oz);ax=mx-ox;az=mz+oz-v;tx=0;tz=-1}
-   const count=3;
-   for(let j=0;j<count;j++){
-    const along=(j-(count-1)/2)*.24;
-    const radial=(j%2===0?-.16:.16);
-    const nx=tz,nz=-tx;
-    const x=ax+tx*along+nx*radial,z=az+tz*along+nz*radial;
-    const q={x,z,clusterId:navGlobalKey(mx,mz)+":"+c};
-    const key=navKey(q);
-    if(agent.navSamples.some(v=>navKey(v)===key)||(agent.navConsumed||[]).some(v=>navKey(v)===key)||blocked(x,z,r))continue;
-    navGlobalUsed.add(navGlobalKey(x,z));
-    q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(x,.22,z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
-   }
-  }
- }
- const gx=target.x,gz=target.z,goalKey=navKey({x:gx,z:gz});
- if(Math.hypot(gx-p.x,gz-p.z)>1.2&&!blocked(gx,gz,r)&&navClear(p.x,p.z,gx,gz,r)&&!agent.navSamples.some(v=>navKey(v)===goalKey)&&!(agent.navConsumed||[]).some(v=>Math.hypot(v.x-gx,v.z-gz)<.8)){
-  const q={x:gx,z:gz,clusterId:"target"};q.mesh=new THREE.Mesh(navSampleGeo,navSampleMat);q.mesh.position.set(q.x,.22,q.z);q.mesh.renderOrder=999;scene.add(q.mesh);agent.navSamples.push(q);
- }
-}
-function navStartFreshBatch(agent,target,r){
- for(const v of (agent.navSamples||[]))if(v.mesh)scene.remove(v.mesh);
- agent.navSamples=[];
- agent.navChoice=null;
- agent.navRejected=new Set();
- agent.navUsed=new Set();
- agent.navConsumed=[];
- agent.navPreferNearest=true;
- agent.navStuckAt=0;
- agent.navProgressPos={x:agent.root.position.x,z:agent.root.position.z};
- agent.navProgressAt=elapsed;
- navGenerate(agent,target,r);
- agent.navScanAt=elapsed+.65;
- agent.navFreshBatchAt=elapsed;
-}
-function updateSampleNavigation(agent,target,dt,r,speed){
- if(!agent.navSamples)agent.navSamples=[];
- if(!agent.navUsed)agent.navUsed=new Set();
- if(!agent.navRejected)agent.navRejected=new Set();
- const p=agent.root.position;
- if(!agent.navProgressPos){agent.navProgressPos={x:p.x,z:p.z};agent.navProgressAt=elapsed}
- const progress=Math.hypot(p.x-agent.navProgressPos.x,p.z-agent.navProgressPos.z);
- if(progress>.10){agent.navProgressPos.x=p.x;agent.navProgressPos.z=p.z;agent.navProgressAt=elapsed}
- if(agent.navSamples.length===0&&(!agent.navScanAt||elapsed>=agent.navScanAt)){
-  agent.navChoice=null;agent.navUsed.clear();agent.navRejected.clear();agent.navConsumed=[];navGenerate(agent,target,r);agent.navScanAt=elapsed+.65;
- }
- for(let i=agent.navSamples.length-1;i>=0;i--){
-  const v=agent.navSamples[i];
-  if(Math.hypot(v.x-p.x,v.z-p.z)<.82||blocked(v.x,v.z,r))navRemove(agent,v);
- }
- let q=agent.navChoice;
- if(q&&(!agent.navSamples.includes(q)||!navClear(p.x,p.z,q.x,q.z,r)))q=null;
- // If movement has stalled for over one second, reject the current waypoint and try another point in its obstacle cluster.
- if(q&&elapsed-(agent.navProgressAt||elapsed)>.35){
-  navStartFreshBatch(agent,target,r);
-  q=null;
- }
- if(agent.navStuckAt&&elapsed-agent.navStuckAt>.35){
-  navStartFreshBatch(agent,target,r);
-  agent.navStuckAt=0;
- }
- const chooseAlternate=()=>{
-  let best=null,bestScore=Infinity;
-  for(const v of agent.navSamples){
-   if(agent.navRejected.has(navKey(v))||!navClear(p.x,p.z,v.x,v.z,r))continue;
-   const distance=Math.hypot(v.x-p.x,v.z-p.z),remaining=Math.hypot(target.x-v.x,target.z-v.z);
-   const score=agent.navPreferNearest?distance:distance+remaining*.32;
-   if(score<bestScore){bestScore=score;best=v}
-  }
-  return best;
- };
- if(!q){q=chooseAlternate();if(q&&agent.navPreferNearest)agent.navPreferNearest=false}
- if(!q&&agent.navSamples.length&&agent.navRejected.size>=agent.navSamples.length){
-  // Every current option has failed: rescan from the NPC's new position and form a fresh cluster.
-  for(const v of agent.navSamples)if(v.mesh)scene.remove(v.mesh);
-  agent.navSamples.length=0;agent.navChoice=null;agent.navRejected.clear();
-  navGenerate(agent,target,r);agent.navRetryAt=elapsed+.3;q=chooseAlternate();
- }
- agent.navChoice=q;
- if(q&&Math.hypot(q.x-p.x,q.z-p.z)<.82){
-  navRemove(agent,q);agent.navRejected.clear();q=chooseAlternate();agent.navChoice=q;
- }
- if(!q)return false;
- const goal=q,dx=goal.x-p.x,dz=goal.z-p.z,d=Math.hypot(dx,dz);
- if(d<.001)return false;
- const step=Math.min(speed*dt,d),parts=Math.max(1,Math.ceil(step/.12)),sx=dx/d*step/parts,sz=dz/d*step/parts;
- const startX=p.x,startZ=p.z;
- let hitBlocked=false;
- for(let i=0;i<parts;i++){
-  const nx=p.x+sx,nz=p.z+sz;
-  if(!blocked(nx,nz,r)){p.x=nx;p.z=nz;continue}
-  const before=Math.hypot(goal.x-p.x,goal.z-p.z);let moved=false;
-  if(!blocked(nx,p.z,r)){p.x=nx;moved=true}
-  if(!blocked(p.x,nz,r)){p.z=nz;moved=true}
-  if(!moved){hitBlocked=true;break}
-  if(Math.hypot(goal.x-p.x,goal.z-p.z)>=before-.0001){hitBlocked=true;break}
- }
- const actualMove=Math.hypot(p.x-startX,p.z-startZ);
- if(hitBlocked&&actualMove<.025){
-  agent.navRejected.add(navKey(goal));
-  agent.navChoice=null;
-  agent.navProgressAt=elapsed;
-  agent.navProgressPos.x=p.x;agent.navProgressPos.z=p.z;
-  agent.navStuckAt=elapsed;
-  return false;
- }
- agent.root.rotation.y=Math.atan2(dx,dz);
- return actualMove>.001; 
 }
 function survivorScreenBlocked(agent,target,r){
  const p=agent.root.position;
@@ -318,16 +142,16 @@ function findSafeNpcSpawn(x,z,r=.4,reserved=[]){for(let ring=0;ring<=12;ring++){
 function makeFallback(color){const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),new THREE.MeshLambertMaterial({color}));body.position.y=.9;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.3,10,8),new THREE.MeshLambertMaterial({color:0xe2bda1}));head.position.y=1.7;g.add(head);return g}
 const loader=new GLTFLoader(),assets={circle:'fundamental_paper_education_-_miss_circles.glb',thavel:'fundamental_paper_education_-_miss_thavel.glb',bloomie:'fundamental_paper_education_-_miss_bloomie.glb'};
 function teacherAnim(t,kind){if(!t?.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(c=>patterns.some(p=>c.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip}
-function addTeacher(id,x,z,color){const root=makeFallback(color);root.position.set(x,0,z);scene.add(root);const a={id,root,home:new THREE.Vector3(x,0,z),speed:3.2,anim:null,mixer:null,clips:[],target:null,attack:0,active:null,animState:'idle',navSamples:[],navUsed:new Set(),navScanAt:0,navChoice:null,navSlot:({circle:0,thavel:1,bloomie:2}[id]??0)};actors.push(a);loader.load(assets[id],g=>{const model=g.scene;model.scale.setScalar(.95);model.position.set(0,0,0);root.clear();root.add(model);a.mixer=g.animations.length?new THREE.AnimationMixer(model):null;a.clips=g.animations;teacherAnim(a,'idle');},undefined,()=>{});}
+function addTeacher(id,x,z,color){const root=makeFallback(color);root.position.set(x,0,z);scene.add(root);const a={id,root,home:new THREE.Vector3(x,0,z),speed:3.2,anim:null,mixer:null,clips:[],target:null,attack:0,active:null,animState:'idle',navSamples:[]};actors.push(a);loader.load(assets[id],g=>{const model=g.scene;model.scale.setScalar(.95);model.position.set(0,0,0);root.clear();root.add(model);a.mixer=g.animations.length?new THREE.AnimationMixer(model):null;a.clips=g.animations;teacherAnim(a,'idle');},undefined,()=>{});}
 addTeacher('circle',-36,-35,0xd6a52a);addTeacher('thavel',36,-35,0x52a9ce);addTeacher('bloomie',0,-40,0xd77cae);
 function addPickup(x,z){const g=new THREE.Group();const sheet=new THREE.Mesh(new THREE.BoxGeometry(.55,.035,.4),mats.paper);sheet.rotation.y=Math.random()*3;g.add(sheet);g.position.set(x,.12,z);scene.add(g);pickups.push(g)}
 for(const p of [[-40,5],[-32,8],[-20,34],[-8,-30],[8,32],[20,8],[32,12],[40,-8],[-40,-8],[-16,0],[16,-2],[0,40]])addPickup(...p);
 function navTargetSampleDistance(agent,pos){return agent.root.position.distanceToSquared(pos)}
 function survivorTarget(s){let best=null,score=Infinity;for(const p of pickups){if(s.navVisited&&s.navVisited.has(p))continue;const d=s.root.position.distanceToSquared(p.position);if(d<score){score=d;best=p}}return best}
 function collectSurvivorPickup(p){const i=pickups.indexOf(p);if(i<0)return false;scene.remove(p);pickups.splice(i,1);for(const s of survivors)s.navVisited?.add(p);return true}
-const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),next:0,phase:Math.random()*6,walk:0,navSamples:[],navUsed:new Set(),navVisited:new Set(),navScanAt:0,navChoice:null,navSlot:i+3,health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
+const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
 function targetFor(t){let best={kind:'player',root:player,pos:player.pos},score=t.root.position.distanceToSquared(player.pos);for(const s of survivors){if(s.respawnAt)continue;const d=t.root.position.distanceToSquared(s.root.position);if(d<score){score=d;best={kind:'survivor',root:s,pos:s.root.position}}}return best}
-function clearAgentSamples(a){for(const q of a.navSamples||[])if(q.mesh)scene.remove(q.mesh);a.navSamples.length=0;a.navChoice=null;a.navScanAt=0;a.navRejected?.clear()}
+function clearAgentSamples(a){}
 function respawnPlayer(){const spawn=findSafeNpcSpawn(0,22,.42,survivors.map(s=>s.root.position));player.pos.copy(spawn);hp=100;playerRespawnAt=0;lastHit=elapsed;document.querySelector('#status').textContent='You are back in the school!';document.querySelector('#hp').textContent='100';yaw=0;pitch=0}
 function respawnSurvivor(s){const reserved=[player.pos,...survivors.filter(v=>v!==s&&!v.respawnAt).map(v=>v.root.position),...actors.map(t=>t.root.position)];const spawn=findSafeNpcSpawn((Math.random()-.5)*30,30+Math.random()*24,.4,reserved);s.root.position.copy(spawn);s.health=40;s.respawnAt=0;s.respawnCount++;s.navVisited.clear();clearAgentSamples(s);s.walk=0;for(const limb of [...s.arms,...s.legs])limb.rotation.set(0,0,0)}
 function steerActor(t,dt){const p=t.root.position,night=phase>150,chosen=night?targetFor(t):null,target=night?chosen.pos:t.home,distance=p.distanceTo(target);const state=night?(distance<1.65?'attack':distance<17?'run':'walk'):(distance<.8?'idle':'walk');if(state!==t.animState){t.animState=state;teacherAnim(t,state)}if(distance>.8)cameraSteerMove(t,target,dt,.52,t.speed);if(night&&distance<1.65&&elapsed-t.attack>1.1){t.attack=elapsed;if(chosen.kind==='player'){hp=Math.max(0,hp-18);document.querySelector('#status').textContent='A teacher caught you!';if(hp<=0&&!playerRespawnAt){playerRespawnAt=elapsed+2;document.querySelector('#status').textContent='You were caught — respawning...';document.exitPointerLock?.()}}else{chosen.root.health=Math.max(0,chosen.root.health-20);if(chosen.root.health<=0&&!chosen.root.respawnAt){chosen.root.respawnAt=elapsed+2;clearAgentSamples(chosen.root);chosen.root.root.visible=false}}}}
@@ -339,7 +163,7 @@ function update(dt){if(!started||dead)return;elapsed+=dt;if(playerRespawnAt&&ela
 function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastHit=-10;playerRespawnAt=0;player.pos.set(0,0,22);yaw=0;pitch=0;document.querySelector('#hp').textContent='100';document.querySelector('#paper').textContent='0';document.querySelector('#status').textContent='';document.querySelector('#overlay').style.display='none';for(let i=0;i<pickups.length;i++)scene.remove(pickups[i]);pickups.length=0;for(const p of [[-40,5],[-32,8],[-20,34],[-8,-30],[8,32],[20,8],[32,12],[40,-8],[-40,-8],[-16,0],[16,-2],[0,40]])addPickup(...p);actors.forEach((t,i)=>t.root.position.set([-36,36,0][i],0,-35));const reserved=[];survivors.forEach((s,i)=>{const spawn=findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,reserved);s.root.position.copy(spawn);s.root.visible=true;s.health=40;s.respawnAt=0;s.navVisited.clear();clearAgentSamples(s);reserved.push(spawn)});renderer.domElement.requestPointerLock?.()}
 document.querySelector('#start').addEventListener('click',reset);
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){window.showNavGizmos=!window.showNavGizmos;scene.traverse(o=>{if(o.geometry===navSampleGeo)o.visible=window.showNavGizmos});fpeObjectGizmos.toggle()}if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
 addEventListener('keyup',e=>keys[e.code]=false);
 addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});

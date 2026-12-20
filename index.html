@@ -186,15 +186,26 @@ function fpeBlueTriangleAt(x,z,nav){
 }
 function fpeBlueNearestTriangle(x,z,nav){let best=-1,d2=Infinity;for(const n of nav.nodes){const d=(n.x-x)**2+(n.z-z)**2;if(d<d2){d2=d;best=n.id}}return best}
 const fpeFixedRayAnchors=new WeakMap();
+const fpeObjectRaycaster=new THREE.Raycaster(),fpeObjectRayBox=new THREE.Box3(),fpeObjectRayNpc=new THREE.Vector3(),fpeObjectRayOrigin=new THREE.Vector3(),fpeObjectRayDir=new THREE.Vector3(),fpeObjectRaySum=new THREE.Vector3();
+function fpeObjectRaySteer(position,target,meshes,range=14){
+ const desired=new THREE.Vector3(target.x-position.x,0,target.z-position.z);if(desired.lengthSq()<1e-7)return desired;desired.normalize();fpeObjectRayNpc.set(position.x,position.y+.85,position.z);
+ const nearby=[];for(const mesh of meshes){if(!mesh?.geometry||!mesh.visible)continue;mesh.updateWorldMatrix(true,false);const box=fpeObjectRayBox.setFromObject(mesh),center=box.getCenter(new THREE.Vector3()),d=center.distanceTo(fpeObjectRayNpc);if(d>.05&&d<range)nearby.push({mesh,d})}
+ nearby.sort((a,b)=>a.d-b.d);fpeObjectRaySum.set(0,0,0);let clear=0;
+ for(const item of nearby.slice(0,32)){const box=fpeObjectRayBox.setFromObject(item.mesh);box.clampPoint(fpeObjectRayNpc,fpeObjectRayOrigin);
+  if(fpeObjectRayOrigin.distanceToSquared(fpeObjectRayNpc)<.0004){const center=box.getCenter(new THREE.Vector3()),dir=fpeObjectRayNpc.clone().sub(center).normalize(),size=box.getSize(new THREE.Vector3());if(dir.lengthSq()<.5)continue;fpeObjectRayOrigin.copy(center).addScaledVector(dir,Math.max(size.x,size.y,size.z)*.5)}
+  fpeObjectRayDir.subVectors(fpeObjectRayNpc,fpeObjectRayOrigin);const d=fpeObjectRayDir.length();if(d<.08)continue;fpeObjectRayDir.multiplyScalar(1/d);
+  fpeObjectRaycaster.set(fpeObjectRayOrigin,fpeObjectRayDir);fpeObjectRaycaster.near=.015;fpeObjectRaycaster.far=d-.04;
+  if(fpeObjectRaycaster.intersectObjects(nearby.map(v=>v.mesh),false).some(h=>h.object!==item.mesh))continue;
+  fpeObjectRaySum.addScaledVector(fpeObjectRayDir,1/(1+item.d*.1));clear++;
+ }
+ if(clear)desired.addScaledVector(fpeObjectRaySum.normalize(),.85).normalize();return desired;
+}
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
  const fx=dx/dist,fz=dz/dist,lx=-fz,lz=fx,nearby=[];
  for(const b of obstacles){const cx=Math.max(b.minX,Math.min(p.x,b.maxX)),cz=Math.max(b.minZ,Math.min(p.z,b.maxZ)),d=Math.hypot(cx-p.x,cz-p.z);if(d>8)continue;const ox=(b.minX+b.maxX)*.5-p.x,oz=(b.minZ+b.maxZ)*.5-p.z,forward=ox*fx+oz*fz,side=ox*lx+oz*lz;if(forward>=-1.25)nearby.push({b,d,side})}
- let left=null,right=null;for(const q of nearby){if(q.side>0&&(!left||q.d<left.d))left=q;else if(q.side<0&&(!right||q.d<right.d))right=q}
- let vx=fx,vz=fz,mode='MIDPOINT_CHASE';
- if(left&&right){const pt=q=>{const b=q.b,e=r+.62;return {x:Math.max(b.minX-e,Math.min(p.x,b.maxX+e)),z:Math.max(b.minZ-e,Math.min(p.z,b.maxZ+e))}},a=pt(left),b=pt(right),offset=((a.x+b.x)*.5-p.x)*lx+((a.z+b.z)*.5-p.z)*lz,c=Math.max(-.85,Math.min(.85,offset*.85));vx+=lx*c;vz+=lz*c;mode='MIDPOINT_CORRIDOR'}
- else{const q=left||right;if(q&&q.d<5.5){const sign=left?-1:1,c=Math.pow(Math.max(0,1-q.d/5.5),2)*.95;vx+=lx*sign*c;vz+=lz*sign*c;mode='MIDPOINT_ONE_SIDE'}}
+ const guided=fpeObjectRaySteer(p,target,navObstacleMeshes);let vx=guided.x,vz=guided.z,mode='OBJECT_TO_NPC_CLEAR_RAYS';
  const n=Math.hypot(vx,vz)||1;vx/=n;vz/=n;const step=Math.min(speed*fd,dist),mx=vx*step,mz=vz*step,ox=p.x,oz=p.z;
  if(!blocked(p.x+mx,p.z+mz,r+.04)){p.x+=mx;p.z+=mz}else{if(!blocked(p.x+mx,p.z,r+.04))p.x+=mx;if(!blocked(p.x,p.z+mz,r+.04))p.z+=mz}
  const moved=Math.hypot(p.x-ox,p.z-oz);if(moved>.0001){agent.root.rotation.y=Math.atan2(p.x-ox,p.z-oz);agent.navSteeringMode=mode;return true}agent.navSteeringMode='MIDPOINT_BLOCKED';return false;

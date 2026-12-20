@@ -29,13 +29,21 @@ function addChunk(cx,cz){
  for(const side of [-1,1]){add(x0+side*12,1.5,z0-7,.25,3,10);add(x0+side*12,1.5,z0+7,.25,3,10);add(x0-7,1.5,z0+side*12,10,3,.25);add(x0+7,1.5,z0+side*12,10,3,.25)}
  const seed=Math.abs((cx*73856093)^(cz*19349663));
  for(let n=0;n<6;n++){const dx=(seed+n*17)%17-8,dz=(seed+n*29)%17-8;if(Math.abs(dx)<3||Math.abs(dz)<3)continue;add(x0+dx,.55,z0+dz,1.7,.9,1.2,mats.desk)}
- chunkRecords.set(key,{meshes,bounds,cx,cz});
+ const record={meshes,bounds,cx,cz,pickups:[]};chunkRecords.set(key,record);
+ // Every generated school chunk automatically receives two reachable paper collectibles.
+ let made=0;
+ for(let attempt=0;attempt<36&&made<2;attempt++){
+  const px=x0+(fpePerlinHash(cx*31+attempt,cz*17-attempt,seed)*14-7);
+  const pz=z0+(fpePerlinHash(cx*13-attempt,cz*29+attempt,seed+7)*14-7);
+  if(blocked(px,pz,.48))continue;
+  const pickup=addPickup(px,pz);pickup.userData.chunkKey=key;record.pickups.push(pickup);made++;
+ }
 }
 function updateChunks(){
  const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;
  if(key!==lastChunkCenter){lastChunkCenter=key;for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)if(!chunkRecords.has(x+','+z)&&!chunkQueue.some(q=>q[0]===x&&q[1]===z))chunkQueue.push([x,z])}
  if(chunkQueue.length)addChunk(...chunkQueue.shift());
- for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}chunkRecords.delete(key)}}
+ for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}for(const p of rec.pickups||[]){scene.remove(p);const pi=pickups.indexOf(p);if(pi>=0)pickups.splice(pi,1)}chunkRecords.delete(key)}}
 }
 // Ensure the spawn tile exists before the first rendered frame.
 addChunk(0,1);
@@ -156,8 +164,7 @@ const loader=new GLTFLoader(),assets={circle:'fundamental_paper_education_-_miss
 function teacherAnim(t,kind){if(!t?.mixer||!t.clips?.length)return;const patterns=kind==='attack'?['attack','hit','slap']:kind==='run'?['run','sprint']:kind==='walk'?['walk','move']:['idle','stand'];let clip=t.clips.find(c=>patterns.some(p=>c.name.toLowerCase().includes(p)));if(!clip)clip=t.clips[0];if(t.active===clip)return;t.mixer.stopAllAction();const action=t.mixer.clipAction(clip);action.reset().fadeIn(.18).play();t.active=clip}
 function addTeacher(id,x,z,color){const root=makeFallback(color);root.position.set(x,0,z);scene.add(root);const a={id,root,home:new THREE.Vector3(x,0,z),speed:3.2,anim:null,mixer:null,clips:[],target:null,attack:0,active:null,animState:'idle',navSamples:[]};actors.push(a);loader.load(assets[id],g=>{const model=g.scene;model.scale.setScalar(.95);model.position.set(0,0,0);root.clear();root.add(model);a.mixer=g.animations.length?new THREE.AnimationMixer(model):null;a.clips=g.animations;teacherAnim(a,'idle');},undefined,()=>{});}
 addTeacher('circle',-36,-35,0xd6a52a);addTeacher('thavel',36,-35,0x52a9ce);addTeacher('bloomie',0,-40,0xd77cae);
-function addPickup(x,z){const g=new THREE.Group();const sheet=new THREE.Mesh(new THREE.BoxGeometry(.55,.035,.4),mats.paper);sheet.rotation.y=Math.random()*3;g.add(sheet);g.position.set(x,.12,z);scene.add(g);pickups.push(g)}
-for(const p of [[-40,5],[-32,8],[-20,34],[-8,-30],[8,32],[20,8],[32,12],[40,-8],[-40,-8],[-16,0],[16,-2],[0,40]])addPickup(...p);
+function addPickup(x,z){const g=new THREE.Group();const sheet=new THREE.Mesh(new THREE.BoxGeometry(.55,.035,.4),mats.paper);sheet.rotation.y=Math.random()*3;g.add(sheet);g.position.set(x,.12,z);scene.add(g);pickups.push(g);return g}
 function navTargetSampleDistance(agent,pos){return agent.root.position.distanceToSquared(pos)}
 function survivorTarget(s){let best=null,score=Infinity;for(const p of pickups){if(s.navVisited&&s.navVisited.has(p))continue;const d=s.root.position.distanceToSquared(p.position);if(d<score){score=d;best=p}}return best}
 function collectSurvivorPickup(p){const i=pickups.indexOf(p);if(i<0)return false;scene.remove(p);pickups.splice(i,1);for(const s of survivors)s.navVisited?.add(p);return true}
@@ -172,7 +179,7 @@ function update(dt){if(!started||dead)return;elapsed+=dt;if(playerRespawnAt&&ela
  for(let i=pickups.length-1;i>=0;i--){const p=pickups[i];p.rotation.y+=dt;if(p.position.distanceTo(player.pos)<1.35){scene.remove(p);pickups.splice(i,1);papers++;document.querySelector('#paper').textContent=papers;if(papers>=12){document.querySelector('#status').textContent='All papers collected! You survived the school.';dead=true;document.exitPointerLock?.()}}}
  document.querySelector('#hp').textContent=hp;document.querySelector('#clock').textContent=night?'NIGHT':'DAY';
 }
-function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastHit=-10;playerRespawnAt=0;player.pos.set(0,0,22);yaw=0;pitch=0;document.querySelector('#hp').textContent='100';document.querySelector('#paper').textContent='0';document.querySelector('#status').textContent='';document.querySelector('#overlay').style.display='none';for(let i=0;i<pickups.length;i++)scene.remove(pickups[i]);pickups.length=0;for(const p of [[-40,5],[-32,8],[-20,34],[-8,-30],[8,32],[20,8],[32,12],[40,-8],[-40,-8],[-16,0],[16,-2],[0,40]])addPickup(...p);actors.forEach((t,i)=>t.root.position.set([-36,36,0][i],0,-35));const reserved=[];survivors.forEach((s,i)=>{const spawn=findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,reserved);s.root.position.copy(spawn);s.root.visible=true;s.health=40;s.respawnAt=0;s.navVisited.clear();clearAgentSamples(s);reserved.push(spawn)});renderer.domElement.requestPointerLock?.()}
+function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastHit=-10;playerRespawnAt=0;player.pos.set(0,0,22);yaw=0;pitch=0;document.querySelector('#hp').textContent='100';document.querySelector('#paper').textContent='0';document.querySelector('#status').textContent='';document.querySelector('#overlay').style.display='none';for(let i=0;i<pickups.length;i++)scene.remove(pickups[i]);pickups.length=0;for(const rec of chunkRecords.values()){rec.pickups=[];let made=0;for(let attempt=0;attempt<36&&made<2;attempt++){const seed=Math.abs((rec.cx*73856093)^(rec.cz*19349663)),px=rec.cx*CHUNK+(fpePerlinHash(rec.cx*31+attempt,rec.cz*17-attempt,seed)*14-7),pz=rec.cz*CHUNK+(fpePerlinHash(rec.cx*13-attempt,rec.cz*29+attempt,seed+7)*14-7);if(blocked(px,pz,.48))continue;const pickup=addPickup(px,pz);pickup.userData.chunkKey=rec.cx+','+rec.cz;rec.pickups.push(pickup);made++}}actors.forEach((t,i)=>t.root.position.set([-36,36,0][i],0,-35));const reserved=[];survivors.forEach((s,i)=>{const spawn=findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,reserved);s.root.position.copy(spawn);s.root.visible=true;s.health=40;s.respawnAt=0;s.navVisited.clear();clearAgentSamples(s);reserved.push(spawn)});renderer.domElement.requestPointerLock?.()}
 document.querySelector('#start').addEventListener('click',reset);
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});
 addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});

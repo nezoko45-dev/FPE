@@ -201,21 +201,9 @@ function createObjectRayGizmos(parent,maxRays=40){
 }
 const fpeObjectGizmos=createObjectRayGizmos(scene);
 const fpeObjectRaycaster=new THREE.Raycaster(),fpeObjectRayBox=new THREE.Box3(),fpeObjectRayNpc=new THREE.Vector3(),fpeObjectRayOrigin=new THREE.Vector3(),fpeObjectRayDir=new THREE.Vector3(),fpeObjectRaySum=new THREE.Vector3();
-function fpeObjectRaySteer(position,target,meshes,range=14){
- const desired=new THREE.Vector3(target.x-position.x,0,target.z-position.z);if(desired.lengthSq()<1e-7)return desired;desired.normalize();fpeObjectRayNpc.set(position.x,position.y+.85,position.z);
- const nearby=[];for(const mesh of meshes){if(!mesh?.geometry||!mesh.visible)continue;mesh.updateWorldMatrix(true,false);const box=fpeObjectRayBox.setFromObject(mesh),center=box.getCenter(new THREE.Vector3()),d=center.distanceTo(fpeObjectRayNpc);if(d>.05&&d<range)nearby.push({mesh,d})}
- nearby.sort((a,b)=>a.d-b.d);fpeObjectRaySum.set(0,0,0);let clear=0;
- fpeObjectGizmos.begin();
- for(const item of nearby.slice(0,32)){const box=fpeObjectRayBox.setFromObject(item.mesh);box.clampPoint(fpeObjectRayNpc,fpeObjectRayOrigin);
-  if(fpeObjectRayOrigin.distanceToSquared(fpeObjectRayNpc)<.0004){const center=box.getCenter(new THREE.Vector3()),dir=fpeObjectRayNpc.clone().sub(center).normalize(),size=box.getSize(new THREE.Vector3());if(dir.lengthSq()<.5)continue;fpeObjectRayOrigin.copy(center).addScaledVector(dir,Math.max(size.x,size.y,size.z)*.5)}
-  fpeObjectRayDir.subVectors(fpeObjectRayNpc,fpeObjectRayOrigin);const d=fpeObjectRayDir.length();if(d<.08)continue;fpeObjectRayDir.multiplyScalar(1/d);
-  fpeObjectRaycaster.set(fpeObjectRayOrigin,fpeObjectRayDir);fpeObjectRaycaster.near=.015;fpeObjectRaycaster.far=d-.04;
-  const rayClear=!fpeObjectRaycaster.intersectObjects(nearby.map(v=>v.mesh),false).some(h=>h.object!==item.mesh);fpeObjectGizmos.add(fpeObjectRayOrigin,fpeObjectRayNpc,rayClear);if(!rayClear)continue;
-  fpeObjectRaySum.addScaledVector(fpeObjectRayDir,1/(1+item.d*.1));clear++;
- }
- fpeObjectGizmos.end();
- if(clear)desired.addScaledVector(fpeObjectRaySum.normalize(),.85).normalize();return desired;
-}
+function fpePerlinHash(ix,iz,seed){let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;}
+function fpePerlinNoise(x,z,seed){const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,fade=t=>t*t*t*(t*(t*6-15)+10),grad=(gx,gz,dx,dz)=>{const h=fpePerlinHash(gx,gz,seed)*8|0,dirs=[[1,0],[-1,0],[0,1],[0,-1],[.707,.707],[-.707,.707],[.707,-.707],[-.707,-.707]],v=dirs[h];return v[0]*dx+v[1]*dz},u=fade(fx),v=fade(fz),a=grad(ix,iz,fx,fz),b=grad(ix+1,iz,fx-1,fz),d=grad(ix,iz+1,fx,fz-1),e=grad(ix+1,iz+1,fx-1,fz-1),lerp=(a,b,t)=>a+(b-a)*t;return lerp(lerp(a,b,u),lerp(d,e,u),v)*1.65;}
+function fpeObjectRaySteer(position,target,meshes,range=14){const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz);if(dist<1e-7)return new THREE.Vector3();const fx=dx/dist,fz=dz/dist,look=Math.min(range,Math.max(3.2,dist));let nearest=Infinity;for(const b of obstacles){const x=THREE.MathUtils.clamp(position.x,b.minX,b.maxX),z=THREE.MathUtils.clamp(position.z,b.minZ,b.maxZ);nearest=Math.min(nearest,Math.hypot(position.x-x,position.z-z))}const weight=Number.isFinite(nearest)?THREE.MathUtils.clamp((6-nearest)/6,0,1)*.52:0,time=(typeof elapsed==='number'?elapsed:0)*.035,seed=551,angles=[0];for(let a=15;a<=165;a+=15)angles.push(a,-a);let best=null,bestScore=-Infinity;for(const degrees of angles){const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=fx*c-fz*s,vz=fx*s+fz*c,ex=position.x+vx*look,ez=position.z+vz*look;if(!navClear(position.x,position.z,ex,ez,.42))continue;const noise=fpePerlinNoise(ex*.17+time,ez*.17-time,seed),alignment=vx*fx+vz*fz,score=alignment*2.2+noise*weight;if(score>bestScore){bestScore=score;best={x:vx,z:vz,noise,degrees}}}if(!best)return new THREE.Vector3();position.fpeNoiseValue=best.noise;position.fpeNoiseTurn=best.degrees;return new THREE.Vector3(best.x,0,best.z);}
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;

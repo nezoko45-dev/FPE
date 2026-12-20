@@ -186,18 +186,34 @@ function fpeBlueTriangleAt(x,z,nav){
 }
 function fpeBlueNearestTriangle(x,z,nav){let best=-1,d2=Infinity;for(const n of nav.nodes){const d=(n.x-x)**2+(n.z-z)**2;if(d<d2){d2=d;best=n.id}}return best}
 const fpeFixedRayAnchors=new WeakMap();
+function createObjectRayGizmos(parent,maxRays=40){
+ const positions=new Float32Array(maxRays*6),colors=new Float32Array(maxRays*6),geometry=new THREE.BufferGeometry();
+ geometry.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
+ geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
+ const material=new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.92,depthTest:true});
+ const lines=new THREE.LineSegments(geometry,material);lines.frustumCulled=false;lines.visible=false;parent.add(lines);
+ let count=0,enabled=false;
+ return {begin(){count=0},add(a,b,clear){if(count>=maxRays)return;const i=count++*6;
+  positions[i]=a.x;positions[i+1]=a.y;positions[i+2]=a.z;positions[i+3]=b.x;positions[i+4]=b.y;positions[i+5]=b.z;
+  const r=clear?.12:1,g=clear?1:.12,bv=clear?.22:.12;
+  colors[i]=r;colors[i+1]=g;colors[i+2]=bv;colors[i+3]=r;colors[i+4]=g;colors[i+5]=bv;
+ },end(){geometry.attributes.position.needsUpdate=true;geometry.attributes.color.needsUpdate=true;geometry.setDrawRange(0,count*2)},toggle(){enabled=!enabled;lines.visible=enabled;return enabled},setVisible(v){enabled=!!v;lines.visible=enabled}};
+}
+const fpeObjectGizmos=createObjectRayGizmos(scene);
 const fpeObjectRaycaster=new THREE.Raycaster(),fpeObjectRayBox=new THREE.Box3(),fpeObjectRayNpc=new THREE.Vector3(),fpeObjectRayOrigin=new THREE.Vector3(),fpeObjectRayDir=new THREE.Vector3(),fpeObjectRaySum=new THREE.Vector3();
 function fpeObjectRaySteer(position,target,meshes,range=14){
  const desired=new THREE.Vector3(target.x-position.x,0,target.z-position.z);if(desired.lengthSq()<1e-7)return desired;desired.normalize();fpeObjectRayNpc.set(position.x,position.y+.85,position.z);
  const nearby=[];for(const mesh of meshes){if(!mesh?.geometry||!mesh.visible)continue;mesh.updateWorldMatrix(true,false);const box=fpeObjectRayBox.setFromObject(mesh),center=box.getCenter(new THREE.Vector3()),d=center.distanceTo(fpeObjectRayNpc);if(d>.05&&d<range)nearby.push({mesh,d})}
  nearby.sort((a,b)=>a.d-b.d);fpeObjectRaySum.set(0,0,0);let clear=0;
+ fpeObjectGizmos.begin();
  for(const item of nearby.slice(0,32)){const box=fpeObjectRayBox.setFromObject(item.mesh);box.clampPoint(fpeObjectRayNpc,fpeObjectRayOrigin);
   if(fpeObjectRayOrigin.distanceToSquared(fpeObjectRayNpc)<.0004){const center=box.getCenter(new THREE.Vector3()),dir=fpeObjectRayNpc.clone().sub(center).normalize(),size=box.getSize(new THREE.Vector3());if(dir.lengthSq()<.5)continue;fpeObjectRayOrigin.copy(center).addScaledVector(dir,Math.max(size.x,size.y,size.z)*.5)}
   fpeObjectRayDir.subVectors(fpeObjectRayNpc,fpeObjectRayOrigin);const d=fpeObjectRayDir.length();if(d<.08)continue;fpeObjectRayDir.multiplyScalar(1/d);
   fpeObjectRaycaster.set(fpeObjectRayOrigin,fpeObjectRayDir);fpeObjectRaycaster.near=.015;fpeObjectRaycaster.far=d-.04;
-  if(fpeObjectRaycaster.intersectObjects(nearby.map(v=>v.mesh),false).some(h=>h.object!==item.mesh))continue;
+  const rayClear=!fpeObjectRaycaster.intersectObjects(nearby.map(v=>v.mesh),false).some(h=>h.object!==item.mesh);fpeObjectGizmos.add(fpeObjectRayOrigin,fpeObjectRayNpc,rayClear);if(!rayClear)continue;
   fpeObjectRaySum.addScaledVector(fpeObjectRayDir,1/(1+item.d*.1));clear++;
  }
+ fpeObjectGizmos.end();
  if(clear)desired.addScaledVector(fpeObjectRaySum.normalize(),.85).normalize();return desired;
 }
 function cameraSteerMove(agent,target,dt,r,speed){
@@ -418,7 +434,7 @@ function update(dt){if(!started||dead)return;elapsed+=dt;if(playerRespawnAt&&ela
 function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastHit=-10;playerRespawnAt=0;player.pos.set(0,0,22);yaw=0;pitch=0;document.querySelector('#hp').textContent='100';document.querySelector('#paper').textContent='0';document.querySelector('#status').textContent='';document.querySelector('#overlay').style.display='none';for(let i=0;i<pickups.length;i++)scene.remove(pickups[i]);pickups.length=0;for(const p of [[-40,5],[-32,8],[-20,34],[-8,-30],[8,32],[20,8],[32,12],[40,-8],[-40,-8],[-16,0],[16,-2],[0,40]])addPickup(...p);actors.forEach((t,i)=>t.root.position.set([-36,36,0][i],0,-35));const reserved=[];survivors.forEach((s,i)=>{const spawn=findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,reserved);s.root.position.copy(spawn);s.root.visible=true;s.health=40;s.respawnAt=0;s.navVisited.clear();clearAgentSamples(s);reserved.push(spawn)});renderer.domElement.requestPointerLock?.()}
 document.querySelector('#start').addEventListener('click',reset);
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM'&&!e.repeat){window.showFloorMasks=!window.showFloorMasks;if(fpeJoinedFloorMask){fpeJoinedFloorMask.visible=true;fpeJoinedFloorMask.material.visible=true;fpeJoinedFloorMask.material.opacity=window.showFloorMasks?.32:0;}console.log('FPE floor masks:',window.showFloorMasks?'ON':'OFF')};if(e.code==='KeyG'&&!e.repeat){window.showNavGizmos=!window.showNavGizmos;scene.traverse(o=>{if(o.geometry===navSampleGeo)o.visible=window.showNavGizmos})}if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyM'&&!e.repeat){window.showFloorMasks=!window.showFloorMasks;if(fpeJoinedFloorMask){fpeJoinedFloorMask.visible=true;fpeJoinedFloorMask.material.visible=true;fpeJoinedFloorMask.material.opacity=window.showFloorMasks?.32:0;}console.log('FPE floor masks:',window.showFloorMasks?'ON':'OFF')};if(e.code==='KeyG'&&!e.repeat){window.showNavGizmos=!window.showNavGizmos;scene.traverse(o=>{if(o.geometry===navSampleGeo)o.visible=window.showNavGizmos});fpeObjectGizmos.toggle()}if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
 addEventListener('keyup',e=>keys[e.code]=false);
 addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});

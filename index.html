@@ -40,6 +40,16 @@ function updateChunks(){
 // Ensure the spawn tile exists before the first rendered frame.
 addChunk(0,1);
 updateChunks();
+function navClear(x1,z1,x2,z2,r=.42){
+ const dx=x2-x1,dz=z2-z1;
+ for(const b of obstacles){
+  const minX=b.minX-r,maxX=b.maxX+r,minZ=b.minZ-r,maxZ=b.maxZ+r;
+  let t0=0,t1=1;
+  const clip=(p,q)=>{if(Math.abs(p)<1e-9)return q>=0;const t=q/p;if(p<0){if(t>t1)return false;if(t>t0)t0=t}else{if(t<t0)return false;if(t<t1)t1=t}return true};
+  if(clip(-dx,x1-minX)&&clip(dx,maxX-x1)&&clip(-dz,z1-minZ)&&clip(dz,maxZ-z1))return false;
+ }
+ return true;
+}
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 

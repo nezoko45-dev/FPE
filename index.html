@@ -168,15 +168,47 @@ function opticalFlowDesiredYaw(actor,target,dt){
 }
 
 function fpeObjectRaySteer(position,target,meshes,range=14){const dx=target.x-position.x,dz=target.z-position.z,dist=Math.hypot(dx,dz);if(dist<1e-7)return new THREE.Vector3();const fx=dx/dist,fz=dz/dist,look=Math.min(range,Math.max(3.2,dist));let nearest=Infinity;for(const b of obstacles){const x=THREE.MathUtils.clamp(position.x,b.minX,b.maxX),z=THREE.MathUtils.clamp(position.z,b.minZ,b.maxZ);nearest=Math.min(nearest,Math.hypot(position.x-x,position.z-z))}const weight=Number.isFinite(nearest)?THREE.MathUtils.clamp((6-nearest)/6,0,1)*.52:0,time=(typeof elapsed==='number'?elapsed:0)*.035,seed=551,angles=[0];for(let a=15;a<=165;a+=15)angles.push(a,-a);let best=null,bestScore=-Infinity;for(const degrees of angles){const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a),vx=fx*c-fz*s,vz=fx*s+fz*c,ex=position.x+vx*look,ez=position.z+vz*look;if(!navClear(position.x,position.z,ex,ez,.42))continue;const noise=fpePerlinNoise(ex*.17+time,ez*.17-time,seed),alignment=vx*fx+vz*fz,score=alignment*2.2+noise*weight;if(score>bestScore){bestScore=score;best={x:vx,z:vz,noise,degrees}}}if(!best)return new THREE.Vector3();position.fpeNoiseValue=best.noise;position.fpeNoiseTurn=best.degrees;return new THREE.Vector3(best.x,0,best.z);}
+function fpeTargetVectorAt(x,z,target){
+ const dx=target.x-x,dz=target.z-z,len=Math.hypot(dx,dz)||1,fx=dx/len,fz=dz/len;let vx=fx*2.4,vz=fz*2.4;
+ for(const b of obstacles){
+  const qx=THREE.MathUtils.clamp(x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(z,b.minZ,b.maxZ),ox=x-qx,oz=z-qz,d=Math.hypot(ox,oz);
+  if(d>6)continue;
+  let nx,nz;if(d>.001){nx=ox/d;nz=oz/d}else{const sides=[{d:x-b.minX,x:-1,z:0},{d:b.maxX-x,x:1,z:0},{d:z-b.minZ,x:0,z:-1},{d:b.maxZ-z,x:0,z:1}].sort((a,b)=>a.d-b.d);nx=sides[0].x;nz=sides[0].z}
+  const w=THREE.MathUtils.clamp((6-d)/6,0,1),tx=-nz,tz=nx,side=(tx*fx+tz*fz)>=0?1:-1;
+  vx+=nx*w*2.5+tx*side*w*1.3;vz+=nz*w*2.5+tz*side*w*1.3;
+ }
+ const n=Math.hypot(vx,vz)||1;return {x:vx/n,z:vz/n};
+}
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
- const fx=dx/dist,fz=dz/dist,lx=-fz,lz=fx,nearby=[];
- for(const b of obstacles){const cx=Math.max(b.minX,Math.min(p.x,b.maxX)),cz=Math.max(b.minZ,Math.min(p.z,b.maxZ)),d=Math.hypot(cx-p.x,cz-p.z);if(d>8)continue;const ox=(b.minX+b.maxX)*.5-p.x,oz=(b.minZ+b.maxZ)*.5-p.z,forward=ox*fx+oz*fz,side=ox*lx+oz*lz;if(forward>=-1.25)nearby.push({b,d,side})}
- const guided=fpeObjectRaySteer(p,target,navObstacleMeshes);const flowYaw=opticalFlowDesiredYaw(agent.root,target,dt);let chosen=guided,mode='OPTICAL_FLOW_STEERING';if(Number.isFinite(flowYaw)){const fx=Math.sin(flowYaw),fz=Math.cos(flowYaw),look=Math.min(3.2,dist);if(navClear(p.x,p.z,p.x+fx*look,p.z+fz*look,r+.04))chosen.set(fx,0,fz);else mode='OBJECT_TO_NPC_CLEAR_RAYS'}else mode='OBJECT_TO_NPC_CLEAR_RAYS';let vx=chosen.x,vz=chosen.z;
- const n=Math.hypot(vx,vz)||1;vx/=n;vz/=n;const step=Math.min(speed*fd,dist),mx=vx*step,mz=vz*step,ox=p.x,oz=p.z;
- if(!blocked(p.x+mx,p.z+mz,r+.04)){p.x+=mx;p.z+=mz}else{if(!blocked(p.x+mx,p.z,r+.04))p.x+=mx;if(!blocked(p.x,p.z+mz,r+.04))p.z+=mz}
- const moved=Math.hypot(p.x-ox,p.z-oz);if(moved>.0001){agent.root.rotation.y=Math.atan2(p.x-ox,p.z-oz);agent.navSteeringMode=mode;return true}agent.navSteeringMode='MIDPOINT_BLOCKED';return false;
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;
+ const ud=agent.root.userData||(agent.root.userData={});let field=ud._targetVectorField;
+ if(!field)field=ud._targetVectorField={cells:new Map(),visited:new Map(),lastX:NaN,lastZ:NaN};
+ const spacing=3.5,cx=Math.floor(p.x/spacing),cz=Math.floor(p.z/spacing);
+ if(cx!==field.lastX||cz!==field.lastZ){
+  for(let ix=-3;ix<=3;ix++)for(let iz=-3;iz<=3;iz++){const gx=cx+ix,gz=cz+iz,key=gx+','+gz;if(!field.cells.has(key))field.cells.set(key,{x:(gx+.5)*spacing,z:(gz+.5)*spacing})}
+  field.lastX=cx;field.lastZ=cz;while(field.cells.size>1200)field.cells.delete(field.cells.keys().next().value);
+ }
+ const now=performance.now(),headingX=Math.sin(agent.root.rotation.y),headingZ=Math.cos(agent.root.rotation.y);let best=null,bestScore=-Infinity;
+ for(const [key,node] of field.cells){
+  const vx=node.x-p.x,vz=node.z-p.z,d=Math.hypot(vx,vz);if(d<1.3||d>7.8||!navClear(p.x,p.z,node.x,node.z,r+.04))continue;
+  const ux=vx/d,uz=vz/d,face=ux*headingX+uz*headingZ;if(face<-.08)continue;
+  const progress=dist-Math.hypot(target.x-node.x,target.z-node.z),flow=fpeTargetVectorAt(node.x,node.z,target),align=flow.x*ux+flow.z*uz;
+  if(progress<-.6&&align<.72)continue;
+  const seen=field.visited.get(key);if(seen&&now-seen<10000)continue;
+  const score=align*2.1+progress*.8+face*.3-Math.abs(d-3.5)*.08;
+  if(score>bestScore){bestScore=score;best={key,node}}
+ }
+ let waypoint=ud._targetVectorWaypoint;
+ if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.72){if(ud._targetVectorKey)field.visited.set(ud._targetVectorKey,now);waypoint=null;ud._targetVectorWaypoint=null;ud._targetVectorKey=null}
+ if(!waypoint&&best){waypoint=best.node;ud._targetVectorWaypoint=waypoint;ud._targetVectorKey=best.key}
+ const flow=waypoint?{x:waypoint.x-p.x,z:waypoint.z-p.z}:fpeTargetVectorAt(p.x,p.z,target),n=Math.hypot(flow.x,flow.z)||1,step=Math.min(speed*fd,Math.max(0,dist-.85));
+ if(step<=.0001)return false;let mx=flow.x/n*step,mz=flow.z/n*step,ox=p.x,oz=p.z;
+ if(!navClear(p.x,p.z,p.x+mx,p.z+mz,r+.04)){
+  const tangent=fpeTargetVectorAt(p.x,p.z,target);mx=tangent.x*step;mz=tangent.z*step;
+  if(!navClear(p.x,p.z,p.x+mx,p.z+mz,r+.04)){ud._targetVectorWaypoint=null;ud._targetVectorKey=null;agent.navSteeringMode='TARGET_VECTOR_BLOCKED';return false}
+ }
+ p.x+=mx;p.z+=mz;agent.root.rotation.y=Math.atan2(mx,mz);agent.navSteeringMode=waypoint?'TARGET_VECTOR_WAYPOINT':'TARGET_VECTOR_FLOW';return true;
 }
 function survivorScreenBlocked(agent,target,r){
  const p=agent.root.position;

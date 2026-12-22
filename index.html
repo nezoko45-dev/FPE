@@ -182,13 +182,18 @@ function fpeTargetVectorAt(x,z,target){
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;
- const dir=fpeObjectRaySteer(p,target,obstacles,14);
- if(dir.lengthSq()<.0001){agent.navSteeringMode='PERLIN_NO_CLEAR_DIRECTION';return false}
- const step=Math.min(speed*fd,Math.max(0,dist-.85)),mx=dir.x*step,mz=dir.z*step;
- if(step<=.0001)return false;
+ const ud=agent.root.userData||(agent.root.userData={}),forward=Math.atan2(dx,dz),look=Math.min(14,Math.max(3.2,dist));
+ const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
+  const signed=degrees===0?0:degrees*side,yaw=forward+signed*Math.PI/180,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look;
+  if(!navClear(p.x,p.z,ex,ez,r+.04))continue;
+  const noise=fpePerlinNoise(ex*.17+elapsed*.035,ez*.17-elapsed*.035,551),alignment=(vx*dx+vz*dz)/dist,score=alignment*2.2+noise*.95-Math.abs(signed)*.0008;
+  if(score>bestScore)bestScore=score,best={vx,vz,noise,degrees:signed};
+ }return best};
+ let side=ud._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best)ud._perlinSide=side}
+ if(!best){agent.navSteeringMode='PERLIN_NO_CLEAR_DIRECTION';return false}
+ const step=Math.min(speed*fd,Math.max(0,dist-.85)),mx=best.vx*step,mz=best.vz*step;if(step<=.0001)return false;
  if(!navClear(p.x,p.z,p.x+mx,p.z+mz,r+.04)){agent.navSteeringMode='PERLIN_STEP_BLOCKED';return false}
- p.x+=mx;p.z+=mz;agent.root.rotation.y=Math.atan2(dir.x,dir.z);
- agent.navSteeringMode='PERLIN_NOISE_STEERING';return true;
+ p.x+=mx;p.z+=mz;agent.root.rotation.y=Math.atan2(best.vx,best.vz);agent.navSteeringMode='PERLIN_NOISE_STEERING';return true;
 }
 function survivorScreenBlocked(agent,target,r){
  const p=agent.root.position;

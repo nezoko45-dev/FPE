@@ -202,6 +202,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  let waypoint=ud._targetVectorWaypoint;
  if(waypoint&&Math.hypot(waypoint.x-p.x,waypoint.z-p.z)<.72){if(ud._targetVectorKey)field.visited.set(ud._targetVectorKey,now);waypoint=null;ud._targetVectorWaypoint=null;ud._targetVectorKey=null}
  if(!waypoint&&best){waypoint=best.node;ud._targetVectorWaypoint=waypoint;ud._targetVectorKey=best.key}
+ if(field.visited.size>120){const oldest=field.visited.keys().next().value;field.visited.delete(oldest)}
  const flow=waypoint?{x:waypoint.x-p.x,z:waypoint.z-p.z}:fpeTargetVectorAt(p.x,p.z,target),n=Math.hypot(flow.x,flow.z)||1,step=Math.min(speed*fd,Math.max(0,dist-.85));
  if(step<=.0001)return false;let mx=flow.x/n*step,mz=flow.z/n*step,ox=p.x,oz=p.z;
  if(!navClear(p.x,p.z,p.x+mx,p.z+mz,r+.04)){

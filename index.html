@@ -62,7 +62,6 @@ function navClear(x1,z1,x2,z2,r=.42){
 function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 
-function fpeScreenFloorPosition(camera,sx,sy,floorY){const near=new THREE.Vector3(sx,sy,-1).unproject(camera),far=new THREE.Vector3(sx,sy,1).unproject(camera),dir=far.sub(near);if(Math.abs(dir.y)<1e-7)return null;const t=(floorY-near.y)/dir.y;return t>=0?near.addScaledVector(dir,t):null}
 function fpeMoveNpcSafe(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;
@@ -131,48 +130,6 @@ function fpePerlinNoise(x,z,seed=0){
  const c=fpePerlinHash(ix,iz+1,seed)*2-1,d=fpePerlinHash(ix+1,iz+1,seed)*2-1;
  return lerp(lerp(a,b,fade(fx)),lerp(c,d,fade(fx)),fade(fz));
 }
-// Depth-image optical-flow perception for NPC steering; navClear/blocked remain the collision authority.
-const opticalFlowDepthTarget=new THREE.WebGLRenderTarget(48,28,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true});
-const opticalFlowDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
-const opticalFlowDepthCamera=new THREE.PerspectiveCamera(55,48/28,.12,36),opticalFlowDepthPixels=new Uint8Array(48*28*4);
-
-// Optical-flow sector gizmos: G toggles them; they are invisible by default.
-let opticalFlowGizmosEnabled=false;
-const opticalFlowGizmoActors=new Set();
-function updateOpticalFlowGizmo(actor,target,yaw,risk,halfFov){
- if(!actor?.position)return;const ud=actor.userData||(actor.userData={});let gizmo=ud._opticalFlowGizmo;
- if(!gizmo){
-  const positions=new Float32Array(11*6),colors=new Float32Array(11*6),geometry=new THREE.BufferGeometry();
-  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3).setUsage(THREE.DynamicDrawUsage));
-  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).setUsage(THREE.DynamicDrawUsage));
-  const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.92,depthTest:true}));
-  lines.frustumCulled=false;lines.visible=false;scene.add(lines);gizmo=ud._opticalFlowGizmo={lines,geometry};opticalFlowGizmoActors.add(actor);
- }
- const p=actor.position,pa=gizmo.geometry.attributes.position,ca=gizmo.geometry.attributes.color;
- const put=(index,angle,rgb)=>{const x=Math.sin(angle),z=Math.cos(angle),i=index*6;pa.array[i]=p.x;pa.array[i+1]=p.y+.28;pa.array[i+2]=p.z;pa.array[i+3]=p.x+x*5;pa.array[i+4]=p.y+.28;pa.array[i+5]=p.z+z*5;for(let k=0;k<2;k++){ca.array[i+k*3]=rgb[0];ca.array[i+k*3+1]=rgb[1];ca.array[i+k*3+2]=rgb[2]}};
- const heading=Number.isFinite(actor.rotation?.y)?actor.rotation.y:yaw;
- for(let i=0;i<9;i++){const u=((i+.5)/9)*2-1,angle=heading+Math.atan(u*Math.tan(halfFov)),v=THREE.MathUtils.clamp((risk[i]||0)*3,0,1);put(i,angle,[.12+v*.88,.92-v*.78,.16])}
- put(9,yaw,[.05,1,1]);put(10,Math.atan2(target.x-p.x,target.z-p.z),[.15,.42,1]);
- pa.needsUpdate=true;ca.needsUpdate=true;gizmo.geometry.setDrawRange(0,22);gizmo.lines.visible=opticalFlowGizmosEnabled;
-}
-document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();opticalFlowGizmosEnabled=!opticalFlowGizmosEnabled;togglePerlinGizmos();for(const actor of opticalFlowGizmoActors){const g=actor.userData?._opticalFlowGizmo;if(g)g.lines.visible=opticalFlowGizmosEnabled}}});
-
-function opticalFlowDesiredYaw(actor,target,dt){
- if(!actor?.position||!target)return null;const ud=actor.userData||(actor.userData={}),now=performance.now()/1000;
- if(ud._opticalFlowCache&&now-ud._opticalFlowCache.time<.2)return ud._opticalFlowCache.yaw;
- const cam=opticalFlowDepthCamera;cam.aspect=48/28;cam.near=.12;cam.far=36;cam.fov=55;cam.position.set(actor.position.x,actor.position.y+1.15,actor.position.z);cam.rotation.set(0,(Number.isFinite(actor.rotation?.y)?actor.rotation.y:0)+Math.PI,0);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- const oldTarget=renderer.getRenderTarget(),oldOverride=scene.overrideMaterial,oldAuto=renderer.autoClear,oldColor=renderer.getClearColor(new THREE.Color()).clone(),oldAlpha=renderer.getClearAlpha(),visible=actor.visible;
- try{actor.visible=false;scene.overrideMaterial=opticalFlowDepthMaterial;renderer.autoClear=true;renderer.setClearColor(0xffffff,1);renderer.setRenderTarget(opticalFlowDepthTarget);renderer.clear();renderer.render(scene,cam);renderer.readRenderTargetPixels(opticalFlowDepthTarget,0,0,48,28,opticalFlowDepthPixels)}
- finally{renderer.setRenderTarget(oldTarget);scene.overrideMaterial=oldOverride;renderer.autoClear=oldAuto;renderer.setClearColor(oldColor,oldAlpha);actor.visible=visible}
- const depth=new Float32Array(48*28);for(let i=0;i<depth.length;i++){const k=i*4;depth[i]=opticalFlowDepthPixels[k]/255+opticalFlowDepthPixels[k+1]/65025+opticalFlowDepthPixels[k+2]/16581375+opticalFlowDepthPixels[k+3]/4228250625}
- const prior=ud._opticalFlowDepth,risk=new Array(9).fill(0),count=new Array(9).fill(0);
- if(prior)for(let y=5;y<=22;y+=5)for(let x=4;x<=44;x+=5){const center=depth[y*48+x];if(center>=.9998)continue;let best=Infinity,bx=0,by=0;for(let sy=-2;sy<=2;sy++)for(let sx=-2;sx<=2;sx++){let cost=0,n=0;for(let py=-1;py<=1;py++)for(let px=-1;px<=1;px++){const ax=x+px,ay=y+py,xx=ax+sx,yy=ay+sy;if(xx<1||xx>=47||yy<1||yy>=27)continue;const a=depth[ay*48+ax],b=prior[yy*48+xx];if(a>=.9998&&b>=.9998)continue;cost+=Math.abs(a-b);n++}if(n>=4){cost/=n;cost+=Math.hypot(sx,sy)*.00004;if(cost<best){best=cost;bx=sx;by=sy}}}if(best>.035||!Number.isFinite(best))continue;const sector=Math.min(8,Math.floor(x/48*9)),distance=(.12*36)/(1-center*(36-.12)),near=THREE.MathUtils.clamp((36-distance)/30,0,1);risk[sector]+=Math.max(0,((x-24)*bx+(y-14)*by)/22)*(.5+near*2)+Math.hypot(bx,by)*.015*near;count[sector]++}
- if(prior)for(let i=0;i<9;i++)if(count[i])risk[i]/=count[i];ud._opticalFlowDepth=depth;
- const targetYaw=Math.atan2(target.x-actor.position.x,target.z-actor.position.z),half=Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov*.5))*cam.aspect);let yaw=targetYaw,scoreBest=-Infinity;
- for(let i=0;i<9;i++){const u=((i+.5)/9)*2-1,candidate=(actor.rotation?.y||targetYaw)+Math.atan(u*Math.tan(half)),err=Math.atan2(Math.sin(candidate-targetYaw),Math.cos(candidate-targetYaw)),score=Math.cos(err)*3.2-risk[i]*2.1-Math.abs(err)*.08;if(score>scoreBest){scoreBest=score;yaw=candidate}}
- ud._opticalFlowRisk=risk;ud._opticalFlowCache={time:now,yaw:yaw};updateOpticalFlowGizmo(actor,target,yaw,risk,Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov*.5))*cam.aspect));return yaw;
-}
-
 function fpeTargetVectorAt(x,z,target){
  const dx=target.x-x,dz=target.z-z,len=Math.hypot(dx,dz)||1,fx=dx/len,fz=dz/len;let vx=fx*2.4,vz=fz*2.4;
  for(const b of obstacles){
@@ -203,7 +160,7 @@ function togglePerlinGizmos(){
 }
 
 document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
-function cameraSteerMove(agent,target,dt,r,speed){
+function perlinSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;
  const ud=agent.root.userData||(agent.root.userData={}),forward=Math.atan2(dx,dz),look=Math.min(14,Math.max(3.2,dist));
@@ -219,28 +176,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  if(!navClear(p.x,p.z,p.x+mx,p.z+mz,r+.04)){agent.navSteeringMode='PERLIN_STEP_BLOCKED';return false}
  p.x+=mx;p.z+=mz;agent.root.rotation.y=Math.atan2(best.vx,best.vz);updatePerlinGizmo(agent.root,best.vx,best.vz);agent.navSteeringMode='PERLIN_NOISE_STEERING';return true;
 }
-function survivorScreenBlocked(agent,target,r){
- const p=agent.root.position;
- if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);
- const cam=agent.navCamera;
- cam.position.set(p.x,1.35,p.z);cam.lookAt(target.x,1.25,target.z);cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
- const end=new THREE.Vector3(target.x,1.25,target.z).project(cam);
- if(end.z<-.98||end.z>1)return true;
- // Test the projected center-to-target sightline against nearer projected obstacle bounds.
- const line=[];
- for(let i=1;i<=10;i++){const t=i/10;line.push({x:end.x*t,y:end.y*t})}
- for(const b of obstacles){
-  const corners=[];
-  for(const x of [b.minX,b.maxX])for(const y of [.12,2.4])for(const z of [b.minZ,b.maxZ])corners.push(new THREE.Vector3(x,y,z).project(cam));
-  const visible=corners.filter(v=>v.z>-.98&&v.z<end.z-.015);
-  if(!visible.length)continue;
-  const minX=Math.min(...visible.map(v=>v.x)),maxX=Math.max(...visible.map(v=>v.x));
-  const minY=Math.min(...visible.map(v=>v.y)),maxY=Math.max(...visible.map(v=>v.y));
-  if(line.some(v=>v.x>=minX-.035&&v.x<=maxX+.035&&v.y>=minY-.035&&v.y<=maxY+.035))return true;
- }
- return false;
-}
-function moveSurvivorTowardCollectible(s,target,dt){return cameraSteerMove(s,target,dt,.4,2.1)}
+function moveSurvivorTowardCollectible(s,target,dt){return perlinSteerMove(s,target,dt,.4,2.1)}
 
 function findSafeNpcSpawn(x,z,r=.4,reserved=[]){for(let ring=0;ring<=12;ring++){const steps=ring===0?1:ring*8;for(let i=0;i<steps;i++){const a=ring===0?0:i/steps*Math.PI*2,px=x+Math.cos(a)*ring*.8,pz=z+Math.sin(a)*ring*.8;if(blocked(px,pz,r))continue;if(reserved.some(q=>Math.hypot(q.x-px,q.z-pz)<1.05))continue;return new THREE.Vector3(px,0,pz)}}return new THREE.Vector3(x,0,z)}
 function makeFallback(color){const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),new THREE.MeshLambertMaterial({color}));body.position.y=.9;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.3,10,8),new THREE.MeshLambertMaterial({color:0xe2bda1}));head.position.y=1.7;g.add(head);return g}
@@ -257,8 +193,8 @@ function targetFor(t){let best={kind:'player',root:player,pos:player.pos},score=
 function clearAgentSamples(a){}
 function respawnPlayer(){const spawn=findSafeNpcSpawn(0,22,.42,survivors.map(s=>s.root.position));player.pos.copy(spawn);hp=100;playerRespawnAt=0;lastHit=elapsed;document.querySelector('#status').textContent='You are back in the school!';document.querySelector('#hp').textContent='100';yaw=0;pitch=0}
 function respawnSurvivor(s){const reserved=[player.pos,...survivors.filter(v=>v!==s&&!v.respawnAt).map(v=>v.root.position),...actors.map(t=>t.root.position)];const spawn=findSafeNpcSpawn((Math.random()-.5)*30,30+Math.random()*24,.4,reserved);s.root.position.copy(spawn);s.health=40;s.respawnAt=0;s.respawnCount++;s.navVisited.clear();clearAgentSamples(s);s.walk=0;for(const limb of [...s.arms,...s.legs])limb.rotation.set(0,0,0)}
-function steerActor(t,dt){const p=t.root.position,night=phase>150,chosen=night?targetFor(t):null,target=night?chosen.pos:t.home,distance=p.distanceTo(target);const state=night?(distance<1.65?'attack':distance<17?'run':'walk'):(distance<.8?'idle':'walk');if(state!==t.animState){t.animState=state;teacherAnim(t,state)}if(distance>.8)cameraSteerMove(t,target,dt,.52,t.speed);if(night&&distance<1.65&&elapsed-t.attack>1.1){t.attack=elapsed;if(chosen.kind==='player'){hp=Math.max(0,hp-18);document.querySelector('#status').textContent='A teacher caught you!';if(hp<=0&&!playerRespawnAt){playerRespawnAt=elapsed+2;document.querySelector('#status').textContent='You were caught — respawning...';document.exitPointerLock?.()}}else{chosen.root.health=Math.max(0,chosen.root.health-20);if(chosen.root.health<=0&&!chosen.root.respawnAt){chosen.root.respawnAt=elapsed+2;clearAgentSamples(chosen.root);chosen.root.root.visible=false}}}}
-function update(dt){if(!started||dead)return;elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);updateChunks();const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.mixer?.update(dt);steerActor(t,dt)}for(const s of survivors){if(s.respawnAt)continue;const pickupTarget=survivorTarget(s);if(pickupTarget&&Math.hypot(s.root.position.x-pickupTarget.position.x,s.root.position.z-pickupTarget.position.z)<1.65){collectSurvivorPickup(pickupTarget);s.navSamples.forEach(v=>{if(v.mesh)scene.remove(v.mesh)});s.navSamples.length=0;s.navChoice=null;s.navScanAt=0}const destination=pickupTarget?pickupTarget.position:player.pos;s.goal.copy(destination);const moved=cameraSteerMove(s,s.goal,dt,.4,2.1);if(moved){s.walk+=2.1*dt;for(let j=0;j<2;j++)s.legs[j].rotation.x=Math.sin(s.walk*5+j*Math.PI)*.35;for(let j=0;j<2;j++)s.arms[j].rotation.x=-Math.sin(s.walk*5+j*Math.PI)*.25}}
+function steerActor(t,dt){const p=t.root.position,night=phase>150,chosen=night?targetFor(t):null,target=night?chosen.pos:t.home,distance=p.distanceTo(target);const state=night?(distance<1.65?'attack':distance<17?'run':'walk'):(distance<.8?'idle':'walk');if(state!==t.animState){t.animState=state;teacherAnim(t,state)}if(distance>.8)perlinSteerMove(t,target,dt,.52,t.speed);if(night&&distance<1.65&&elapsed-t.attack>1.1){t.attack=elapsed;if(chosen.kind==='player'){hp=Math.max(0,hp-18);document.querySelector('#status').textContent='A teacher caught you!';if(hp<=0&&!playerRespawnAt){playerRespawnAt=elapsed+2;document.querySelector('#status').textContent='You were caught — respawning...';document.exitPointerLock?.()}}else{chosen.root.health=Math.max(0,chosen.root.health-20);if(chosen.root.health<=0&&!chosen.root.respawnAt){chosen.root.respawnAt=elapsed+2;clearAgentSamples(chosen.root);chosen.root.root.visible=false}}}}
+function update(dt){if(!started||dead)return;elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);updateChunks();const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.mixer?.update(dt);steerActor(t,dt)}for(const s of survivors){if(s.respawnAt)continue;const pickupTarget=survivorTarget(s);if(pickupTarget&&Math.hypot(s.root.position.x-pickupTarget.position.x,s.root.position.z-pickupTarget.position.z)<1.65){collectSurvivorPickup(pickupTarget);s.navSamples.forEach(v=>{if(v.mesh)scene.remove(v.mesh)});s.navSamples.length=0;s.navChoice=null;s.navScanAt=0}const destination=pickupTarget?pickupTarget.position:player.pos;s.goal.copy(destination);const moved=perlinSteerMove(s,s.goal,dt,.4,2.1);if(moved){s.walk+=2.1*dt;for(let j=0;j<2;j++)s.legs[j].rotation.x=Math.sin(s.walk*5+j*Math.PI)*.35;for(let j=0;j<2;j++)s.arms[j].rotation.x=-Math.sin(s.walk*5+j*Math.PI)*.25}}
  const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);let dx=side,dz=-f;if(dx||dz){const l=Math.hypot(dx,dz);dx/=l;dz/=l;const vx=dx*Math.cos(yaw)+dz*Math.sin(yaw),vz=-dx*Math.sin(yaw)+dz*Math.cos(yaw),speed=keys.ShiftLeft?8:5;moveCircle(player.pos,vx*speed*dt,vz*speed*dt,.42)}camera.position.set(player.pos.x,1.65,player.pos.z);camera.rotation.set(pitch,yaw,0);
  for(let i=pickups.length-1;i>=0;i--){const p=pickups[i];p.rotation.y+=dt;if(p.position.distanceTo(player.pos)<1.35){scene.remove(p);pickups.splice(i,1);papers++;document.querySelector('#paper').textContent=papers;if(papers>=12){document.querySelector('#status').textContent='All papers collected! You survived the school.';dead=true;document.exitPointerLock?.()}}}
  document.querySelector('#hp').textContent=hp;document.querySelector('#clock').textContent=night?'NIGHT':'DAY';

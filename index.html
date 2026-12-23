@@ -177,6 +177,25 @@ function fpeTargetVectorAt(x,z,target){
  }
  const n=Math.hypot(vx,vz)||1;return {x:vx/n,z:vz/n};
 }
+
+let perlinGizmosEnabled=false;
+const perlinGizmoArrows=new Map();
+function updatePerlinGizmo(actor,vx,vz){
+ if(!actor?.position||!Number.isFinite(vx)||!Number.isFinite(vz))return;
+ let arrow=perlinGizmoArrows.get(actor);
+ if(!arrow){
+  arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(),4,0x55f5ff,.8,.38);
+  arrow.renderOrder=30;arrow.line.material.depthTest=false;arrow.cone.material.depthTest=false;scene.add(arrow);perlinGizmoArrows.set(actor,arrow);
+ }
+ arrow.position.set(actor.position.x,actor.position.y+.48,actor.position.z);
+ arrow.setDirection(new THREE.Vector3(vx,0,vz).normalize());arrow.setLength(4,.8,.38);arrow.visible=perlinGizmosEnabled;
+}
+function togglePerlinGizmos(){
+ perlinGizmosEnabled=!perlinGizmosEnabled;
+ for(const arrow of perlinGizmoArrows.values())arrow.visible=perlinGizmosEnabled;
+}
+
+document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
 function cameraSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;
@@ -191,7 +210,7 @@ function cameraSteerMove(agent,target,dt,r,speed){
  if(!best){agent.navSteeringMode='PERLIN_NO_CLEAR_DIRECTION';return false}
  const step=Math.min(speed*fd,Math.max(0,dist-.85)),mx=best.vx*step,mz=best.vz*step;if(step<=.0001)return false;
  if(!navClear(p.x,p.z,p.x+mx,p.z+mz,r+.04)){agent.navSteeringMode='PERLIN_STEP_BLOCKED';return false}
- p.x+=mx;p.z+=mz;agent.root.rotation.y=Math.atan2(best.vx,best.vz);agent.navSteeringMode='PERLIN_NOISE_STEERING';return true;
+ p.x+=mx;p.z+=mz;agent.root.rotation.y=Math.atan2(best.vx,best.vz);updatePerlinGizmo(agent.root,best.vx,best.vz);agent.navSteeringMode='PERLIN_NOISE_STEERING';return true;
 }
 function survivorScreenBlocked(agent,target,r){
  const p=agent.root.position;

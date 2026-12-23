@@ -132,9 +132,6 @@ function fpeObstacleCorridorCheck(agent,target){
  return {clear:dist<.001||navClear(p.x,p.z,target.x,target.z,.42),hit:null,dist};
 }
 function fpePerlinHash(ix,iz,seed){let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;}
-let fpeRayGizmosVisible=false,fpeNextRayGizmoBase=0;const fpeRayGizmoLines=[];
-function updateFpeRayGizmo(i,p,x,z,clearPath){let line=fpeRayGizmoLines[i];if(!line){line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x35ff8a,transparent:true,opacity:.92,depthTest:false}));line.frustumCulled=false;line.renderOrder=999;scene.add(line);fpeRayGizmoLines[i]=line}line.geometry.setFromPoints([new THREE.Vector3(p.x,.28,p.z),new THREE.Vector3(x,.28,z)]);line.material.color.setHex(clearPath?0x35ff8a:0xff4055);line.visible=fpeRayGizmosVisible}
-
 // Depth-image optical-flow perception for NPC steering; navClear/blocked remain the collision authority.
 const opticalFlowDepthTarget=new THREE.WebGLRenderTarget(48,28,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,type:THREE.UnsignedByteType,depthBuffer:true});
 const opticalFlowDepthMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
@@ -247,7 +244,6 @@ function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastH
 document.querySelector('#start').addEventListener('click',reset);
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});
 addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
-addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){fpeRayGizmosVisible=!fpeRayGizmosVisible;for(const line of fpeRayGizmoLines)line.visible=fpeRayGizmosVisible}});addEventListener('keyup',e=>keys[e.code]=false);
 addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 const clock=new THREE.Clock();function loop(){requestAnimationFrame(loop);const dt=Math.min(clock.getDelta(),.04);update(dt);renderer.render(scene,camera)}loop();

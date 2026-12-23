@@ -192,16 +192,21 @@ function fpeTargetVectorAt(x,z,target){
  const n=Math.hypot(vx,vz)||1;return {x:vx/n,z:vz/n};
 }
 function cameraSteerMove(agent,target,dt,r,speed){
-  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
-  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;
-  const ud=agent.root.userData||(agent.root.userData={});if(!Number.isFinite(ud._curlSeed))ud._curlSeed=Math.random()*10000;
-  const flow=curlNoise2D(p.x,p.z,elapsed,ud._curlSeed),fx=dx/dist,fz=dz/dist;let side=ud._curlSide||((fx*flow.z-fz*flow.x)>=0?1:-1);
-  const dir=s=>{let x=fx+flow.x*.95*s,z=fz+flow.z*.95*s,n=Math.hypot(x,z)||1;return {x:x/n,z:z/n}};
-  let v=dir(side),step=Math.min(speed*fd,Math.max(0,dist-.85));if(step<=.0001)return false;const look=Math.max(step,1.5);
-  if(!navClear(p.x,p.z,p.x+v.x*look,p.z+v.z*look,r+.04)){side=-side;v=dir(side);if(!navClear(p.x,p.z,p.x+v.x*look,p.z+v.z*look,r+.04)){agent.navSteeringMode='LORENZ_COLLISION_HOLD';return false}}
-  ud._curlSide=side;if(!navClear(p.x,p.z,p.x+v.x*step,p.z+v.z*step,r+.04)){agent.navSteeringMode='LORENZ_STEP_BLOCKED';return false}
-  p.x+=v.x*step;p.z+=v.z*step;agent.root.rotation.y=Math.atan2(v.x,v.z);agent.navSteeringMode='LORENZ_CHAOS_STEERING';return true;
- }
+ const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;
+ const ud=agent.root.userData||(agent.root.userData={}),forward=Math.atan2(dx,dz),look=Math.min(14,Math.max(3.2,dist));
+ const pick=side=>{let best=null,bestScore=-Infinity;for(let degrees=0;degrees<=165;degrees+=15){
+  const signed=degrees===0?0:degrees*side,yaw=forward+signed*Math.PI/180,vx=Math.sin(yaw),vz=Math.cos(yaw),ex=p.x+vx*look,ez=p.z+vz*look;
+  if(!navClear(p.x,p.z,ex,ez,r+.04))continue;
+  const noise=fpePerlinNoise(ex*.17+elapsed*.035,ez*.17-elapsed*.035,551),alignment=(vx*dx+vz*dz)/dist,score=alignment*2.2+noise*.95-Math.abs(signed)*.0008;
+  if(score>bestScore)bestScore=score,best={vx,vz,noise,degrees:signed};
+ }return best};
+ let side=ud._perlinSide||1,best=pick(side);if(!best){side=-side;best=pick(side);if(best)ud._perlinSide=side}
+ if(!best){agent.navSteeringMode='PERLIN_NO_CLEAR_DIRECTION';return false}
+ const step=Math.min(speed*fd,Math.max(0,dist-.85)),mx=best.vx*step,mz=best.vz*step;if(step<=.0001)return false;
+ if(!navClear(p.x,p.z,p.x+mx,p.z+mz,r+.04)){agent.navSteeringMode='PERLIN_STEP_BLOCKED';return false}
+ p.x+=mx;p.z+=mz;agent.root.rotation.y=Math.atan2(best.vx,best.vz);agent.navSteeringMode='PERLIN_NOISE_STEERING';return true;
+}
 function survivorScreenBlocked(agent,target,r){
  const p=agent.root.position;
  if(!agent.navCamera)agent.navCamera=new THREE.PerspectiveCamera(88,1.15,.1,38);

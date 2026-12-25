@@ -254,7 +254,7 @@ function fpeBranchRaySteer(actor,targetX,targetZ,radius){
  if(dist<.001)return {x:0,z:0,branch:false};
  const gx=dx/dist,gz=dz/dist;
  // Nearby obstacle bounds guide tangent steering; the fixed tangent lock keeps the chosen side stable.
- const hits=npcVisionObstacleHits(root,obstacles.map(b=>({minX:b.minX,maxX:b.maxX,minY:0,maxY:3,minZ:b.minZ,maxZ:b.maxZ})),radius);
+ const hits=npcVisionObstacleHits(root,obstacles,radius);
  let best=null;
  for(const hit of hits){
   const minX=hit.x-hit.halfX,maxX=hit.x+hit.halfX;
@@ -478,21 +478,6 @@ function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){
  const targetShifted=!route||Math.hypot(target.x-route.targetX,target.z-route.targetZ)>1.5;
  const reached=route&&Math.hypot(p.x-route.x,p.z-route.z)<.42;
  const routeBlocked=route&&!navClear(p.x,p.z,route.x,route.z,r);
- if(!targetShifted&&!reached&&!routeBlocked&&route){
-  // When an obstacle emits a clear acoustic bearing, keep the temporary
-  // waypoint in that same direction so the route planner cannot pull the
-  // survivor backward toward an older waypoint.
-  const acoustic=fpeBranchRaySteer(s,route.x,route.z,r);
-  if(acoustic.acousticFollow){
-   const hop=Math.min(.9,Math.max(.55,speed*.42));
-   const ax=p.x+acoustic.x*hop,az=p.z+acoustic.z*hop;
-   if(navClear(p.x,p.z,ax,az,r)&&!blocked(ax,az,r,p.x,p.z)){
-    route=s._clearRoute={x:ax,z:az,targetX:target.x,targetZ:target.z};
-   }else{
-    s._clearRoute=null;route=null;
-   }
-  }
- }
  if(targetShifted||reached||routeBlocked||!route){
   const next=fpePositionBranchNextPoint(s,target,r);
   if(next){
@@ -630,11 +615,17 @@ function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?
   const beforeX=s.root.position.x,beforeZ=s.root.position.z;
   const moved=moveSurvivorOnClearRoute(s,s.goal,dt,.4,speed);
   const actual=Math.hypot(s.root.position.x-beforeX,s.root.position.z-beforeZ);
-  if(moved&&actual>.001){
-   s.walk+=speed*dt;
-   for(let j=0;j<2;j++)s.legs[j].rotation.x=Math.sin(s.walk*5+j*Math.PI)*.35;
-   for(let j=0;j<2;j++)s.arms[j].rotation.x=-Math.sin(s.walk*5+j*Math.PI)*.25;
-  }else{
+  // Drive the procedural gait from distance actually travelled, then
+  // ease its amplitude in/out so brief steering pauses do not freeze or snap limbs.
+  const gaitSpeed=dt>0?Math.min(1,actual/Math.max(.0001,speed*dt)):0;
+  s._gaitBlend=(s._gaitBlend||0)+(gaitSpeed-(s._gaitBlend||0))*(1-Math.exp(-dt*11));
+  if(actual>.0005)s.walk+=actual*7.5;
+  const gait=s._gaitBlend;
+  for(let j=0;j<2;j++){
+   s.legs[j].rotation.x=Math.sin(s.walk+j*Math.PI)*.35*gait;
+   s.arms[j].rotation.x=-Math.sin(s.walk+j*Math.PI)*.25*gait;
+  }
+  if(!moved||actual<=.001){
    const velocity=s.root.userData?._npcMoveVelocity;
    if(velocity){velocity.x*=.5;velocity.z*=.5}
   }

@@ -76,7 +76,7 @@ function fpeRebuildNavMesh(){
  const geo=new THREE.ShapeGeometry(shape);
  if(!fpeJoinedNavMesh){fpeJoinedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:.18,depthWrite:false}));fpeJoinedNavMesh.name='FPE_Joined_Blue_PolygonClipped_NavigationMesh';fpeJoinedNavMesh.userData.navigationFloorMask=true;fpeJoinedNavMesh.frustumCulled=false;scene.add(fpeJoinedNavMesh);}
  else{fpeJoinedNavMesh.geometry.dispose();fpeJoinedNavMesh.geometry=geo;}
- fpeJoinedNavMesh.position.y=.04;fpeJoinedNavMesh.updateMatrixWorld(true);
+ fpeJoinedNavMesh.rotation.set(-Math.PI/2,0,0);fpeJoinedNavMesh.position.set(0,.04,0);fpeJoinedNavMesh.updateMatrixWorld(true);
 }
 function fpeSnapNpcToNavMesh(agent){
  const root=agent?.root;if(!root||!fpeJoinedNavMesh)return false;

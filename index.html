@@ -222,6 +222,8 @@ function fpeBranchRaySteer(actor,targetX,targetZ,radius){
    nx=faces[0].x;nz=faces[0].z;n=1;
   }else{nx/=n;nz/=n}
   const key=[hit.x,hit.z,hit.halfX,hit.halfZ].map(v=>Number(v).toFixed(3)).join(':');
+  const ignore=ud._teacherSensorIgnore;
+  if(ignore&&ignore.key===key&&performance.now()<ignore.until)continue;
   const clearance=Math.hypot(p.x-qx,p.z-qz);
   if(!best||clearance<best.clearance)best={hit,key,nx,nz,clearance};
  }
@@ -432,11 +434,13 @@ function steerActor(t,dt){
   const probe=t._teacherStuckProbe||(t._teacherStuckProbe={x:p.x,z:p.z,still:0});
   if(moved<.012&&distance>1.8&&lockBefore){
    probe.still+=Math.min(dt,.05);
-   if(probe.still>1.1){
-    // If the captured tangent route makes no progress, retry the opposite
-    // side of the same sensed object and discard residual velocity.
-    t.root.userData._teacherForcedTangentSide=-lockBefore.side;
+   if(probe.still>.45){
+    // A teacher must never be held in a permanent sensor-contact loop.
+    // Temporarily ignore the exact obstacle that trapped its tangent lock,
+    // allowing direct velocity steering to escape before sensing it again.
+    t.root.userData._teacherSensorIgnore={key:lockBefore.key,until:performance.now()+1400};
     t.root.userData._sensorTangentLock=null;
+    t.root.userData._cameraSensorSteering=null;
     const velocity=t.root.userData._npcMoveVelocity;
     if(velocity){velocity.x=0;velocity.z=0}
     probe.still=0;probe.x=p.x;probe.z=p.z;

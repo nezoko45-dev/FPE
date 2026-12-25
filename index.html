@@ -94,16 +94,16 @@ function ensureNPCSteeringSphere(actor,radius){
    const phi=Math.PI*ring/rings;
    for(let i=0;i<segments;i++){
     const a=i/segments*Math.PI*2,b=(i+1)/segments*Math.PI*2;
-    points.push(3.5*Math.sin(phi)*Math.cos(a),5*Math.cos(phi),3.5*Math.sin(phi)*Math.sin(a),
-                3.5*Math.sin(phi)*Math.cos(b),5*Math.cos(phi),3.3.5*Math.sin(phi)*Math.sin(b));
+    points.push(3.5*Math.sin(phi)*Math.cos(a),3.5*Math.cos(phi),5*Math.sin(phi)*Math.sin(a),
+                3.5*Math.sin(phi)*Math.cos(b),3.5*Math.cos(phi),5*Math.sin(phi)*Math.sin(b));
    }
   }
   for(let meridian=0;meridian<24;meridian++){
    const a=meridian/24*Math.PI*2;
    for(let i=0;i<segments;i++){
     const p1=Math.PI*i/segments,p2=Math.PI*(i+1)/segments;
-    points.push(3.5*Math.sin(p1)*Math.cos(a),5*Math.cos(p1),3.5*Math.sin(p1)*Math.sin(a),
-                3.5*Math.sin(p2)*Math.cos(a),5*Math.cos(p2),3.5*Math.sin(p2)*Math.sin(a));
+    points.push(3.5*Math.sin(p1)*Math.cos(a),3.5*Math.cos(p1),5*Math.sin(p1)*Math.sin(a),
+                3.5*Math.sin(p2)*Math.cos(a),3.5*Math.cos(p2),5*Math.sin(p2)*Math.sin(a));
    }
   }
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));

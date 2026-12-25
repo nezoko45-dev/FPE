@@ -537,7 +537,7 @@ function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?
    const threatId=threat.actor.id;
    if(!s.fleeUntil||elapsed>=s.fleeUntil||s.fleeThreat!==threatId){
     const flee=survivorFleeGoal(s,threat);
-    s.fleeGoal.set(flee.x,0,flee.z);s.fleeUntil=elapsed+.7;s.fleeThreat=threatId;
+    s.fleeGoal||(s.fleeGoal=new THREE.Vector3());s.fleeGoal.set(flee.x,0,flee.z);s.fleeUntil=elapsed+.7;s.fleeThreat=threatId;
     resetSurvivorSteering(s);
    }
    destination=s.fleeGoal;speed=3.25;state='flee';

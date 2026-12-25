@@ -315,10 +315,18 @@ function fpeCornerEscape(agent,fx,fz,dt,r,speed){
 function fpeMoveNpcOnFloor(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;
- // NPCs are kinematic and non-collidable: obstacle sensors steer them,
- // but no body sweep or expanded AABB is allowed to block their movement.
- p.x+=dx;p.z+=dz;
- return true;
+ // Restore physical object blocking while retaining sensor-based tangent guidance.
+ const steps=Math.max(1,Math.ceil(length/.12)),sx=dx/steps,sz=dz/steps;
+ let moved=false;
+ for(let i=0;i<steps;i++){
+  const nx=p.x+sx,nz=p.z+sz;
+  if(!blocked(nx,nz,r,p.x,p.z)){p.x=nx;p.z=nz;moved=true;continue}
+  const canX=!blocked(nx,p.z,r,p.x,p.z),canZ=!blocked(p.x,nz,r,p.x,p.z);
+  if(canX){p.x=nx;moved=true}
+  if(canZ){p.z=nz;moved=true}
+  if(!canX&&!canZ)break;
+ }
+ return moved;
 }
 function fpeObstacleCorridorCheck(agent,target){
  const p=agent.root.position,dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);

@@ -254,7 +254,21 @@ function fpeUpdateCandidateGizmo(agent){const root=agent?.root,ud=root?.userData
 addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){fpeCandidateGizmosEnabled=!fpeCandidateGizmosEnabled;for(const g of fpeCandidateGizmoMap.values())g.visible=fpeCandidateGizmosEnabled}});
 // Fresh acoustic steering: sense nearby objects, hear their source bearings,
 // choose a clear heading, then move directly with dt-scaled velocity.
-function tangentVelocityMove(agent,target,dt,r,speed){return fpeAcousticEventSteerMove(agent,target,dt,r,speed)}
+function tangentVelocityMove(agent,target,dt,r=.4,speed=2.1){
+ const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
+ if(!root||!p||!target||fd<=0||speed<=0)return false;
+ const hits=obstacles.map(o=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,halfX:(o.maxX-o.minX)*.5,halfZ:(o.maxZ-o.minZ)*.5}));
+ const d=perlinSteer(root,target.x,target.z,r,hits),crowd=fpeCrowdSeparation(root,1.05),vx=d.x+crowd.x*.55,vz=d.z+crowd.z*.55,len=Math.hypot(vx,vz)||1,dist=Math.hypot(target.x-p.x,target.z-p.z),travel=Math.min(speed*fd,Math.max(0,Math.min(dist-.04,d.waypointDistance||dist)));
+ if(travel<=.0001)return false;
+ const bx=p.x,bz=p.z;
+ fpeMoveNpcOnFloor(agent,vx/len*travel,vz/len*travel,r);
+ const ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
+ if(actual<.0005)return false;
+ p.y=FPE_NAV_MESH_Y;root.rotation.y=Math.atan2(ax,az);
+ const velocity=root.userData._npcMoveVelocity||(root.userData._npcMoveVelocity={x:0,z:0});velocity.x=ax/(actual||1)*speed;velocity.z=az/(actual||1)*speed;
+ agent.navSteeringMode=d.branch?'PERLIN_AVOID':'PERLIN_FLOW';
+ return true;
+}
 function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return fpeYukaSteerSurvivor(s,target,dt,speed)}
 function moveSurvivorTowardCollectible(s,target,dt){return fpeYukaSteerSurvivor(s,target,dt,2.35)}
 

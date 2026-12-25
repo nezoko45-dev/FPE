@@ -102,7 +102,7 @@ function fpeCornerEscape(agent,fx,fz,dt,r,speed){
  for(let i=0;i<48;i++){
   const a=i*Math.PI*2/48,vx=Math.cos(a),vz=Math.sin(a);
   let clear=true;
-  for(let d=.025;d<=step+.001;d+=.025)if(blocked(p.x+vx*Math.min(d,step),p.z+vz*Math.min(d,step),radius)){clear=false;break}
+  for(let d=.025;d<=step+.001;d+=.025)if(blocked(p.x+vx*Math.min(d,step),p.z+vz*Math.min(d,step),radius,p.x,p.z)){clear=false;break}
   if(!clear)continue;
   const progress=vx*fx+vz*fz;
   let clearance=2;

@@ -168,82 +168,67 @@ function fpeUpdateBranchRayGizmo(){
  fpeBranchRayGizmo.geometry=geometry;
  previous.dispose();
 }
-function fpeThreePathSnapNpcToNavMesh(agent){
- const root=agent?.root;
- if(!root||!fpeWalkableFloorMeshes.length)return false;
+function fpeBranchTreeNextPoint(agent,target){
+ const root=agent?.root,p=root?.position;
+ if(!p||!target||!fpeWalkableFloorMeshes.length)return null;
  for(const floor of fpeWalkableFloorMeshes)floor.updateMatrixWorld(true);
- const originY=root.position.y+5;
  const castAt=(x,z)=>{
-  fpeNavGroundRaycaster.set(new THREE.Vector3(x,originY,z),fpeNavGroundDown);
-  fpeNavGroundRaycaster.near=0;
-  fpeNavGroundRaycaster.far=20;
-  const floorHit=fpeNavGroundRaycaster.intersectObjects(fpeWalkableFloorMeshes,false)[0]||null;
-   if(!floorHit||blocked(x,z,FPE_NAV_AGENT_RADIUS))return null;
-   return floorHit;
+  fpeNavGroundRaycaster.set(new THREE.Vector3(x,p.y+5,z),fpeNavGroundDown);
+  fpeNavGroundRaycaster.near=0;fpeNavGroundRaycaster.far=20;
+  const hit=fpeNavGroundRaycaster.intersectObjects(fpeWalkableFloorMeshes,false)[0]||null;
+  return hit&&!blocked(x,z,FPE_NAV_AGENT_RADIUS)?hit:null;
  };
- let hit=castAt(root.position.x,root.position.z);
- if(!hit){
-  // A blocked downward ray sprouts two angled child rays. Each blocked child
-  // sprouts again, creating a bounded binary search tree over the clipped mesh.
-  const heading=Number.isFinite(root.userData?._objectFieldHeading)?root.userData._objectFieldHeading:root.rotation.y;
-  const startDir=new THREE.Vector2(Math.sin(heading),Math.cos(heading)).normalize();
-  let frontier=[{x:root.position.x,z:root.position.z,dir:startDir,depth:0}];
-  let bestDistance=Infinity,bestHit=null;
-  const maxReach=fpeBranchRayStep*fpeBranchRayMaxDepth;
-  while(frontier.length){
-   const next=[];
-   for(const node of frontier){
-    if(node.depth>=fpeBranchRayMaxDepth)continue;
-    const x=node.x+node.dir.x*fpeBranchRayStep;
-    const z=node.z+node.dir.y*fpeBranchRayStep;
-    if(Math.hypot(x-root.position.x,z-root.position.z)>maxReach+.001)continue;
-    const candidate=castAt(x,z);
-    fpeBranchRaySegment(node.x,node.z,x,z,root.position.y+.12,!!candidate);
-    if(candidate){
-     const distance=Math.hypot(candidate.point.x-root.position.x,candidate.point.z-root.position.z);
-     if(distance<bestDistance){bestDistance=distance;bestHit=candidate}
-     continue;
-    }
-    const left=node.dir.clone().rotateAround(new THREE.Vector2(),fpeBranchRaySplitAngle);
-    const right=node.dir.clone().rotateAround(new THREE.Vector2(),-fpeBranchRaySplitAngle);
-    next.push({x,z,dir:left,depth:node.depth+1},{x,z,dir:right,depth:node.depth+1});
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.001)return null;
+ const start=new THREE.Vector2(dx/dist,dz/dist);
+ // Branches grow from the last safe point, never from inside the blocked area.
+ // Each node stores the first traversable point so the NPC can physically
+ // follow the successful ray branch rather than teleporting to its endpoint.
+ let frontier=[{x:p.x,z:p.z,dir:start,depth:0,first:null}];
+ const visited=new Set();let best=null,bestScore=-Infinity;
+ while(frontier.length){
+  const next=[];
+  for(const node of frontier){
+   const key=node.depth+':'+Math.round(node.dir.x*100)+':'+Math.round(node.dir.y*100);
+   if(visited.has(key))continue;visited.add(key);
+   const x=node.x+node.dir.x*fpeBranchRayStep,z=node.z+node.dir.y*fpeBranchRayStep;
+   const hit=castAt(x,z),clear=!!hit;
+   fpeBranchRaySegment(node.x,node.z,x,z,p.y+.12,clear);
+   if(clear){
+    const first=node.first||new THREE.Vector3(x,p.y,z);
+    const align=((x-p.x)*dx+(z-p.z)*dz)/(Math.max(.0001,Math.hypot(x-p.x,z-p.z)*dist));
+    const score=align*3-node.depth*.015;
+    if(score>bestScore){bestScore=score;best={first,hit,depth:node.depth};}
+    continue;
    }
-   if(bestHit){hit=bestHit;break}
-   frontier=next;
+   if(node.depth>=fpeBranchRayMaxDepth)continue;
+   const left=node.dir.clone().rotateAround(new THREE.Vector2(),fpeBranchRaySplitAngle);
+   const right=node.dir.clone().rotateAround(new THREE.Vector2(),-fpeBranchRaySplitAngle);
+   next.push({x:node.x,z:node.z,dir:left,depth:node.depth+1,first:node.first},{x:node.x,z:node.z,dir:right,depth:node.depth+1,first:node.first});
   }
+  if(best)break;
+  frontier=next;
  }
- if(!hit)return false;
- root.position.x=hit.point.x;
- root.position.z=hit.point.z;
- root.position.y=hit.point.y;
+ if(!best)return null;
  const ud=root.userData||(root.userData={});
- ud._lastNavGround={x:hit.point.x,y:hit.point.y,z:hit.point.z};
- return true;
+ ud._branchTreeHeading=Math.atan2(best.first.x-p.x,best.first.z-p.z);
+ ud._lastNavGround={x:best.hit.point.x,y:best.hit.point.y,z:best.hit.point.z};
+ return best.first;
 }
-function fpeSnapAllNpcsToNavMesh(){
- if(!fpeWalkableFloorMeshes.length)return;
- fpeBranchRaySegments.length=0;
- for(const actor of actors)fpeThreePathSnapNpcToNavMesh(actor);
- for(const survivor of survivors)fpeThreePathSnapNpcToNavMesh(survivor);
- fpeUpdateBranchRayGizmo();
-}
+function fpeUpdateBranchTreeDebug(){fpeUpdateBranchRayGizmo()}
 function perlinSteerMove(agent,target,dt,r,speed){
  const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));
  if(!p||!target||fd<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.85){p.y=FPE_NAV_MESH_Y;return false;}
- const step=Math.min(speed*fd,Math.max(0,dist-.72));
- if(step<=.0001){p.y=FPE_NAV_MESH_Y;return false;}
- const vx=dx/dist,vz=dz/dist;
- // Direct pursuit with existing solid-object collision handling.
+ const waypoint=fpeBranchTreeNextPoint(agent,target);
+ if(!waypoint){agent.navSteeringMode='BRANCH_TREE_NO_ROUTE';p.y=FPE_NAV_MESH_Y;return false;}
+ const dx=waypoint.x-p.x,dz=waypoint.z-p.z,length=Math.hypot(dx,dz);
+ if(length<.0001){p.y=FPE_NAV_MESH_Y;return false;}
+ const step=Math.min(speed*fd,length);
+ const vx=dx/length,vz=dz/length;
  const moved=fpeMoveNpcSafe(agent,vx*step,vz*step,r);
  p.y=FPE_NAV_MESH_Y;
- if(moved){
-  root.rotation.y=Math.atan2(vx,vz);
-  const ud=root.userData||(root.userData={});
-  ud._objectFieldHeading=root.rotation.y;
- }
- agent.navSteeringMode=moved?'DIRECT_CHASE':'DIRECT_CHASE_BLOCKED';
+ if(moved)root.rotation.y=Math.atan2(vx,vz);
+ agent.navSteeringMode=moved?'MIGHTY_BRANCH_TREE_SEARCH':'BRANCH_TREE_BLOCKED';
  return moved;
 }
 function moveSurvivorTowardCollectible(s,target,dt){return perlinSteerMove(s,target,dt,.4,2.1)}

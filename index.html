@@ -139,7 +139,8 @@ fpeBranchRayGizmo.name='FPE_Branching_Navmesh_Ray_Gizmo';
 fpeBranchRayGizmo.visible=false;
 fpeBranchRayGizmo.frustumCulled=false;
 scene.add(fpeBranchRayGizmo);
-const fpeBranchRayMaxDepth=10;
+const fpeBranchRayMaxDepth=25;
+const fpeBranchRayBeamWidth=12; // prune weaker branches at every depth
 const fpeBranchRayStep=2.4; // long child-ray reach, in world units
 const fpeBranchRaySampleStep=.18; // collision/floor checks along each long ray
 const fpeBranchRaySplitAngle=.62;
@@ -199,8 +200,8 @@ function fpeBranchTreeNextPoint(agent,target){
    fpeBranchRaySegment(node.x,node.z,lastX,lastZ,p.y+.12,!blockedRay);
    if(lastHit){
     const first=node.first||new THREE.Vector3(lastX,p.y,lastZ);
-    const progress=((lastX-p.x)*dx+(lastZ-p.z)*dz)/Math.max(.0001,dist);
-    const score=progress-node.depth*.012;
+    const remaining=Math.hypot(target.x-lastX,target.z-lastZ);
+    const score=-remaining+node.depth*.001;
     if(score>bestScore){bestScore=score;best={first,hit:lastHit,depth:node.depth,dir:node.dir.clone()};}
    }
    if(!blockedRay){
@@ -216,7 +217,13 @@ function fpeBranchTreeNextPoint(agent,target){
     {x:lastX,z:lastZ,dir:right,depth:node.depth+1,first:node.first||new THREE.Vector3(lastX,p.y,lastZ)}
    );
   }
-  frontier=next;
+  // Keep only the most promising branches before exploring the next depth.
+  next.sort((a,b)=>{
+   const da=Math.hypot(target.x-a.x,target.z-a.z),db=Math.hypot(target.x-b.x,target.z-b.z);
+   const aa=(a.dir.x*dx+a.dir.y*dz)/Math.max(.0001,dist),ab=(b.dir.x*dx+b.dir.y*dz)/Math.max(.0001,dist);
+   return (da-aa*.35)-(db-ab*.35);
+  });
+  frontier=next.slice(0,fpeBranchRayBeamWidth);
  }
  if(!best)return null;
  ud._branchTreeHeading=Math.atan2(best.dir.x,best.dir.y);

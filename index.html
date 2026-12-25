@@ -26,12 +26,25 @@ const CHUNK=24,chunkRecords=new Map(),chunkQueue=[];let lastChunkCenter='';
 function addChunk(cx,cz){
  const key=cx+','+cz;if(chunkRecords.has(key))return;
  const meshes=[],bounds=[],x0=cx*CHUNK,z0=cz*CHUNK;
- const add=(x,y,z,w,h,d,m=mats.wall,solidFlag=true)=>{const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);if(solidFlag){mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh)}else if(m===mats.floor){mesh.userData.walkableFloor=true;fpeWalkableFloorMeshes.push(mesh)}scene.add(mesh);meshes.push(mesh);if(solidFlag){const b={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(b);bounds.push(b)}};
+ const add=(x,y,z,w,h,d,m=mats.wall,solidFlag=true)=>{const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);if(solidFlag){mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh)}scene.add(mesh);meshes.push(mesh);if(solidFlag){const b={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(b);bounds.push(b)}};
  add(x0,-.2,z0,CHUNK,.4,CHUNK,mats.floor,false);
  add(x0,3.25,z0,CHUNK,.18,CHUNK,mats.trim,false); // roof over every generated room
  for(const side of [-1,1]){add(x0+side*12,1.5,z0-7,.25,3,10);add(x0+side*12,1.5,z0+7,.25,3,10);add(x0-7,1.5,z0+side*12,10,3,.25);add(x0+7,1.5,z0+side*12,10,3,.25)}
  const seed=Math.abs((cx*73856093)^(cz*19349663));
  for(let n=0;n<6;n++){const dx=(seed+n*17)%17-8,dz=(seed+n*29)%17-8;if(Math.abs(dx)<3||Math.abs(dz)<3)continue;add(x0+dx,.55,z0+dz,1.7,.9,1.2,mats.desk)}
+ // Build a polygon floor mask with real holes around walls and desks.
+ const floorShape=new THREE.Shape();
+ floorShape.moveTo(-12,-12);floorShape.lineTo(12,-12);floorShape.lineTo(12,12);floorShape.lineTo(-12,12);floorShape.closePath();
+ for(const b of bounds){
+  const left=THREE.MathUtils.clamp(b.minX-x0-.55,-12,12),right=THREE.MathUtils.clamp(b.maxX-x0+.55,-12,12);
+  const top=THREE.MathUtils.clamp(-(b.minZ-z0-.55),-12,12),bottom=THREE.MathUtils.clamp(-(b.maxZ-z0+.55),-12,12);
+  if(right-left<.04||top-bottom<.04)continue;
+  const hole=new THREE.Path();hole.moveTo(left,top);hole.lineTo(left,bottom);hole.lineTo(right,bottom);hole.lineTo(right,top);hole.closePath();floorShape.holes.push(hole);
+ }
+ const floorMask=new THREE.Mesh(new THREE.ShapeGeometry(floorShape),new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));
+ floorMask.name='FPE NPC walkable floor polygon mask';floorMask.rotation.x=-Math.PI/2;floorMask.position.set(x0,.006,z0);
+ floorMask.userData.walkableFloor=true;floorMask.userData.navigationOnly=true;floorMask.userData.sensorOnly=true;floorMask.userData.noCollision=true;
+ scene.add(floorMask);meshes.push(floorMask);fpeWalkableFloorMeshes.push(floorMask);
  const record={meshes,bounds,cx,cz,pickups:[]};chunkRecords.set(key,record);
  // Every generated school chunk automatically receives two reachable paper collectibles.
  let made=0;

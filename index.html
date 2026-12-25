@@ -16,7 +16,7 @@ const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,130);camer
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=false;document.body.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xeaf3ff,0x655748,2));const sun=new THREE.DirectionalLight(0xffffff,1.8);sun.position.set(20,35,10);scene.add(sun);
 const mats={floor:new THREE.MeshLambertMaterial({color:0xbebbb1}),wall:new THREE.MeshLambertMaterial({color:0xd8d2c6}),trim:new THREE.MeshLambertMaterial({color:0x665c5b}),desk:new THREE.MeshLambertMaterial({color:0x79543b}),paper:new THREE.MeshLambertMaterial({color:0xf8efc9}),dark:new THREE.MeshLambertMaterial({color:0x292329}),cream:new THREE.MeshLambertMaterial({color:0xe9ded0})};
-const obstacles=[];const navObstacleMeshes=[];const actors=[];const pickups=[];const keys={};let started=false,dead=false,hp=100,papers=0,elapsed=0,lastHit=-10,phase=0,yaw=0,pitch=0,playerRespawnAt=0;
+const obstacles=[];const navObstacleMeshes=[];const fpeWalkableFloorMeshes=[];const actors=[];const pickups=[];const keys={};let started=false,dead=false,hp=100,papers=0,elapsed=0,lastHit=-10,phase=0,yaw=0,pitch=0,playerRespawnAt=0;
 const player={pos:new THREE.Vector3(0,0,22),radius:.42};
 
 function solid(x,y,z,w,h,d,material=mats.wall){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh);scene.add(mesh);const box={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(box);return mesh}
@@ -24,7 +24,7 @@ const CHUNK=24,chunkRecords=new Map(),chunkQueue=[];let lastChunkCenter='';
 function addChunk(cx,cz){
  const key=cx+','+cz;if(chunkRecords.has(key))return;
  const meshes=[],bounds=[],x0=cx*CHUNK,z0=cz*CHUNK;
- const add=(x,y,z,w,h,d,m=mats.wall,solidFlag=true)=>{const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);if(solidFlag){mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh)}scene.add(mesh);meshes.push(mesh);if(solidFlag){const b={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(b);bounds.push(b)}};
+ const add=(x,y,z,w,h,d,m=mats.wall,solidFlag=true)=>{const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);if(solidFlag){mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh)}else if(m===mats.floor){mesh.userData.walkableFloor=true;fpeWalkableFloorMeshes.push(mesh)}scene.add(mesh);meshes.push(mesh);if(solidFlag){const b={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(b);bounds.push(b)}};
  add(x0,-.2,z0,CHUNK,.4,CHUNK,mats.floor,false);
  add(x0,3.25,z0,CHUNK,.18,CHUNK,mats.trim,false); // roof over every generated room
  for(const side of [-1,1]){add(x0+side*12,1.5,z0-7,.25,3,10);add(x0+side*12,1.5,z0+7,.25,3,10);add(x0-7,1.5,z0+side*12,10,3,.25);add(x0+7,1.5,z0+side*12,10,3,.25)}
@@ -44,45 +44,16 @@ function updateChunks(){
  const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;let changed=false;
  if(key!==lastChunkCenter){lastChunkCenter=key;for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)if(!chunkRecords.has(x+','+z)&&!chunkQueue.some(q=>q[0]===x&&q[1]===z))chunkQueue.push([x,z])}
  if(chunkQueue.length){addChunk(...chunkQueue.shift());changed=true;}
- for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}for(const p of rec.pickups||[]){scene.remove(p);const pi=pickups.indexOf(p);if(pi>=0)pickups.splice(pi,1)}chunkRecords.delete(key);changed=true}}
+ for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);const fi=fpeWalkableFloorMeshes.indexOf(m);if(fi>=0)fpeWalkableFloorMeshes.splice(fi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}for(const p of rec.pickups||[]){scene.remove(p);const pi=pickups.indexOf(p);if(pi>=0)pickups.splice(pi,1)}chunkRecords.delete(key);changed=true}}
  if(changed)fpeRebuildNavMesh();
 }
 // Ensure the spawn tile exists before the first rendered frame.
 addChunk(0,1);
 
-// Joined blue navigation surface: one live plane for all loaded school chunks.
-// Obstacle footprints are unioned before becoming ShapeGeometry holes, so
-// overlapping desks/walls cannot accidentally fill a clipped-out region.
-let fpeJoinedNavMesh=null;
+// Walkable floor geometry is queried directly; no generated/blue navmesh is required.
 const FPE_NAV_MESH_Y=.04;
 const FPE_NAV_AGENT_RADIUS=.42;
-function fpeRebuildNavMesh(){
- const records=[...chunkRecords.values()];
- if(!records.length)return;
- let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
- for(const rec of records){minX=Math.min(minX,rec.cx*CHUNK);minZ=Math.min(minZ,rec.cz*CHUNK);maxX=Math.max(maxX,(rec.cx+1)*CHUNK);maxZ=Math.max(maxZ,(rec.cz+1)*CHUNK);}
- // Expand each solid footprint by the NPC radius, then union overlapping
- // Z spans in each X slab. Build only the remaining walkable rectangles.
- const cuts=obstacles.map(b=>({minX:Math.max(minX,b.minX-FPE_NAV_AGENT_RADIUS),maxX:Math.min(maxX,b.maxX+FPE_NAV_AGENT_RADIUS),minZ:Math.max(minZ,b.minZ-FPE_NAV_AGENT_RADIUS),maxZ:Math.min(maxZ,b.maxZ+FPE_NAV_AGENT_RADIUS)})).filter(b=>b.minX<b.maxX&&b.minZ<b.maxZ);
- const xs=[...new Set([minX,maxX,...cuts.flatMap(b=>[b.minX,b.maxX])])].sort((a,b)=>a-b);
- const positions=[];
- const quad=(x0,z0,x1,z1)=>{positions.push(x0,.04,z0,x1,.04,z0,x1,.04,z1,x0,.04,z0,x1,.04,z1,x0,.04,z1)};
- for(let i=0;i<xs.length-1;i++){
-  const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;
-  const spans=cuts.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]);
-  const merged=[];
-  for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice());}
-  let z=minZ;
-  for(const hole of merged){if(hole[0]>z+1e-5)quad(x0,z,x1,hole[0]);z=Math.max(z,hole[1]);}
-  if(z<maxZ-1e-5)quad(x0,z,x1,maxZ);
- }
- const geo=new THREE.BufferGeometry();
- geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
- geo.computeVertexNormals();
- if(!fpeJoinedNavMesh){fpeJoinedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:.18,depthWrite:false}));fpeJoinedNavMesh.name='FPE_Joined_Blue_PolygonClipped_NavigationMesh';fpeJoinedNavMesh.userData.navigationFloorMask=true;fpeJoinedNavMesh.frustumCulled=false;scene.add(fpeJoinedNavMesh);}
- else{fpeJoinedNavMesh.geometry.dispose();fpeJoinedNavMesh.geometry=geo;}
- fpeJoinedNavMesh.position.set(0,0,0);fpeJoinedNavMesh.rotation.set(0,0,0);fpeJoinedNavMesh.updateMatrixWorld(true);
-}
+function fpeRebuildNavMesh(){} // retained as a harmless chunk-update hook; no mesh is built.
 updateChunks();
 fpeRebuildNavMesh();
 function navClear(x1,z1,x2,z2,r=.42){
@@ -199,14 +170,16 @@ function fpeUpdateBranchRayGizmo(){
 }
 function fpeThreePathSnapNpcToNavMesh(agent){
  const root=agent?.root;
- if(!root||!fpeJoinedNavMesh)return false;
- fpeJoinedNavMesh.updateMatrixWorld(true);
+ if(!root||!fpeWalkableFloorMeshes.length)return false;
+ for(const floor of fpeWalkableFloorMeshes)floor.updateMatrixWorld(true);
  const originY=root.position.y+5;
  const castAt=(x,z)=>{
   fpeNavGroundRaycaster.set(new THREE.Vector3(x,originY,z),fpeNavGroundDown);
   fpeNavGroundRaycaster.near=0;
   fpeNavGroundRaycaster.far=20;
-  return fpeNavGroundRaycaster.intersectObject(fpeJoinedNavMesh,false)[0]||null;
+  const floorHit=fpeNavGroundRaycaster.intersectObjects(fpeWalkableFloorMeshes,false)[0]||null;
+   if(!floorHit||blocked(x,z,FPE_NAV_AGENT_RADIUS))return null;
+   return floorHit;
  };
  let hit=castAt(root.position.x,root.position.z);
  if(!hit){
@@ -248,7 +221,7 @@ function fpeThreePathSnapNpcToNavMesh(agent){
  return true;
 }
 function fpeSnapAllNpcsToNavMesh(){
- if(!fpeJoinedNavMesh)return;
+ if(!fpeWalkableFloorMeshes.length)return;
  fpeBranchRaySegments.length=0;
  for(const actor of actors)fpeThreePathSnapNpcToNavMesh(actor);
  for(const survivor of survivors)fpeThreePathSnapNpcToNavMesh(survivor);

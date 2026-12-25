@@ -395,7 +395,8 @@ function fpeCrowdSeparation(root,minGap=1.05){const p=root.position,force={x:0,z
 function moveSurvivorDirectly(s,target,dt,speed=2.35){
  const root=s?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
  if(!root||!p||!target||fd<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ const route=gameYukaWaypoint(root,target.x,target.z),moveTarget=route||target;
+ const dx=moveTarget.x-p.x,dz=moveTarget.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.025)return false;
  const travel=Math.min(speed*fd,dist);
  const bx=p.x,bz=p.z;
@@ -602,7 +603,14 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  root.userData._perlinSteerDiagnostics={noise,bend,mode:base.branch?'PERLIN_OBSTACLE_AVOID':'PERLIN_FLOW'};
  return {...base,x,z};
 }
-function directTargetSteer(root,targetX,targetZ,radius,hits){return npcContinuousTrailSteer(root,targetX,targetZ,perlinSteer(root,targetX,targetZ,radius,hits));}
+function directTargetSteer(root,targetX,targetZ,radius,hits){
+ const route=gameYukaWaypoint(root,targetX,targetZ),steerTarget=route||{x:targetX,z:targetZ};
+ const local=perlinSteer(root,steerTarget.x,steerTarget.z,radius,hits);
+ const result=npcContinuousTrailSteer(root,steerTarget.x,steerTarget.z,local);
+ const ud=root?.userData||(root&&(root.userData={}));
+ if(ud)ud._yukaPathDiagnostics={active:!!route,waypoint:route?{x:route.x,z:route.z}:null,version:gameYukaNav.version};
+ return {...result,yukaPathActive:!!route};
+}
 
 
 function npcHardSnapPositionToTrail(root,maxOffset=.55){

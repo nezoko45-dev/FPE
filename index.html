@@ -321,6 +321,7 @@ function fpeSyncYukaObstacles(){
  for(const e of fpeYukaObstacleMap.values())fpeYukaObstacleEntities.push(e);
 }
 let fpeYukaObstacleSyncAt=0;
+function fpeCrowdSeparation(root,minGap=1.05){const p=root.position,force={x:0,z:0};for(const other of survivors){if(other.root===root)continue;const q=other.root.position,dx=p.x-q.x,dz=p.z-q.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<minGap){const k=(minGap-d)/d;force.x+=dx*k;force.z+=dz*k}}for(const other of actors){if(other.root===root)continue;const q=other.root?.position||other.position;if(!q)continue;const dx=p.x-q.x,dz=p.z-q.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<.9){const k=(.9-d)/d;force.x+=dx*k;force.z+=dz*k}}const n=Math.hypot(force.x,force.z);if(n>1){force.x/=n;force.z/=n}return force}
 function fpeYukaSteerSurvivor(s,target,dt,speed=2.35){
  const root=s.root,p=root.position,vehicle=s.yukaVehicle,fd=Math.min(Math.max(dt,0),.05);
  if(!vehicle||!target||fd<=0)return false;
@@ -330,7 +331,7 @@ function fpeYukaSteerSurvivor(s,target,dt,speed=2.35){
  vehicle.position.set(p.x,0,p.z);vehicle.maxSpeed=speed;
  vehicle.velocity.y=0;
  vehicle.update(fd);
- const dx=vehicle.position.x-p.x,dz=vehicle.position.z-p.z;
+ let dx=vehicle.position.x-p.x,dz=vehicle.position.z-p.z;const crowd=fpeCrowdSeparation(root,1.15);dx+=crowd.x*Math.min(.11,fd*2.2);dz+=crowd.z*Math.min(.11,fd*2.2);
  vehicle.position.set(p.x,0,p.z);
  if(Math.hypot(dx,dz)<.0005){vehicle.velocity.set(0,0,0);return false}
  const beforeX=p.x,beforeZ=p.z;

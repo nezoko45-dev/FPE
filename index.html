@@ -85,8 +85,8 @@ let steeringSphereGizmosVisible=false;const steeringSphereGizmoMeshes=new Set();
 function ensureNPCSteeringSphere(actor){
  const ud=actor.userData||(actor.userData={});
  if(!ud._steeringSphere){
-  const mesh=new THREE.Mesh(new THREE.SphereGeometry(.90,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));
-  mesh.name='NPC 0.90-unit steering sphere';mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh;
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));
+  mesh.name='NPC 5-unit steering sphere';mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh;
  }
  ud._steeringSphere.visible=steeringSphereGizmosVisible;
  return ud._steeringSphere;
@@ -97,7 +97,7 @@ function fpeSphereEdgeDirection(agent,dx,dz,radius){
  let best=null;
  for(const b of obstacles){
   const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),ox=qx-p.x,oz=qz-p.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  if(clearance>.90||((ox*gx+oz*gz)/Math.max(.001,d))<-.18)continue;
+  if(clearance>5||((ox*gx+oz*gz)/Math.max(.001,d))<-.18)continue;
   if(!best||clearance<best.clearance)best={b,qx,qz,ox,oz,d,clearance};
  }
  if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}

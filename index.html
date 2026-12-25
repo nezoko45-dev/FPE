@@ -222,7 +222,7 @@ function fpeBranchRaySteer(actor,targetX,targetZ,radius){
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return {x:0,z:0,branch:false};
  const gx=dx/dist,gz=dz/dist;
- // Nearby obstacle bounds guide tangent steering; the visual camera chooses the clearer side.
+ // Nearby obstacle bounds guide tangent steering; the fixed tangent lock keeps the chosen side stable.
  const hits=npcVisionObstacleHits(root,obstacles.map(b=>({minX:b.minX,maxX:b.maxX,minY:0,maxY:3,minZ:b.minZ,maxZ:b.maxZ})),radius);
  let best=null;
  for(const hit of hits){
@@ -250,7 +250,6 @@ function fpeBranchRaySteer(actor,targetX,targetZ,radius){
   ud._visualTangentSteering=null;
   ud._npcVisionInspection=null;
   ud._npcVisionInspectedKey=null;
-  npcUpdateVisionInspection(root);
   return {x:gx,z:gz,branch:false,obstacleContact:false,waypointDistance:dist};
  }
 

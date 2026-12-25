@@ -131,70 +131,47 @@ function fpePerlinNoise(x,z,seed=0){
  return lerp(lerp(a,b,fade(fx)),lerp(c,d,fade(fx)),fade(fz));
 }
 function fpeTargetVectorAt(x,z,target,radius=.4){
- const dx=target.x-x,dz=target.z-z,dist=Math.hypot(dx,dz)||1,gx=dx/dist,gz=dz/dist;
- // Three independent forces: goal attraction, true surface-normal repulsion,
- // and a smaller tangent force that chooses the side toward the goal.
- let vx=gx*3.0,vz=gz*3.0;
- const range=7;
- for(const b of obstacles){
-  const minX=b.minX-radius-.12,maxX=b.maxX+radius+.12,minZ=b.minZ-radius-.12,maxZ=b.maxZ+radius+.12;
+ const dx=target.x-x,dz=target.z-z,dist=Math.hypot(dx,dz)||1;
+ const steering={x:dx/dist,z:dz/dist},repulsion={x:0,z:0},tangent={x:0,z:0},range=5.2;
+ for(const box of obstacles){
+  const minX=box.minX-radius-.12,maxX=box.maxX+radius+.12,minZ=box.minZ-radius-.12,maxZ=box.maxZ+radius+.12;
   const qx=THREE.MathUtils.clamp(x,minX,maxX),qz=THREE.MathUtils.clamp(z,minZ,maxZ);
-  let ox=x-qx,oz=z-qz,d=Math.hypot(ox,oz),nx,nz;
-  if(d>.0001){nx=ox/d;nz=oz/d}
-  else{
-   const sides=[{d:x-minX,x:-1,z:0},{d:maxX-x,x:1,z:0},{d:z-minZ,x:0,z:-1},{d:maxZ-z,x:0,z:1}].sort((a,b)=>a.d-b.d);
+  let nx=x-qx,nz=z-qz,d=Math.hypot(nx,nz);
+  if(d>.0001){nx/=d;nz/=d}else{
+   const sides=[{d:x-minX,x:-1,z:0},{d:maxX-x,x:1,z:0},{d:z-minZ,x:0,z:-1},{d:maxZ-z,x:0,z:1}].sort((u,v)=>u.d-v.d);
    nx=sides[0].x;nz=sides[0].z;d=0;
   }
   if(d>=range)continue;
   const influence=(range-d)/range;
-  const repulsion=18*influence*influence/Math.max(.18,d);
-  vx+=nx*repulsion;vz+=nz*repulsion;
-  let tx=-nz,tz=nx;if(tx*gx+tz*gz<0){tx=-tx;tz=-tz}
-  const tangent=2.6*influence*influence;
-  vx+=tx*tangent;vz+=tz*tangent;
+  const strength=1.35*influence*influence;
+  repulsion.x+=nx*strength;repulsion.z+=nz*strength;
+  let tx=-nz,tz=nx;if(tx*steering.x+tz*steering.z<0){tx=-tx;tz=-tz}
+  const tg=.72*influence*influence;
+  tangent.x+=tx*tg;tangent.z+=tz*tg;
  }
- return {x:vx,z:vz};
+ const cap=(v,max)=>{const n=Math.hypot(v.x,v.z);if(n>max){v.x*=max/n;v.z*=max/n}};
+ cap(repulsion,1.35);cap(tangent,.9);
+ return {steering,repulsion,tangent};
 }
-
-let perlinGizmosEnabled=false;
-const perlinGizmoArrows=new Map();
-function updatePerlinGizmo(actor,vx,vz){
- if(!actor?.position||!Number.isFinite(vx)||!Number.isFinite(vz))return;
- let arrow=perlinGizmoArrows.get(actor);
- if(!arrow){
-  arrow=new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(),4,0x55f5ff,.8,.38);
-  arrow.renderOrder=30;arrow.line.material.depthTest=false;arrow.cone.material.depthTest=false;scene.add(arrow);perlinGizmoArrows.set(actor,arrow);
- }
- arrow.position.set(actor.position.x,actor.position.y+.48,actor.position.z);
- arrow.setDirection(new THREE.Vector3(vx,0,vz).normalize());arrow.setLength(4,.8,.38);arrow.visible=perlinGizmosEnabled;
-}
-function togglePerlinGizmos(){
- perlinGizmosEnabled=!perlinGizmosEnabled;
- for(const arrow of perlinGizmoArrows.values())arrow.visible=perlinGizmosEnabled;
-}
-
-document.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){e.stopImmediatePropagation();togglePerlinGizmos()}});
 function perlinSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;
- const ud=agent.root.userData||(agent.root.userData={}),field=fpeTargetVectorAt(p.x,p.z,target,r);
- const fl=Math.hypot(field.x,field.z)||1,fx=field.x/fl,fz=field.z/fl;
- const heading=Number.isFinite(ud._objectFieldHeading)?ud._objectFieldHeading:(agent.root.rotation.y||Math.atan2(dx,dz));
- const hx=Math.sin(heading),hz=Math.cos(heading);
+ const ud=agent.root.userData||(agent.root.userData={}),forces=fpeTargetVectorAt(p.x,p.z,target,r);
+ const desired={x:forces.steering.x+forces.repulsion.x*.9+forces.tangent.x*.75,z:forces.steering.z+forces.repulsion.z*.9+forces.tangent.z*.75};
+ const dl=Math.hypot(desired.x,desired.z)||1;desired.x/=dl;desired.z/=dl;
  const step=Math.min(speed*fd,Math.max(0,dist-.85));if(step<=.0001)return false;
  const angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180];
  let chosen=null;
  for(let i=0;i<angles.length;i++){
-  const a=angles[i]*Math.PI/180,c=Math.cos(a),s=Math.sin(a),cx=fx*c-fz*s,cz=fx*s+fz*c;
+  const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),cx=desired.x*c-desired.z*sn,cz=desired.x*sn+desired.z*c;
   if(!navClear(p.x,p.z,p.x+cx*step,p.z+cz*step,r+.12))continue;
-  const goalProgress=(cx*dx+cz*dz)/dist,fieldAlignment=cx*fx+cz*fz,inertia=cx*hx+cz*hz;
-  const score=fieldAlignment*2.25+goalProgress*.9+inertia*.06-i*.00001;
+  const score=(cx*forces.steering.x+cz*forces.steering.z)*1.05+(cx*forces.repulsion.x+cz*forces.repulsion.z)*.72+(cx*forces.tangent.x+cz*forces.tangent.z)*.62-i*.00001;
   if(!chosen||score>chosen.score)chosen={x:cx,z:cz,score};
  }
- if(!chosen){agent.navSteeringMode='OBJECT_FIELD_BLOCKED';return false}
+ if(!chosen){agent.navSteeringMode='THREE_BEHAVIOR_BLOCKED';return false}
  p.x+=chosen.x*step;p.z+=chosen.z*step;agent.root.rotation.y=Math.atan2(chosen.x,chosen.z);
  ud._objectFieldHeading=agent.root.rotation.y;updatePerlinGizmo(agent.root,chosen.x,chosen.z);
- agent.navSteeringMode='THREE_FORCE_OBJECT_FIELD';return true;
+ agent.navSteeringMode='REPULSION_STEERING_TANGENT';return true;
 }
 function moveSurvivorTowardCollectible(s,target,dt){return perlinSteerMove(s,target,dt,.4,2.1)}
 

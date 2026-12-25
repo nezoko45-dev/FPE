@@ -135,40 +135,16 @@ function fpeSphereEdgeDirection(agent,dx,dz,radius){
  }
  return lock.side===1?{x:-nz,z:nx}:{x:nz,z:-nx};
 }function fpeMoveNpcSafe(agent,dx,dz,r){
- const sphereDirection=fpeSphereEdgeDirection(agent,dx,dz,r);dx=sphereDirection.x*Math.hypot(dx,dz);dz=sphereDirection.z*Math.hypot(dx,dz);
- const p=agent.root.position,length=Math.hypot(dx,dz);
- if(length<.0001)return false;
- const radius=Math.max(.1,r+.035),skin=.012;
- let x=p.x,z=p.z,rx=dx,rz=dz,moved=false;
- // Kinematic physics body: sweep to first collider contact, then project
- // the remaining displacement onto the contacted surface tangent.
- for(let pass=0;pass<5;pass++){
-  const len=Math.hypot(rx,rz);if(len<.0001)break;
-  let hit=1,hnx=0,hnz=0;
-  for(const box of obstacles){
-   const minX=box.minX-radius,maxX=box.maxX+radius,minZ=box.minZ-radius,maxZ=box.maxZ+radius;
-   if(x>minX&&x<maxX&&z>minZ&&z<maxZ){
-    const sides=[{d:x-minX,nx:-1,nz:0},{d:maxX-x,nx:1,nz:0},{d:z-minZ,nx:0,nz:-1},{d:maxZ-z,nx:0,nz:1}].sort((u,v)=>u.d-v.d);
-    x+=sides[0].nx*(sides[0].d+skin);z+=sides[0].nz*(sides[0].d+skin);moved=true;
-   }
-   let tx0=-Infinity,tx1=Infinity,tz0=-Infinity,tz1=Infinity,nx=0,nz=0;
-   if(Math.abs(rx)<1e-9){if(x<=minX||x>=maxX)continue}
-   else{const u=(minX-x)/rx,v=(maxX-x)/rx;tx0=Math.min(u,v);tx1=Math.max(u,v);nx=rx>0?-1:1}
-   if(Math.abs(rz)<1e-9){if(z<=minZ||z>=maxZ)continue}
-   else{const u=(minZ-z)/rz,v=(maxZ-z)/rz;tz0=Math.min(u,v);tz1=Math.max(u,v)}
-   const enter=Math.max(tx0,tz0),leave=Math.min(tx1,tz1);
-   if(enter<0||enter>leave||enter>hit||enter>1||leave<0)continue;
-   if(tx0>tz0){hnx=nx;hnz=0}else{hnx=0;hnz=rz>0?-1:1}
-   hit=enter;
-  }
-  if(hit>=1){x+=rx;z+=rz;moved=true;break}
-  const advance=Math.max(0,hit-Math.min(skin/len,.08));
-  x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
-  const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*hnx+leftZ*hnz;
-  if(into<0){rx=leftX-into*hnx;rz=leftZ-into*hnz}else break;
- }
- if(moved){p.x=x;p.z=z}
- return moved;
+  // Obstacles are sensed by the 5-unit steering sphere, not treated as
+  // physical barriers. Let the NPC overlap the sensed volume while the
+  // sphere-boundary tangent redirects its movement around the object.
+  const direction=fpeSphereEdgeDirection(agent,dx,dz,r);
+  const length=Math.hypot(dx,dz);
+  if(length<.0001)return false;
+  const p=agent.root.position;
+  p.x+=direction.x*length;
+  p.z+=direction.z*length;
+  return true;
 }
 function fpeCornerEscape(agent,fx,fz,dt,r,speed){
  const p=agent.root.position,step=Math.min(Math.max(speed*dt,.12),.28),radius=Math.max(.1,r+.035);

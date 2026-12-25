@@ -13,6 +13,13 @@
 import * as THREE from 'three';
 import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+
+function gameYukaMergeRects(rects){
+ const xs=[...new Set(rects.flatMap(b=>[b.minX,b.maxX]))].sort((a,b)=>a-b),out=[],active=new Map();
+ for(let i=0;i<xs.length-1;i++){const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;const spans=rects.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice())}const next=new Map();for(const [z0,z1] of merged){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const rect={minX:x0,maxX:x1,minZ:z0,maxZ:z1};out.push(rect);next.set(key,rect)}}active.clear();for(const [key,rect] of next)active.set(key,rect)}
+ return out;
+}
+
 const gameYukaNav={mesh:null,mask:null,version:0};
 function buildGameYukaNav(mask){if(!mask?.geometry?.attributes?.position)return null;mask.updateMatrixWorld(true);const g=mask.geometry,a=g.attributes.position,idx=g.index?.array,polys=[],count=idx?idx.length/3:a.count/3;for(let i=0;i<count;i++){const ids=idx?[idx[i*3],idx[i*3+1],idx[i*3+2]]:[i*3,i*3+1,i*3+2];const pts=ids.map(k=>{const v=new THREE.Vector3().fromBufferAttribute(a,k);mask.localToWorld(v);return v});const area=(pts[1].x-pts[0].x)*(pts[2].z-pts[0].z)-(pts[1].z-pts[0].z)*(pts[2].x-pts[0].x);if(Math.abs(area)<1e-7)continue;if(area>0)[pts[1],pts[2]]=[pts[2],pts[1]];const poly=new YUKA.Polygon();poly.fromContour(pts.map(v=>new YUKA.Vector3(v.x,v.y,v.z)));polys.push(poly)}if(!polys.length)return null;const nav=new YUKA.NavMesh();nav.fromPolygons(polys);gameYukaNav.mesh=nav;gameYukaNav.mask=mask;gameYukaNav.version++;return nav}
 function gameYukaWaypoint(root,targetX,targetZ){const nav=gameYukaNav.mesh,p=root?.position;if(!nav||!p||!Number.isFinite(targetX)||!Number.isFinite(targetZ))return null;const ud=root.userData||(root.userData={}),now=performance.now();let c=ud._yukaMaskPath;if(!c||now-c.at>420||Math.hypot(c.tx-targetX,c.tz-targetZ)>1.15||c.version!==gameYukaNav.version){let path=[];try{path=nav.findPath(new YUKA.Vector3(p.x,p.y,p.z),new YUKA.Vector3(targetX,p.y,targetZ))||[]}catch(e){}c=ud._yukaMaskPath={at:now,tx:targetX,tz:targetZ,version:gameYukaNav.version,path,index:1}}if(!c.path||c.path.length<2)return null;while(c.index<c.path.length-1&&Math.hypot(c.path[c.index].x-p.x,c.path[c.index].z-p.z)<.85)c.index++;const q=c.path[Math.min(c.index,c.path.length-1)];return {x:q.x,z:q.z}}
@@ -56,7 +63,7 @@ function fpeRebuildContinuousFloorMask(){
  const shape=new THREE.Shape();shape.moveTo(xMin,-zMin);shape.lineTo(xMax,-zMin);shape.lineTo(xMax,-zMax);shape.lineTo(xMin,-zMax);shape.closePath();
  const addHole=(left,right,nz,fz)=>{const l=Math.max(xMin,left),r=Math.min(xMax,right),near=Math.max(zMin,nz),far=Math.min(zMax,fz);if(r-l<.04||far-near<.04)return;const h=new THREE.Path();h.moveTo(l,-near);h.lineTo(l,-far);h.lineTo(r,-far);h.lineTo(r,-near);h.closePath();shape.holes.push(h)};
  for(let cx=minCX;cx<=maxCX;cx++)for(let cz=minCZ;cz<=maxCZ;cz++)if(!chunkRecords.has(cx+','+cz))addHole(cx*CHUNK-12,(cx+1)*CHUNK-12,cz*CHUNK-12,(cz+1)*CHUNK-12);
- for(const ob of obstacles)addHole(ob.minX-.55,ob.maxX+.55,ob.minZ-.55,ob.maxZ+.55);
+ const mergedCutouts=gameYukaMergeRects(obstacles.map(ob=>({minX:ob.minX-.55,maxX:ob.maxX+.55,minZ:ob.minZ-.55,maxZ:ob.maxZ+.55})));for(const ob of mergedCutouts)addHole(ob.minX,ob.maxX,ob.minZ,ob.maxZ);
  const geometry=new THREE.ShapeGeometry(shape);
  if(!fpeContinuousFloorMask){fpeContinuousFloorMask=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x1769ff,side:THREE.DoubleSide,transparent:true,opacity:.2,depthWrite:false}));fpeContinuousFloorMask.name='FPE single continuous NPC floor-mask plane';fpeContinuousFloorMask.rotation.x=-Math.PI/2;Object.assign(fpeContinuousFloorMask.userData,{walkableFloor:true,navigationOnly:true,sensorOnly:true,noCollision:true});scene.add(fpeContinuousFloorMask);fpeWalkableFloorMeshes.push(fpeContinuousFloorMask)}
  else{const old=fpeContinuousFloorMask.geometry;fpeContinuousFloorMask.geometry=geometry;old.dispose()}

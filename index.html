@@ -82,6 +82,7 @@ function blocked(x,z,r=.5,fromX=x,fromZ=z){
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 
 let steeringSphereGizmosVisible=false;const steeringSphereGizmoMeshes=new Set();addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){steeringSphereGizmosVisible=!steeringSphereGizmosVisible;for(const mesh of steeringSphereGizmoMeshes)mesh.visible=steeringSphereGizmosVisible}});
+function steeringOvalContains(actor,ox,oz,margin=0){const yaw=actor?.rotation?.y||0,c=Math.cos(yaw),sn=Math.sin(yaw),localX=ox*c-oz*sn,localZ=ox*sn+oz*c,side=3.5+Math.max(0,margin),forward=5+Math.max(0,margin);return (localX*localX)/(side*side)+(localZ*localZ)/(forward*forward)<=1;}
 function ensureNPCSteeringSphere(actor,radius){
  const ud=actor.userData||(actor.userData={});
  if(!ud._steeringSphere){
@@ -93,16 +94,16 @@ function ensureNPCSteeringSphere(actor,radius){
    const phi=Math.PI*ring/rings;
    for(let i=0;i<segments;i++){
     const a=i/segments*Math.PI*2,b=(i+1)/segments*Math.PI*2;
-    points.push(5*Math.sin(phi)*Math.cos(a),5*Math.cos(phi),5*Math.sin(phi)*Math.sin(a),
-                5*Math.sin(phi)*Math.cos(b),5*Math.cos(phi),5*Math.sin(phi)*Math.sin(b));
+    points.push(3.5*Math.sin(phi)*Math.cos(a),5*Math.cos(phi),3.5*Math.sin(phi)*Math.sin(a),
+                3.5*Math.sin(phi)*Math.cos(b),5*Math.cos(phi),3.3.5*Math.sin(phi)*Math.sin(b));
    }
   }
   for(let meridian=0;meridian<24;meridian++){
    const a=meridian/24*Math.PI*2;
    for(let i=0;i<segments;i++){
     const p1=Math.PI*i/segments,p2=Math.PI*(i+1)/segments;
-    points.push(5*Math.sin(p1)*Math.cos(a),5*Math.cos(p1),5*Math.sin(p1)*Math.sin(a),
-                5*Math.sin(p2)*Math.cos(a),5*Math.cos(p2),5*Math.sin(p2)*Math.sin(a));
+    points.push(3.5*Math.sin(p1)*Math.cos(a),5*Math.cos(p1),3.5*Math.sin(p1)*Math.sin(a),
+                3.5*Math.sin(p2)*Math.cos(a),5*Math.cos(p2),3.5*Math.sin(p2)*Math.sin(a));
    }
   }
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
@@ -117,11 +118,11 @@ function fpeSphereEdgeDirection(agent,dx,dz,radius){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),goalLen=Math.hypot(dx,dz)||1,gx=dx/goalLen,gz=dz/goalLen;
  ensureNPCSteeringSphere(root,radius);
  let best=null;const boundaryStates=ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map());let boundaryCrossed=false;
- const scanNow=performance.now();if(!Number.isFinite(ud._sphereCollisionScanAt)||scanNow-ud._sphereCollisionScanAt>=100){ud._sphereCollisionScanAt=scanNow;const contacts=[];for(const b of obstacles){const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),d=Math.hypot(qx-p.x,qz-p.z),intersects=d-radius<=5,key=b.id||b,was=boundaryStates.get(key);if(was!==undefined&&was!==intersects)boundaryCrossed=true;boundaryStates.set(key,intersects);if(intersects)contacts.push(b)}ud._sphereCollisionContacts=contacts;ud._sphereBoundaryCrossed=boundaryCrossed;if(boundaryCrossed)ud._sphereBoundaryRevision=(ud._sphereBoundaryRevision||0)+1}
+ const scanNow=performance.now();if(!Number.isFinite(ud._sphereCollisionScanAt)||scanNow-ud._sphereCollisionScanAt>=100){ud._sphereCollisionScanAt=scanNow;const contacts=[];for(const b of obstacles){const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),d=Math.hypot(qx-p.x,qz-p.z),intersects=steeringOvalContains(root,qx-p.x,qz-p.z,radius),key=b.id||b,was=boundaryStates.get(key);if(was!==undefined&&was!==intersects)boundaryCrossed=true;boundaryStates.set(key,intersects);if(intersects)contacts.push(b)}ud._sphereCollisionContacts=contacts;ud._sphereBoundaryCrossed=boundaryCrossed;if(boundaryCrossed)ud._sphereBoundaryRevision=(ud._sphereBoundaryRevision||0)+1}
  const scanContacts=ud._sphereCollisionContacts||[];
  for(const b of scanContacts){
   const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),ox=qx-p.x,oz=qz-p.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  if(clearance>5||(d>.001&&ox*gx+oz*gz<=0))continue;
+  if(!steeringOvalContains(root,ox,oz,radius)||(d>.001&&ox*gx+oz*gz<=0))continue;
   if(!best||clearance<best.clearance)best={b,qx,qz,ox,oz,d,clearance};
  }
  if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}

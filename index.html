@@ -132,7 +132,7 @@ function fpePerlinNoise(x,z,seed=0){
  return lerp(lerp(a,b,fade(fx)),lerp(c,d,fade(fx)),fade(fz));
 }
 // Nearby-object candidate steering. Candidates are generated around objects within 23 units.
-const FPE_OBJECT_CANDIDATE_RANGE=23;
+const FPE_OBJECT_CANDIDATE_RANGE=8;
 const FPE_POSITION_STEP=1.05;
 const FPE_POSITION_AGENT_RADIUS=.42;
 function fpePositionBranchNextPoint(agent,target,r=FPE_POSITION_AGENT_RADIUS){

@@ -117,15 +117,13 @@ function fpeSphereEdgeDirection(agent,dx,dz,radius){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),goalLen=Math.hypot(dx,dz)||1,gx=dx/goalLen,gz=dz/goalLen;
  ensureNPCSteeringSphere(root,radius);
  let best=null;const boundaryStates=ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map());let boundaryCrossed=false;
- for(const b of obstacles){
+ const scanNow=performance.now();if(!Number.isFinite(ud._sphereCollisionScanAt)||scanNow-ud._sphereCollisionScanAt>=100){ud._sphereCollisionScanAt=scanNow;const contacts=[];for(const b of obstacles){const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),d=Math.hypot(qx-p.x,qz-p.z),intersects=d-radius<=5,key=b.id||b,was=boundaryStates.get(key);if(was!==undefined&&was!==intersects)boundaryCrossed=true;boundaryStates.set(key,intersects);if(intersects)contacts.push(b)}ud._sphereCollisionContacts=contacts;ud._sphereBoundaryCrossed=boundaryCrossed;if(boundaryCrossed)ud._sphereBoundaryRevision=(ud._sphereBoundaryRevision||0)+1}
+ const scanContacts=ud._sphereCollisionContacts||[];
+ for(const b of scanContacts){
   const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),ox=qx-p.x,oz=qz-p.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  const key=b.id||b,intersects=clearance<=5,was=boundaryStates.get(key);
-  if(was!==undefined&&was!==intersects)boundaryCrossed=true;
-  boundaryStates.set(key,intersects);
   if(clearance>5)continue;
   if(!best||clearance<best.clearance)best={b,qx,qz,ox,oz,d,clearance};
  }
- if(boundaryCrossed){ud._sphereBoundaryRevision=(ud._sphereBoundaryRevision||0)+1;ud._sphereBoundaryCrossed=true}else ud._sphereBoundaryCrossed=false;
  if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}
  const key=best.b.id||best.b;
  let nx,nz;

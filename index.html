@@ -66,7 +66,19 @@ function navClear(x1,z1,x2,z2,r=.42){
  }
  return true;
 }
-function blocked(x,z,r=.5){for(const b of obstacles)if(x+r>b.minX&&x-r<b.maxX&&z+r>b.minZ&&z-r<b.maxZ)return true;return false}
+function blocked(x,z,r=.5,fromX=x,fromZ=z){
+ for(const b of obstacles){
+  const minX=b.minX-r,maxX=b.maxX+r,minZ=b.minZ-r,maxZ=b.maxZ+r;
+  const inside=(px,pz)=>px>minX&&px<maxX&&pz>minZ&&pz<maxZ;
+  if(!inside(x,z))continue;
+  if(!inside(fromX,fromZ))return true;
+  const depth=(px,pz)=>Math.min(px-minX,maxX-px,pz-minZ,maxZ-pz);
+  // An NPC already intersecting an expanded object bound may move only
+  // when each substep reduces its penetration, allowing it to back out.
+  if(depth(x,z)>=depth(fromX,fromZ)-1e-4)return true;
+ }
+ return false;
+}
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 
 function fpeMoveNpcSafe(agent,dx,dz,r){
@@ -76,7 +88,7 @@ function fpeMoveNpcSafe(agent,dx,dz,r){
  let nx=p.x,nz=p.z,moved=false;
  // Strict ray tracking: never substitute a wall tangent or target-directed slide.
  for(let i=0;i<steps;i++){
-  if(blocked(nx+sx,nz+sz,radius))break;
+  if(blocked(nx+sx,nz+sz,radius,nx,nz))break;
   nx+=sx;nz+=sz;moved=true;
  }
  if(moved){p.x=nx;p.z=nz}

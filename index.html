@@ -426,7 +426,7 @@ function steerActor(t,dt){
  const state=night?(distance<1.65?'attack':distance<17?'run':'walk'):(distance<.8?'idle':'walk');
  if(state!==t.animState){t.animState=state;teacherAnim(t,state)}
  if(distance>.8){
-  const beforeX=p.x,beforeZ=p.z,lockBefore=p.userData?._sensorTangentLock;
+  const beforeX=p.x,beforeZ=p.z,lockBefore=t.root.userData?._sensorTangentLock;
   perlinSteerMove(t,target,dt,.52,t.speed,night?chosen.root:t.home);
   const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
   const probe=t._teacherStuckProbe||(t._teacherStuckProbe={x:p.x,z:p.z,still:0});
@@ -435,9 +435,9 @@ function steerActor(t,dt){
    if(probe.still>1.1){
     // If the captured tangent route makes no progress, retry the opposite
     // side of the same sensed object and discard residual velocity.
-    p.userData._teacherForcedTangentSide=-lockBefore.side;
-    p.userData._sensorTangentLock=null;
-    const velocity=p.userData._npcMoveVelocity;
+    t.root.userData._teacherForcedTangentSide=-lockBefore.side;
+    t.root.userData._sensorTangentLock=null;
+    const velocity=t.root.userData._npcMoveVelocity;
     if(velocity){velocity.x=0;velocity.z=0}
     probe.still=0;probe.x=p.x;probe.z=p.z;
    }

@@ -41,14 +41,55 @@ function addChunk(cx,cz){
  }
 }
 function updateChunks(){
- const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;
+ const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;let changed=false;
  if(key!==lastChunkCenter){lastChunkCenter=key;for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)if(!chunkRecords.has(x+','+z)&&!chunkQueue.some(q=>q[0]===x&&q[1]===z))chunkQueue.push([x,z])}
- if(chunkQueue.length)addChunk(...chunkQueue.shift());
- for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}for(const p of rec.pickups||[]){scene.remove(p);const pi=pickups.indexOf(p);if(pi>=0)pickups.splice(pi,1)}chunkRecords.delete(key)}}
+ if(chunkQueue.length){addChunk(...chunkQueue.shift());changed=true;}
+ for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}for(const p of rec.pickups||[]){scene.remove(p);const pi=pickups.indexOf(p);if(pi>=0)pickups.splice(pi,1)}chunkRecords.delete(key);changed=true}}
+ if(changed)fpeRebuildNavMesh();
 }
 // Ensure the spawn tile exists before the first rendered frame.
 addChunk(0,1);
 updateChunks();
+fpeRebuildNavMesh();
+
+// Joined blue navigation surface: one live plane for all loaded school chunks.
+// Obstacle footprints are unioned before becoming ShapeGeometry holes, so
+// overlapping desks/walls cannot accidentally fill a clipped-out region.
+let fpeJoinedNavMesh=null;
+const fpeNavRaycaster=new THREE.Raycaster();
+const FPE_NAV_AGENT_RADIUS=.42;
+function fpeRebuildNavMesh(){
+ const records=[...chunkRecords.values()];
+ if(!records.length)return;
+ let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
+ for(const rec of records){minX=Math.min(minX,rec.cx*CHUNK);minZ=Math.min(minZ,rec.cz*CHUNK);maxX=Math.max(maxX,(rec.cx+1)*CHUNK);maxZ=Math.max(maxZ,(rec.cz+1)*CHUNK);}
+ const cuts=obstacles.map(b=>({minX:Math.max(minX,b.minX-FPE_NAV_AGENT_RADIUS),maxX:Math.min(maxX,b.maxX+FPE_NAV_AGENT_RADIUS),minZ:Math.max(minZ,b.minZ-FPE_NAV_AGENT_RADIUS),maxZ:Math.min(maxZ,b.maxZ+FPE_NAV_AGENT_RADIUS)})).filter(b=>b.minX<b.maxX&&b.minZ<b.maxZ);
+ const xs=[...new Set([minX,maxX,...cuts.flatMap(b=>[b.minX,b.maxX])])].sort((a,b)=>a-b),holes=[],active=new Map();
+ for(let i=0;i<xs.length-1;i++){
+  const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;
+  const spans=cuts.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];
+  for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice());}
+  const next=new Map();
+  for(const [z0,z1] of merged){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const rect={minX:x0,maxX:x1,minZ:z0,maxZ:z1};holes.push(rect);next.set(key,rect)}}
+  active.clear();for(const [key,rect] of next)active.set(key,rect);
+ }
+ const shape=new THREE.Shape();shape.moveTo(minX,-minZ);shape.lineTo(maxX,-minZ);shape.lineTo(maxX,-maxZ);shape.lineTo(minX,-maxZ);shape.closePath();
+ for(const b of holes){const h=new THREE.Path();h.moveTo(b.minX,-b.minZ);h.lineTo(b.minX,-b.maxZ);h.lineTo(b.maxX,-b.maxZ);h.lineTo(b.maxX,-b.minZ);h.closePath();shape.holes.push(h);}
+ const geo=new THREE.ShapeGeometry(shape);
+ if(!fpeJoinedNavMesh){fpeJoinedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:.18,depthWrite:false}));fpeJoinedNavMesh.name='FPE_Joined_Blue_PolygonClipped_NavigationMesh';fpeJoinedNavMesh.userData.navigationFloorMask=true;fpeJoinedNavMesh.frustumCulled=false;scene.add(fpeJoinedNavMesh);}
+ else{fpeJoinedNavMesh.geometry.dispose();fpeJoinedNavMesh.geometry=geo;}
+ fpeJoinedNavMesh.position.y=.04;fpeJoinedNavMesh.updateMatrixWorld(true);
+}
+function fpeSnapNpcToNavMesh(agent){
+ const root=agent?.root;if(!root||!fpeJoinedNavMesh)return false;
+ fpeNavRaycaster.set(new THREE.Vector3(root.position.x,24,root.position.z),new THREE.Vector3(0,-1,0));
+ const hit=fpeNavRaycaster.intersectObject(fpeJoinedNavMesh,false)[0];
+ if(!hit)return false;
+ root.position.y=hit.point.y;
+ const ud=root.userData||(root.userData={});ud._lastNavGround={x:root.position.x,y:hit.point.y,z:root.position.z};
+ return true;
+}
+
 function navClear(x1,z1,x2,z2,r=.42){
  const dx=x2-x1,dz=z2-z1;
  for(const b of obstacles){
@@ -167,7 +208,7 @@ function perlinSteerMove(agent,target,dt,r,speed){
   if(!chosen||score>chosen.score)chosen={x:vx,z:vz,score};
  }
  if(!chosen){agent.navSteeringMode='STEERMEMORY_BLOCKED';return false}
- p.x+=chosen.x*step;p.z+=chosen.z*step;agent.root.rotation.y=Math.atan2(chosen.x,chosen.z);
+ const oldX=p.x,oldY=p.y,oldZ=p.z;p.x+=chosen.x*step;p.z+=chosen.z*step;if(!fpeSnapNpcToNavMesh(agent)){p.x=oldX;p.y=oldY;p.z=oldZ;agent.navSteeringMode='NAV_MESH_RAY_MISS';return false}agent.root.rotation.y=Math.atan2(chosen.x,chosen.z);
  ud._steerMemory.x=chosen.x;ud._steerMemory.z=chosen.z;ud._objectFieldHeading=agent.root.rotation.y;
  agent.navSteeringMode='REPULSION_STEERING_MEMORY_TANGENT';return true;
 }

@@ -212,25 +212,25 @@ function playDetectedObjectSound(root,hit,distance){
  osc.start(t);harm.start(t);osc.stop(t+.15);harm.stop(t+.15);
 }
 function objectSoundDirection(root,hits,targetX,targetZ){
- const p=root.position,tx=targetX-p.x,tz=targetZ-p.z,tl=Math.hypot(tx,tz)||1;
- const now=performance.now()/1000,period=1.25,pulseWidth=.24;
+ const p=root.position,now=performance.now()/1000,period=1.25,pulseWidth=.24;
  let sx=0,sz=0,total=0;
  for(const hit of hits){
-  const ox=hit.x-p.x,oz=hit.z-p.z,d2=ox*ox+oz*oz;
+  const ox=p.x-hit.x,oz=p.z-hit.z,d2=ox*ox+oz*oz;
   if(d2<.16||d2>18*18)continue;
-  const d=Math.sqrt(d2),alignment=(ox*tx+oz*tz)/(d*tl);
-  // Each detected obstacle produces a recurring audible event at its own position.
+  const d=Math.sqrt(d2);
+  // Audible pings remain periodic, but steering follows the continuous
+  // acoustic bearing away from each detected object's sound source.
   const seed=Math.abs(Math.sin(hit.x*12.9898+hit.z*78.233)*43758.5453);
   const phase=(seed-Math.floor(seed))*period;
   const pulse=(now+phase)%period;
   if(pulse<=pulseWidth)playDetectedObjectSound(root,hit,d);
-  if(alignment<-.28||pulse>pulseWidth)continue;
-  const envelope=1-pulse/pulseWidth;
-  const weight=(.3+Math.max(0,alignment))*envelope/(1+d2*.12);
-  sx+=ox/d*weight;sz+=oz/d*weight;total+=weight;
+  const weight=1/(.35+d2*.055);
+  sx+=ox/d*weight;
+  sz+=oz/d*weight;
+  total+=weight;
  }
  const len=Math.hypot(sx,sz);
- return total>.018&&len>.0001?{x:sx/len,z:sz/len,strength:Math.min(1,total)}:null;
+ return total>.001&&len>.0001?{x:sx/len,z:sz/len,strength:Math.min(1,total)}:null;
 }
 function fpeBranchRaySteer(actor,targetX,targetZ,radius){
  const root=(actor.root||actor),p=root.position,ud=root.userData||(root.userData={});

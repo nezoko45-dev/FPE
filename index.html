@@ -181,14 +181,6 @@ function fpeNavMeshHitAt(x,z){
  fpeNavRaycaster.set(new THREE.Vector3(x,24,z),new THREE.Vector3(0,-1,0));
  return fpeNavRaycaster.intersectObject(fpeJoinedNavMesh,false)[0]||null;
 }
-function fpeSnapNpcToNavMesh(agent){
- const root=agent?.root;if(!root)return false;
- const hit=fpeNavMeshHitAt(root.position.x,root.position.z);
- if(!hit)return false;
- root.position.y=hit.point.y;
- const ud=root.userData||(root.userData={});ud._lastNavGround={x:root.position.x,y:hit.point.y,z:root.position.z};
- return true;
-}
 function perlinSteerMove(agent,target,dt,r,speed){
  const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;

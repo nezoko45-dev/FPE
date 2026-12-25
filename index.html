@@ -172,40 +172,8 @@ function listenForFpeSoundEvents(root,now=performance.now()){
  for(const ev of fpeSoundEvents){const dx=ev.x-p.x,dz=ev.z-p.z,d=Math.hypot(dx,dz);if(d<.08||d>22)continue;const clear=navClear(p.x,p.z,ev.x,ev.z,.12),power=ev.loudness/(1+d*.085)*(clear?1:.13);if(power>powerBest){powerBest=power;best={event:ev,x:dx/d,z:dz/d,distance:d,clear,level:power}}}
  return best;
 }
-function fpeAcousticEventSteerMove(agent,target,dt,r=.4,speed=2.1){
- const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);if(!root||!p||!target||fd<=0||speed<=0)return false;
- const route=gameYukaWaypoint(root,target.x,target.z),goal=route||target;
- const dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz),ud=root.userData||(root.userData={});
- if(dist<.12){ud._acousticHeading=null;const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}return false}
- const gx=dx/dist,gz=dz/dist,sound=listenForFpeSoundEvents(root),probe=Math.max(1.45,Math.min(2.2,speed*.72));
- const prior=ud._acousticHeading||{x:gx,z:gz};let best=null,bestScore=-Infinity;
- // Score complete short paths, not just a single nearby point. This prevents
- // an attractive direction from repeatedly feeding an NPC into a dead-end corner.
- for(let i=0;i<48;i++){
-  const a=i*Math.PI*2/48,cx=Math.cos(a),cz=Math.sin(a),mx=p.x+cx*probe*.55,mz=p.z+cz*probe*.55,ex=p.x+cx*probe,ez=p.z+cz*probe;
-  if(!navClear(p.x,p.z,mx,mz,r)||blocked(mx,mz,r,p.x,p.z)||!navClear(mx,mz,ex,ez,r)||blocked(ex,ez,r,mx,mz))continue;
-  let clearance=1;
-  for(const ob of obstacles){const qx=THREE.MathUtils.clamp(ex,ob.minX,ob.maxX),qz=THREE.MathUtils.clamp(ez,ob.minZ,ob.maxZ),gap=Math.hypot(ex-qx,ez-qz)-r;clearance=Math.min(clearance,Math.max(0,Math.min(1,gap)))}
-  let exits=0;
-  for(let j=0;j<16;j++){const q=j*Math.PI*2/16,tx=ex+Math.cos(q)*1.05,tz=ez+Math.sin(q)*1.05;if(navClear(ex,ez,tx,tz,r)&&!blocked(tx,tz,r,ex,ez))exits++}
-  const progress=(dist-Math.hypot(target.x-ex,target.z-ez))/probe;
-  const goalAlign=cx*gx+cz*gz,headingAlign=cx*prior.x+cz*prior.z;
-  let eventPenalty=0;if(sound&&sound.distance<4){const toward=cx*sound.x+cz*sound.z;if(toward>.35)eventPenalty=(4-sound.distance)*.025*toward}
-  const score=progress*.62+goalAlign*.18+headingAlign*.08+(exits/16)*.12+clearance*.06-eventPenalty;
-  if(score>bestScore){bestScore=score;best={x:cx,z:cz,exits}}
- }
- if(!best){const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}ud._acousticHeading=null;agent.navSteeringMode='CORNER_RECOVERY';return false}
- // If boxed in, bias toward the side with the most onward space and retain it
- // briefly so successive frames don't alternate left/right at the corner.
- const blend=1-Math.exp(-fd*4);let hx=prior.x+(best.x-prior.x)*blend,hz=prior.z+(best.z-prior.z)*blend,hl=Math.hypot(hx,hz)||1;hx/=hl;hz/=hl;
- const moveProbe=Math.min(probe*.72,1.35);
- if(!navClear(p.x,p.z,p.x+hx*moveProbe,p.z+hz*moveProbe,r)||blocked(p.x+hx*moveProbe,p.z+hz*moveProbe,r,p.x,p.z)){hx=best.x;hz=best.z}
- ud._acousticHeading={x:hx,z:hz};const beforeX=p.x,beforeZ=p.z,travel=Math.min(speed*fd,Math.max(.04,dist-.04));
- fpeMoveNpcOnFloor(agent,hx*travel,hz*travel,r);const actual=Math.hypot(p.x-beforeX,p.z-beforeZ);p.y=FPE_NAV_MESH_Y;
- if(actual>.0005)root.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
- const velocity=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0});velocity.x=hx*speed;velocity.z=hz*speed;
- agent.navSteeringMode=best.exits<=2?'CORNER_ESCAPE':'GOAL_STEER';ud._heardSoundEvent=sound?.event||null;return actual>.0005;
-}
+function fpeAcousticEventSteerMove(agent,target,dt,r=.4,speed=2.1){return tangentVelocityMove(agent,target,dt,r,speed)}
+
 function fpeMoveNpcOnFloor(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;

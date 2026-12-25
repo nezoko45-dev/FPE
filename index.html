@@ -168,38 +168,78 @@ function fpePerlinNoise(x,z,seed=0){
 }
 const fpeNavGroundRaycaster=new THREE.Raycaster();
 const fpeNavGroundDown=new THREE.Vector3(0,-1,0);
+const fpeBranchRaySegments=[];
+const fpeBranchRayGizmo=new THREE.LineSegments(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.95}));
+fpeBranchRayGizmo.name='FPE_Branching_Navmesh_Ray_Gizmo';
+fpeBranchRayGizmo.visible=false;
+fpeBranchRayGizmo.frustumCulled=false;
+scene.add(fpeBranchRayGizmo);
+const fpeBranchRayMaxDepth=6;
+const fpeBranchRayStep=.18;
+const fpeBranchRaySplitAngle=.68;
+function fpeBranchRaySegment(x1,z1,x2,z2,y,found){
+ const c=found?[.15,1,.28]:[1,.22,.16];
+ fpeBranchRaySegments.push(x1,y,z1,x2,y,z2,...c,...c);
+}
+function fpeUpdateBranchRayGizmo(){
+ const geometry=new THREE.BufferGeometry();
+ if(fpeBranchRaySegments.length){
+  const data=new Float32Array(fpeBranchRaySegments);
+  const positions=[],colors=[];
+  for(let i=0;i<data.length;i+=12){
+   positions.push(data[i],data[i+1],data[i+2],data[i+3],data[i+4],data[i+5]);
+   colors.push(data[i+6],data[i+7],data[i+8],data[i+9],data[i+10],data[i+11]);
+  }
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+ }
+ const previous=fpeBranchRayGizmo.geometry;
+ fpeBranchRayGizmo.geometry=geometry;
+ previous.dispose();
+}
 function fpeThreePathSnapNpcToNavMesh(agent){
  const root=agent?.root;
  if(!root||!fpeJoinedNavMesh)return false;
- // First try directly beneath the NPC. If it is over a clipped-out region,
- // probe outward in concentric rings and choose the closest walkable surface.
  fpeJoinedNavMesh.updateMatrixWorld(true);
+ const originY=root.position.y+5;
  const castAt=(x,z)=>{
-  const origin=new THREE.Vector3(x,root.position.y+5,z);
-  fpeNavGroundRaycaster.set(origin,fpeNavGroundDown);
+  fpeNavGroundRaycaster.set(new THREE.Vector3(x,originY,z),fpeNavGroundDown);
   fpeNavGroundRaycaster.near=0;
   fpeNavGroundRaycaster.far=20;
   return fpeNavGroundRaycaster.intersectObject(fpeJoinedNavMesh,false)[0]||null;
  };
- let hit=castAt(root.position.x,root.position.z),bestDistance=0;
+ let hit=castAt(root.position.x,root.position.z);
  if(!hit){
-  const maxRadius=Math.max(.65,FPE_NAV_AGENT_RADIUS*2.25);
-  for(let radius=.16;radius<=maxRadius+.001;radius+=.16){
-   for(let i=0;i<24;i++){
-    const angle=i*Math.PI*2/24;
-    const x=root.position.x+Math.cos(angle)*radius;
-    const z=root.position.z+Math.sin(angle)*radius;
+  // A blocked downward ray sprouts two angled child rays. Each blocked child
+  // sprouts again, creating a bounded binary search tree over the clipped mesh.
+  const heading=Number.isFinite(root.userData?._objectFieldHeading)?root.userData._objectFieldHeading:root.rotation.y;
+  const startDir=new THREE.Vector2(Math.sin(heading),Math.cos(heading)).normalize();
+  let frontier=[{x:root.position.x,z:root.position.z,dir:startDir,depth:0}];
+  let bestDistance=Infinity,bestHit=null;
+  const maxReach=fpeBranchRayStep*fpeBranchRayMaxDepth;
+  while(frontier.length){
+   const next=[];
+   for(const node of frontier){
+    if(node.depth>=fpeBranchRayMaxDepth)continue;
+    const x=node.x+node.dir.x*fpeBranchRayStep;
+    const z=node.z+node.dir.y*fpeBranchRayStep;
+    if(Math.hypot(x-root.position.x,z-root.position.z)>maxReach+.001)continue;
     const candidate=castAt(x,z);
-    if(!candidate)continue;
-    const distance=Math.hypot(candidate.point.x-root.position.x,candidate.point.z-root.position.z);
-    if(!hit||distance<bestDistance){hit=candidate;bestDistance=distance}
+    fpeBranchRaySegment(node.x,node.z,x,z,root.position.y+.12,!!candidate);
+    if(candidate){
+     const distance=Math.hypot(candidate.point.x-root.position.x,candidate.point.z-root.position.z);
+     if(distance<bestDistance){bestDistance=distance;bestHit=candidate}
+     continue;
+    }
+    const left=node.dir.clone().rotateAround(new THREE.Vector2(),fpeBranchRaySplitAngle);
+    const right=node.dir.clone().rotateAround(new THREE.Vector2(),-fpeBranchRaySplitAngle);
+    next.push({x,z,dir:left,depth:node.depth+1},{x,z,dir:right,depth:node.depth+1});
    }
-   // Once this ring found walkable ground, farther rings cannot be closer.
-   if(hit)break;
+   if(bestHit){hit=bestHit;break}
+   frontier=next;
   }
  }
  if(!hit)return false;
- // Move only as far as the nearest walkable probe, then align vertically.
  root.position.x=hit.point.x;
  root.position.z=hit.point.z;
  root.position.y=hit.point.y;
@@ -209,8 +249,10 @@ function fpeThreePathSnapNpcToNavMesh(agent){
 }
 function fpeSnapAllNpcsToNavMesh(){
  if(!fpeJoinedNavMesh)return;
+ fpeBranchRaySegments.length=0;
  for(const actor of actors)fpeThreePathSnapNpcToNavMesh(actor);
  for(const survivor of survivors)fpeThreePathSnapNpcToNavMesh(survivor);
+ fpeUpdateBranchRayGizmo();
 }
 function perlinSteerMove(agent,target,dt,r,speed){
  const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));
@@ -259,7 +301,7 @@ function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?
 function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastHit=-10;playerRespawnAt=0;player.pos.set(0,0,22);yaw=0;pitch=0;document.querySelector('#hp').textContent='100';document.querySelector('#paper').textContent='0';document.querySelector('#status').textContent='';document.querySelector('#overlay').style.display='none';for(let i=0;i<pickups.length;i++)scene.remove(pickups[i]);pickups.length=0;for(const rec of chunkRecords.values()){rec.pickups=[];let made=0;for(let attempt=0;attempt<36&&made<2;attempt++){const seed=Math.abs((rec.cx*73856093)^(rec.cz*19349663)),px=rec.cx*CHUNK+(fpePerlinHash(rec.cx*31+attempt,rec.cz*17-attempt,seed)*14-7),pz=rec.cz*CHUNK+(fpePerlinHash(rec.cx*13-attempt,rec.cz*29+attempt,seed+7)*14-7);if(blocked(px,pz,.48))continue;const pickup=addPickup(px,pz);pickup.userData.chunkKey=rec.cx+','+rec.cz;rec.pickups.push(pickup);made++}}actors.forEach((t,i)=>t.root.position.set([-36,36,0][i],0,-35));const reserved=[];survivors.forEach((s,i)=>{const spawn=findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,reserved);s.root.position.copy(spawn);s.root.visible=true;s.health=40;s.respawnAt=0;s.navVisited.clear();clearAgentSamples(s);reserved.push(spawn)});renderer.domElement.requestPointerLock?.()}
 document.querySelector('#start').addEventListener('click',reset);
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){fpeBranchRayGizmo.visible=!fpeBranchRayGizmo.visible;document.querySelector('#status').textContent=fpeBranchRayGizmo.visible?'Branch-ray gizmos ON':'Branch-ray gizmos OFF'};if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
 addEventListener('keyup',e=>{keys[e.code]=false});addEventListener('blur',()=>{for(const k in keys)keys[k]=false});addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 const clock=new THREE.Clock();function loop(){requestAnimationFrame(loop);const dt=Math.min(clock.getDelta(),.04);update(dt);renderer.render(scene,camera)}loop();

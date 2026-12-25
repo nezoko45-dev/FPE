@@ -58,6 +58,7 @@ let fpeJoinedNavMesh=null;
 const fpeNavRaycaster=new THREE.Raycaster();
 const fpePathfinding=new Pathfinding();
 const FPE_PATHFINDING_ZONE='fpe-school';
+let fpeNavMeshRevision=0;
 const FPE_NAV_AGENT_RADIUS=.42;
 function fpeRebuildNavMesh(){
  const records=[...chunkRecords.values()];
@@ -90,6 +91,7 @@ function fpeRebuildNavMesh(){
  try{
   const zone=Pathfinding.createZone(geo);
   fpePathfinding.setZoneData(FPE_PATHFINDING_ZONE,zone);
+  fpeNavMeshRevision++;
   window.fpePathfindingReady=true;
  }catch(error){
   window.fpePathfindingReady=false;
@@ -200,7 +202,7 @@ function perlinSteerMove(agent,target,dt,r,speed){
  const ud=agent.root.userData||(agent.root.userData={}),now=performance.now();
  const cached=ud._threePath;
  const movedTarget=!ud._threePathTarget||Math.hypot(target.x-ud._threePathTarget.x,target.z-ud._threePathTarget.z)>1.25;
- if(!cached||!cached.length||movedTarget||now-(ud._threePathTime||0)>1400){
+ if(!cached||!cached.length||ud._threePathRevision!==fpeNavMeshRevision||movedTarget||now-(ud._threePathTime||0)>1400){
   try{
    const start=new THREE.Vector3(p.x,.04,p.z);
    const goal=new THREE.Vector3(target.x,.04,target.z);
@@ -209,6 +211,7 @@ function perlinSteerMove(agent,target,dt,r,speed){
    const path=fpePathfinding.findPath(start,goal,FPE_PATHFINDING_ZONE,group);
    if(!path||!path.length){agent.navSteeringMode='THREE_PATH_NOT_FOUND';return false;}
    ud._threePath=path;
+   ud._threePathRevision=fpeNavMeshRevision;
    ud._threePathIndex=0;
    ud._threePathTarget={x:target.x,z:target.z};
    ud._threePathTime=now;

@@ -9,6 +9,7 @@
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}</script>
 <script type="module">
 import * as THREE from 'three';
+import {Pathfinding} from 'https://cdn.jsdelivr.net/npm/three-pathfinding@1.3.0/dist/three-pathfinding.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x9eabbc);scene.fog=new THREE.Fog(0x9eabbc,45,115);
@@ -55,6 +56,8 @@ addChunk(0,1);
 // overlapping desks/walls cannot accidentally fill a clipped-out region.
 let fpeJoinedNavMesh=null;
 const fpeNavRaycaster=new THREE.Raycaster();
+const fpePathfinding=new Pathfinding();
+const FPE_PATHFINDING_ZONE='fpe-school';
 const FPE_NAV_AGENT_RADIUS=.42;
 function fpeRebuildNavMesh(){
  const records=[...chunkRecords.values()];
@@ -82,17 +85,17 @@ function fpeRebuildNavMesh(){
  if(!fpeJoinedNavMesh){fpeJoinedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:.18,depthWrite:false}));fpeJoinedNavMesh.name='FPE_Joined_Blue_PolygonClipped_NavigationMesh';fpeJoinedNavMesh.userData.navigationFloorMask=true;fpeJoinedNavMesh.frustumCulled=false;scene.add(fpeJoinedNavMesh);}
  else{fpeJoinedNavMesh.geometry.dispose();fpeJoinedNavMesh.geometry=geo;}
  fpeJoinedNavMesh.position.set(0,0,0);fpeJoinedNavMesh.rotation.set(0,0,0);fpeJoinedNavMesh.updateMatrixWorld(true);
+ // Build the pathfinding zone from the same clipped walkable geometry.
+ // Rebuild only when streamed chunks change, never during the NPC update loop.
+ try{
+  const zone=Pathfinding.createZone(geo);
+  fpePathfinding.setZoneData(FPE_PATHFINDING_ZONE,zone);
+  window.fpePathfindingReady=true;
+ }catch(error){
+  window.fpePathfindingReady=false;
+  console.error('FPE three-pathfinding navmesh build failed:',error);
+ }
 }
-function fpeSnapNpcToNavMesh(agent){
- const root=agent?.root;if(!root||!fpeJoinedNavMesh)return false;
- fpeNavRaycaster.set(new THREE.Vector3(root.position.x,24,root.position.z),new THREE.Vector3(0,-1,0));
- const hit=fpeNavRaycaster.intersectObject(fpeJoinedNavMesh,false)[0];
- if(!hit)return false;
- root.position.y=hit.point.y;
- const ud=root.userData||(root.userData={});ud._lastNavGround={x:root.position.x,y:hit.point.y,z:root.position.z};
- return true;
-}
-
 updateChunks();
 fpeRebuildNavMesh();
 function navClear(x1,z1,x2,z2,r=.42){
@@ -190,28 +193,50 @@ function fpeSnapNpcToNavMesh(agent){
  return true;
 }
 function perlinSteerMove(agent,target,dt,r,speed){
- const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;
- const ud=agent.root.userData||(agent.root.userData={}),step=Math.min(speed*fd,Math.max(0,dist-.85));if(step<=.0001)return false;
- const goal={x:dx/dist,z:dz/dist},angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180];
- const old=ud._steerMemory,now=performance.now(),same=old&&now-old.time<1400;
- const mx=same?old.x:goal.x,mz=same?old.z:goal.z;
- let chosen=null;
- // The clipped mesh is the walkable-space definition. Test each candidate
- // destination against it; no obstacle repulsion or tangent field is used.
- for(let i=0;i<angles.length;i++){
-  const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=goal.x*c-goal.z*sn,vz=goal.x*sn+goal.z*c;
-  const hit=fpeNavMeshHitAt(p.x+vx*step,p.z+vz*step);if(!hit)continue;
-  const score=(vx*goal.x+vz*goal.z)*1.25+(vx*mx+vz*mz)*.48-i*.00001;
-  if(!chosen||score>chosen.score)chosen={x:vx,z:vz,score};
+ const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));
+ if(!target||fd<=0||speed<=0||!window.fpePathfindingReady)return false;
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.85)return false;
+ const ud=agent.root.userData||(agent.root.userData={}),now=performance.now();
+ const cached=ud._threePath;
+ const movedTarget=!ud._threePathTarget||Math.hypot(target.x-ud._threePathTarget.x,target.z-ud._threePathTarget.z)>1.25;
+ if(!cached||!cached.length||movedTarget||now-(ud._threePathTime||0)>1400){
+  try{
+   const start=new THREE.Vector3(p.x,.04,p.z);
+   const goal=new THREE.Vector3(target.x,.04,target.z);
+   const group=fpePathfinding.getGroup(FPE_PATHFINDING_ZONE,start);
+   if(group===undefined||group===null||group<0){agent.navSteeringMode='THREE_PATH_NO_GROUP';return false;}
+   const path=fpePathfinding.findPath(start,goal,FPE_PATHFINDING_ZONE,group);
+   if(!path||!path.length){agent.navSteeringMode='THREE_PATH_NOT_FOUND';return false;}
+   ud._threePath=path;
+   ud._threePathIndex=0;
+   ud._threePathTarget={x:target.x,z:target.z};
+   ud._threePathTime=now;
+  }catch(error){
+   agent.navSteeringMode='THREE_PATH_ERROR';
+   console.error('FPE three-pathfinding route error:',error);
+   return false;
+  }
  }
- if(!chosen){agent.navSteeringMode='NAV_MESH_EDGE_BLOCKED';return false}
- const oldX=p.x,oldY=p.y,oldZ=p.z;p.x+=chosen.x*step;p.z+=chosen.z*step;
- if(!fpeSnapNpcToNavMesh(agent)){p.x=oldX;p.y=oldY;p.z=oldZ;agent.navSteeringMode='NAV_MESH_RAY_MISS';return false}
- agent.root.rotation.y=Math.atan2(chosen.x,chosen.z);
- ud._steerMemory={x:chosen.x,z:chosen.z,time:now,tx:Math.round(target.x*2),tz:Math.round(target.z*2)};
+ const path=ud._threePath;
+ let index=ud._threePathIndex||0;
+ while(index<path.length&&Math.hypot(path[index].x-p.x,path[index].z-p.z)<.38)index++;
+ ud._threePathIndex=index;
+ if(index>=path.length){agent.navSteeringMode='THREE_PATH_COMPLETE';return false;}
+ const waypoint=path[index],vx=waypoint.x-p.x,vz=waypoint.z-p.z,wd=Math.hypot(vx,vz);
+ if(wd<1e-5)return false;
+ const step=Math.min(speed*fd,wd),nx=p.x+vx/wd*step,nz=p.z+vz/wd*step;
+ const oldX=p.x,oldY=p.y,oldZ=p.z;
+ p.x=nx;p.z=nz;
+ if(!fpeSnapNpcToNavMesh(agent)){
+  p.x=oldX;p.y=oldY;p.z=oldZ;
+  agent.navSteeringMode='THREE_PATH_GROUND_MISS';
+  return false;
+ }
+ agent.root.rotation.y=Math.atan2(vx,vz);
  ud._objectFieldHeading=agent.root.rotation.y;
- agent.navSteeringMode='CLIPPED_NAV_MESH_FOLLOW';return true;
+ agent.navSteeringMode='THREE_PATHFINDING';
+ return true;
 }
 function moveSurvivorTowardCollectible(s,target,dt){return perlinSteerMove(s,target,dt,.4,2.1)}
 

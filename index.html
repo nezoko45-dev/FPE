@@ -211,43 +211,20 @@ function playDetectedObjectSound(root,hit,distance){
  osc.start(t);harm.start(t);osc.stop(t+.15);harm.stop(t+.15);
 }
 function objectSoundDirection(root,hits,targetX,targetZ){
- const p=root.position,now=performance.now()/1000,period=1.25,pulseWidth=.24;
- const sources=[];let total=0;
+ const p=root.position;
+ let sx=0,sz=0,total=0;
  for(const hit of hits){
-  const ox=p.x-hit.x,oz=p.z-hit.z,d2=ox*ox+oz*oz;
-  if(d2<.16||d2>18*18)continue;
-  const d=Math.sqrt(d2);
-  // Browser Web Audio emits the audible event; its source bearing also
-  // becomes input to the survivor's route selection.
-  const seed=Math.abs(Math.sin(hit.x*12.9898+hit.z*78.233)*43758.5453);
-  const phase=(seed-Math.floor(seed))*period;
-  if((now+phase)%period<=pulseWidth)playDetectedObjectSound(root,hit,d);
-  const weight=1/(.35+d2*.055);
-  sources.push({x:ox/d,z:oz/d,weight,hit,d});total+=weight;
+  const dx=p.x-hit.x,dz=p.z-hit.z,d2=dx*dx+dz*dz;
+  if(d2<.04)continue;
+  const d=Math.sqrt(d2),weight=1/(.45+d2*.12);
+  sx+=dx/d*weight;sz+=dz/d*weight;total+=weight;
+  playDetectedObjectSound(root,hit,d);
  }
- if(!sources.length)return null;
- const gx=targetX-p.x,gz=targetZ-p.z,gl=Math.hypot(gx,gz)||1;
- const goalX=gx/gl,goalZ=gz/gl,probe=1.65;
- // Evaluate 32 alternate sound bearings. Directions blocked by an object
- // are treated as muffled and rejected before selecting the best route.
- let best=null;
- for(let i=0;i<32;i++){
-  const angle=i*Math.PI*2/32,dx=Math.cos(angle),dz=Math.sin(angle);
-  const ex=p.x+dx*probe,ez=p.z+dz*probe;
-  if(!navClear(p.x,p.z,ex,ez,.4)||blocked(ex,ez,.4,p.x,p.z))continue;
-  let acoustic=0,nearPenalty=0;
-  for(const source of sources){
-   const dot=dx*source.x+dz*source.z;
-   acoustic+=Math.max(-.65,dot)*source.weight;
-   const side=source.x*dz-source.z*dx;
-   nearPenalty+=Math.max(0,.28-Math.abs(side))*.16*source.weight;
-  }
-  const alignment=dx*goalX+dz*goalZ;
-  const score=acoustic/total+alignment*.24-nearPenalty/total;
-  if(!best||score>best.score)best={x:dx,z:dz,score};
- }
- return best?{x:best.x,z:best.z,strength:Math.min(1,total),soundGuided:true,alternatives:32}:null;
+ const length=Math.hypot(sx,sz);
+ if(!total||length<.0001)return null;
+ return {x:sx/length,z:sz/length,strength:Math.min(1,total),soundGuided:true};
 }
+
 function fpeBranchRaySteer(actor,targetX,targetZ,radius){
  const root=(actor.root||actor),p=root.position,ud=root.userData||(root.userData={});
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
@@ -453,57 +430,62 @@ function fpePositionBranchNextPoint(agent,target,r=FPE_POSITION_AGENT_RADIUS){
 let fpeCandidateGizmosEnabled=false;const fpeCandidateGizmoMap=new Map();
 function fpeUpdateCandidateGizmo(agent){const root=agent?.root,ud=root?.userData;if(!root||!ud)return;let g=fpeCandidateGizmoMap.get(root);if(!g){g=new THREE.Group();scene.add(g);fpeCandidateGizmoMap.set(root,g);g.userData.dots=new THREE.Group();g.add(g.userData.dots);g.userData.selected=new THREE.Mesh(new THREE.SphereGeometry(.24,10,8),new THREE.MeshBasicMaterial({color:0x39ff91,depthTest:false}));g.add(g.userData.selected)}const dots=g.userData.dots;while(dots.children.length){const m=dots.children[0];dots.remove(m);m.geometry?.dispose();m.material?.dispose()}for(const q of ud.fpeCandidatePositions||[]){const m=new THREE.Mesh(new THREE.SphereGeometry(.11,6,5),new THREE.MeshBasicMaterial({color:q.exit?0x39e879:0xffc04a,depthTest:false}));m.position.set(q.x,root.position.y+.22,q.z);dots.add(m)}const pick=ud.fpeSelectedCandidate;g.userData.selected.visible=!!pick;if(pick)g.userData.selected.position.set(pick.x,root.position.y+.3,pick.z);g.visible=fpeCandidateGizmosEnabled}
 addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){fpeCandidateGizmosEnabled=!fpeCandidateGizmosEnabled;for(const g of fpeCandidateGizmoMap.values())g.visible=fpeCandidateGizmosEnabled}});
-function fpeVelocityDisplacement(root,dirX,dirZ,speed,dt,maxDistance){
- const ud=root.userData||(root.userData={}),v=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0}),len=Math.hypot(dirX,dirZ)||1;
- const tx=dirX/len*speed,tz=dirZ/len*speed,dot=v.x*tx+v.z*tz,accel=dot<0?32:18,blend=Math.min(1,accel*dt);
- v.x+=(tx-v.x)*blend;v.z+=(tz-v.z)*blend;
- let mx=v.x*dt,mz=v.z*dt,travel=Math.hypot(mx,mz);
- if(travel>maxDistance&&maxDistance>=0){const k=maxDistance/(travel||1);mx*=k;mz*=k}
- return {x:mx,z:mz,speed:Math.hypot(v.x,v.z)};
-}
-function tangentVelocityMove(agent,target,dt,r,speed,targetKey=null){
- const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));if(!p||!target||fd<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
- const ud=root.userData||(root.userData={}),d=fpeBranchRaySteer(agent,target.x,target.z,r),limit=Math.min(Math.max(0,dist-.05),d.waypointDistance||Infinity);if(limit<=.0001)return false;
- const move=fpeVelocityDisplacement(root,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;
- const bx=p.x,bz=p.z;let moved=fpeMoveNpcOnFloor(agent,move.x,move.z,r),actual=Math.hypot(p.x-bx,p.z-bz);
- if(!moved||actual<.004){const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;moved=fpeCornerEscape(agent,dx/dist,dz/dist,fd,r,speed);actual=Math.hypot(p.x-bx,p.z-bz)}
- p.y=FPE_NAV_MESH_Y;if(moved&&actual>.001)root.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- ud.positionSteeringMemory=null;ud._npcVelocitySpeed=moved?speed:0;agent.navSteeringMode=moved?(d.branch?'SOUND_TANGENT_ESCAPE':'VELOCITY_DIRECT'):'STUCK_RECOVERY';return moved;
-}
-function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){
- const p=s.root.position,fd=Math.max(0,Math.min(dt,.05));
- if(!target||fd<=0)return false;
- let route=s._clearRoute;
- const targetShifted=!route||Math.hypot(target.x-route.targetX,target.z-route.targetZ)>1.5;
- const reached=route&&Math.hypot(p.x-route.x,p.z-route.z)<.42;
- const routeBlocked=route&&!navClear(p.x,p.z,route.x,route.z,r);
- if(targetShifted||reached||routeBlocked||!route){
-  const next=fpePositionBranchNextPoint(s,target,r);
-  if(next){
-   route=s._clearRoute={x:next.x,z:next.z,targetX:target.x,targetZ:target.z};
-  }else{
-   s._clearRoute=null;
-   const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1;
-   const moved=fpeCornerEscape(s,dx/len,dz/len,fd,r,speed);
-   if(moved){s._routeStuckTime=0;return true}
-   return false;
+// Fresh acoustic steering: sense nearby objects, hear their source bearings,
+// choose a clear heading, then move directly with dt-scaled velocity.
+function acousticSteerMove(agent,target,dt,r=.4,speed=2.1){
+ const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
+ if(!root||!p||!target||fd<=0||speed<=0)return false;
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.08){const ud=root.userData||(root.userData={});ud._acousticHeading=null;return false}
+ const ud=root.userData||(root.userData={}),gx=dx/dist,gz=dz/dist;
+ // One sensor pass per NPC update. Object contacts generate an audible ping
+ // and provide the bearing used by the acoustic steering decision.
+ const hits=npcVisionObstacleHits(root,obstacles,r);
+ const sound=objectSoundDirection(root,hits,target.x,target.z);
+ let best=null,bestScore=-Infinity;
+ const probe=Math.max(.9,Math.min(1.5,speed*.48));
+ for(let i=0;i<32;i++){
+  const a=i*Math.PI*2/32,cx=Math.cos(a),cz=Math.sin(a);
+  const ex=p.x+cx*probe,ez=p.z+cz*probe;
+  if(!navClear(p.x,p.z,ex,ez,r)||blocked(ex,ez,r,p.x,p.z))continue;
+  const goalScore=cx*gx+cz*gz;
+  const soundScore=sound?cx*sound.x+cz*sound.z:goalScore;
+  let clearance=1;
+  for(const b of obstacles){
+   const qx=THREE.MathUtils.clamp(ex,b.minX,b.maxX),qz=THREE.MathUtils.clamp(ez,b.minZ,b.maxZ);
+   const gap=Math.hypot(ex-qx,ez-qz)-r;
+   clearance=Math.min(clearance,Math.max(0,Math.min(1,gap)));
   }
+  const score=goalScore*.72+soundScore*.23+clearance*.05;
+  if(score>bestScore){bestScore=score;best={x:cx,z:cz}}
  }
- const beforeX=p.x,beforeZ=p.z,waypoint={x:route.x,y:p.y,z:route.z};
- const moved=tangentVelocityMove(s,waypoint,fd,r,speed,route);
+ if(!best){
+  const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}
+  agent.navSteeringMode='ACOUSTIC_BLOCKED';return false;
+ }
+ // Smooth only the heading, never interpolate position or create waypoints.
+ // If the smoothed heading is obstructed, immediately use the selected clear bearing.
+ const prior=ud._acousticHeading||best;
+ const blend=1-Math.exp(-fd*9);
+ let hx=prior.x+(best.x-prior.x)*blend,hz=prior.z+(best.z-prior.z)*blend;
+ let hl=Math.hypot(hx,hz)||1;hx/=hl;hz/=hl;
+ const hxEnd=p.x+hx*probe,hzEnd=p.z+hz*probe;
+ if(!navClear(p.x,p.z,hxEnd,hzEnd,r)||blocked(hxEnd,hzEnd,r,p.x,p.z)){hx=best.x;hz=best.z}
+ ud._acousticHeading={x:hx,z:hz};
+ const beforeX=p.x,beforeZ=p.z;
+ const travel=Math.min(speed*fd,Math.max(.04,dist-.04));
+ fpeMoveNpcOnFloor(agent,hx*travel,hz*travel,r);
  const actual=Math.hypot(p.x-beforeX,p.z-beforeZ);
- if(actual<.004){
-  s._routeStuckTime=(s._routeStuckTime||0)+fd;
-  if(s._routeStuckTime>.55){
-   s._clearRoute=null;s._routeStuckTime=0;resetSurvivorSteering(s);
-   const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1;
-   return fpeCornerEscape(s,dx/len,dz/len,fd,r,speed);
-  }
- }else s._routeStuckTime=0;
- return moved&&actual>.001;
+ p.y=FPE_NAV_MESH_Y;
+ if(actual>.0005)root.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ const velocity=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0});
+ velocity.x=hx*speed;velocity.z=hz*speed;
+ agent.navSteeringMode=sound?'ACOUSTIC_STEER':'ACOUSTIC_SEEK';
+ return actual>.0005;
 }
-function moveSurvivorTowardCollectible(s,target,dt){return moveSurvivorOnClearRoute(s,target,dt,.4,2.1)}
+function tangentVelocityMove(agent,target,dt,r,speed){return acousticSteerMove(agent,target,dt,r,speed)}
+function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return acousticSteerMove(s,target,dt,r,speed)}
+function moveSurvivorTowardCollectible(s,target,dt){return acousticSteerMove(s,target,dt,.4,2.1)}
 
 function findSafeNpcSpawn(x,z,r=.4,reserved=[]){for(let ring=0;ring<=12;ring++){const steps=ring===0?1:ring*8;for(let i=0;i<steps;i++){const a=ring===0?0:i/steps*Math.PI*2,px=x+Math.cos(a)*ring*.8,pz=z+Math.sin(a)*ring*.8;if(blocked(px,pz,r))continue;if(reserved.some(q=>Math.hypot(q.x-px,q.z-pz)<1.05))continue;return new THREE.Vector3(px,0,pz)}}return new THREE.Vector3(x,0,z)}
 function makeFallback(color){const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),new THREE.MeshLambertMaterial({color}));body.position.y=.9;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.3,10,8),new THREE.MeshLambertMaterial({color:0xe2bda1}));head.position.y=1.7;g.add(head);return g}
@@ -551,7 +533,7 @@ function survivorFleeGoal(s,threat){
 }
 function resetSurvivorSteering(s){
  const ud=s.root.userData||(s.root.userData={});
- ud._npcMoveVelocity={x:0,z:0};ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;s._clearRoute=null;s._routeStuckTime=0;
+ ud._npcMoveVelocity={x:0,z:0};ud._acousticHeading=null;ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;s._clearRoute=null;s._routeStuckTime=0;
 }
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
 function targetFor(t){const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.root&&!q.root.respawnAt));if(valid(t.target))return t.target;const first= !dead&&hp>0?{kind:'player',root:player,pos:player.pos}:survivors.find(s=>!s.respawnAt)?{kind:'survivor',root:survivors.find(s=>!s.respawnAt),pos:survivors.find(s=>!s.respawnAt).root.position}:null;t.target=first;return first||{kind:'player',root:player,pos:player.pos};}

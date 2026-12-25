@@ -219,9 +219,10 @@ function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  const targetShift=Math.hypot(target.x-memory.targetX,target.z-memory.targetZ);
  const targetChanged=(targetKey!==null&&memory.targetKey!==targetKey)||targetShift>2.25;
  const reached=memory.waypoint&&Math.hypot(memory.waypoint.x-p.x,memory.waypoint.z-p.z)<.32;
- const waypointBlocked=memory.waypoint&&(!navClear(p.x,p.z,memory.waypoint.x,memory.waypoint.z,Math.max(r,.42))||blocked(memory.waypoint.x,memory.waypoint.z,Math.max(r,.42)));
- // Keep the same decision across frames; only branch again at meaningful decision points.
- if(!memory.waypoint||reached||waypointBlocked){
+ // The waypoint is a coordinate snapshot: keep it locked even if a later
+ // collision probe disagrees. Retry movement toward it until arrival.
+ // Only arrival permits generating a replacement candidate.
+ if(!memory.waypoint||reached){
   const next=fpePositionBranchNextPoint(agent,target,r);
   if(!next){memory.waypoint=null;memory.targetX=target.x;memory.targetZ=target.z;memory.targetKey=targetKey;memory.age=0;const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz),step=Math.min(speed*fd,dist);let moved=false;if(dist>.001&&step>.0001){moved=fpeMoveNpcSafe(agent,dx/dist*step,dz/dist*step,r);if(!moved)moved=fpeCornerEscape(agent,dx/dist,dz/dist,fd,r,speed);}fpeUpdateCandidateGizmo(agent);p.y=FPE_NAV_MESH_Y;agent.navSteeringMode=moved?'TARGET_FALLBACK_NO_CANDIDATE':'TARGET_FALLBACK_BLOCKED';if(moved)root.rotation.y=Math.atan2(dx,dz);return moved;}
   memory.waypoint=next.clone();

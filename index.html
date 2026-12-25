@@ -166,18 +166,24 @@ function fpePerlinNoise(x,z,seed=0){
  const c=fpePerlinHash(ix,iz+1,seed)*2-1,d=fpePerlinHash(ix+1,iz+1,seed)*2-1;
  return lerp(lerp(a,b,fade(fx)),lerp(c,d,fade(fx)),fade(fz));
 }
+const fpeNavGroundRaycaster=new THREE.Raycaster();
+const fpeNavGroundDown=new THREE.Vector3(0,-1,0);
 function fpeThreePathSnapNpcToNavMesh(agent){
  const root=agent?.root;
  if(!root||!fpeJoinedNavMesh)return false;
- // Read the actual local surface height from the generated mesh geometry.
- const attr=fpeJoinedNavMesh.geometry?.getAttribute('position');
- if(!attr||attr.count<1)return false;
+ // Cast straight down at this NPC's X/Z and snap only when the clipped
+ // navigation surface is actually beneath it. Cutouts naturally return no hit.
  fpeJoinedNavMesh.updateMatrixWorld(true);
- const surfacePoint=new THREE.Vector3(attr.getX(0),attr.getY(0),attr.getZ(0));
- fpeJoinedNavMesh.localToWorld(surfacePoint);
- root.position.y=surfacePoint.y;
+ const origin=new THREE.Vector3(root.position.x,root.position.y+5,root.position.z);
+ fpeNavGroundRaycaster.set(origin,fpeNavGroundDown);
+ fpeNavGroundRaycaster.near=0;
+ fpeNavGroundRaycaster.far=20;
+ const hits=fpeNavGroundRaycaster.intersectObject(fpeJoinedNavMesh,false);
+ if(!hits.length)return false;
+ const groundY=hits[0].point.y;
+ root.position.y=groundY;
  const ud=root.userData||(root.userData={});
- ud._lastNavGround={x:root.position.x,y:surfacePoint.y,z:root.position.z};
+ ud._lastNavGround={x:root.position.x,y:groundY,z:root.position.z};
  return true;
 }
 function fpeSnapAllNpcsToNavMesh(){
@@ -225,7 +231,7 @@ function steerActor(t,dt){const p=t.root.position,night=phase>150,chosen=night?t
 function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);let dx=side,dz=-f;if(dx||dz){const l=Math.hypot(dx,dz);dx/=l;dz/=l;const vx=dx*Math.cos(yaw)+dz*Math.sin(yaw),vz=-dx*Math.sin(yaw)+dz*Math.cos(yaw),speed=keys.ShiftLeft?8:5;moveCircle(player.pos,vx*speed*dt,vz*speed*dt,.42)}camera.position.set(player.pos.x,1.65,player.pos.z);camera.rotation.set(pitch,yaw,0);elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);if(elapsed-(update.lastChunkBuild||0)>=.08){update.lastChunkBuild=elapsed;updateChunks()}const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.root.position.y=FPE_NAV_MESH_Y;t.mixer?.update(dt);steerActor(t,dt)}for(const s of survivors){if(s.respawnAt)continue;s.root.position.y=FPE_NAV_MESH_Y;const pickupTarget=survivorTarget(s);if(pickupTarget&&Math.hypot(s.root.position.x-pickupTarget.position.x,s.root.position.z-pickupTarget.position.z)<1.65){collectSurvivorPickup(pickupTarget);clearAgentSamples(s);}const destination=pickupTarget?pickupTarget.position:player.pos;s.goal.copy(destination);const moved=perlinSteerMove(s,s.goal,dt,.4,2.1);if(moved){s.walk+=2.1*dt;for(let j=0;j<2;j++)s.legs[j].rotation.x=Math.sin(s.walk*5+j*Math.PI)*.35;for(let j=0;j<2;j++)s.arms[j].rotation.x=-Math.sin(s.walk*5+j*Math.PI)*.25}}
 
  for(let i=pickups.length-1;i>=0;i--){const p=pickups[i];p.rotation.y+=dt;if(p.position.distanceTo(player.pos)<1.35){scene.remove(p);pickups.splice(i,1);papers++;document.querySelector('#paper').textContent=papers}}
- // Final grounding pass runs after every movement/animation update.
+ // Final downward-ray grounding pass runs after every movement/animation update.
  fpeSnapAllNpcsToNavMesh();
  document.querySelector('#hp').textContent=hp;document.querySelector('#clock').textContent=night?'NIGHT':'DAY';
 }

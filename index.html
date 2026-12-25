@@ -119,7 +119,7 @@ function fpeSphereEdgeDirection(agent,dx,dz,radius){
  let best=null;const boundaryStates=ud._sphereBoundaryStates||(ud._sphereBoundaryStates=new Map());let boundaryCrossed=false;
  for(const b of obstacles){
   const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),ox=qx-p.x,oz=qz-p.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  const key=b.id||b,intersects=clearance<=0,was=boundaryStates.get(key);
+  const key=b.id||b,intersects=clearance<=5,was=boundaryStates.get(key);
   if(was!==undefined&&was!==intersects)boundaryCrossed=true;
   boundaryStates.set(key,intersects);
   if(clearance>5)continue;

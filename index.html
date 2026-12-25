@@ -88,7 +88,17 @@ function fpeMoveNpcSafe(agent,dx,dz,r){
  let nx=p.x,nz=p.z,moved=false;
  // Strict ray tracking: never substitute a wall tangent or target-directed slide.
  for(let i=0;i<steps;i++){
-  if(blocked(nx+sx,nz+sz,radius,nx,nz))break;
+  if(blocked(nx+sx,nz+sz,radius,nx,nz)){
+   // Axis slide: keep the unblocked component of this substep.
+   const canX=Math.abs(sx)>.00001&&!blocked(nx+sx,nz,radius,nx,nz);
+   const canZ=Math.abs(sz)>.00001&&!blocked(nx,nz+sz,radius,nx,nz);
+   if(canX||canZ){
+    const xProgress=canX?Math.abs(sx):0,zProgress=canZ?Math.abs(sz):0;
+    if(xProgress>=zProgress){nx+=sx;moved=true}else{nz+=sz;moved=true}
+    continue;
+   }
+   break;
+  }
   nx+=sx;nz+=sz;moved=true;
  }
  if(moved){p.x=nx;p.z=nz}

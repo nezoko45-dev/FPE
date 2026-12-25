@@ -129,7 +129,7 @@ function ensureNPCSteeringSphere(actor,radius){
 }
 
 function fpeBranchRaySteer(actor,targetX,targetZ,radius){
- const p=POS,ud=UD;
+ const root=actor.root||actor,p=root.position,ud=root.userData||(root.userData={});
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return {x:0,z:0};
  const goalX=dx/dist,goalZ=dz/dist;

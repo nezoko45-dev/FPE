@@ -147,7 +147,8 @@ function listenForFpeSoundEvents(root,now=performance.now()){
 }
 function fpeAcousticEventSteerMove(agent,target,dt,r=.4,speed=2.1){
  const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);if(!root||!p||!target||fd<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz),ud=root.userData||(root.userData={});
+ const route=gameYukaWaypoint(root,target.x,target.z),goal=route||target;
+ const dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz),ud=root.userData||(root.userData={});
  if(dist<.12){ud._acousticHeading=null;const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}return false}
  const gx=dx/dist,gz=dz/dist,sound=listenForFpeSoundEvents(root),probe=Math.max(1.45,Math.min(2.2,speed*.72));
  const prior=ud._acousticHeading||{x:gx,z:gz};let best=null,bestScore=-Infinity;

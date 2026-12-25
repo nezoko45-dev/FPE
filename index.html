@@ -1,30 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPE — New School</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font:15px system-ui}canvas{display:block}#hud{position:fixed;z-index:2;top:12px;left:12px;padding:12px 16px;border:1px solid #ffffff40;border-radius:10px;background:#111c;line-height:1.7;min-width:190px}#hud b{color:#ffe16a}#hint{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);padding:8px 14px;background:#111b;border-radius:8px;color:#ddd;font-size:13px}#overlay{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:#111d}#panel{width:min(560px,calc(100% - 32px));padding:30px;text-align:center;background:#202633;border:1px solid #ffffff40;border-radius:16px}#panel h1{margin-top:0;color:#ffe16a}button{border:0;border-radius:9px;padding:12px 24px;background:#ffe16a;color:#171717;font-weight:800;font-size:16px;cursor:pointer}#status{color:#ff9999;min-height:1.4em}
+</style></head><body>
+<div id="hud">FUNDAMENTAL PAPER EDUCATION<br>Health: <b id="hp">100</b><br>Papers collected: <b id="paper">0</b><br>Time: <b id="clock">DAY</b><br><span id="status"></span></div>
+<div id="hint">WASD move · Mouse look · Shift sprint · E collect / stun · Esc unlock mouse</div>
+<div id="overlay"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>THE NEW SCHOOL</h2><p>A fresh, fixed-layout school. No endless room generation, no navigation samples, and no heavy debug systems.</p><p>Explore the school freely and collect papers. No missions or objectives.</p><button id="start">ENTER SCHOOL</button><p>WASD · Mouse · Shift · E</p></div></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}</script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x9eabbc);scene.fog=new THREE.Fog(0x9eabbc,45,115);
+const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,130);camera.rotation.order='YXZ';
+const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=false;document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xeaf3ff,0x655748,2));const sun=new THREE.DirectionalLight(0xffffff,1.8);sun.position.set(20,35,10);scene.add(sun);
+const mats={floor:new THREE.MeshLambertMaterial({color:0xbebbb1}),wall:new THREE.MeshLambertMaterial({color:0xd8d2c6}),trim:new THREE.MeshLambertMaterial({color:0x665c5b}),desk:new THREE.MeshLambertMaterial({color:0x79543b}),paper:new THREE.MeshLambertMaterial({color:0xf8efc9}),dark:new THREE.MeshLambertMaterial({color:0x292329}),cream:new THREE.MeshLambertMaterial({color:0xe9ded0})};
+const obstacles=[];const navObstacleMeshes=[];const fpeWalkableFloorMeshes=[];const actors=[];const pickups=[];const keys={};let started=false,dead=false,hp=100,papers=0,elapsed=0,lastHit=-10,phase=0,yaw=0,pitch=0,playerRespawnAt=0;
+const player={pos:new THREE.Vector3(0,0,22),radius:.42};
+
+function solid(x,y,z,w,h,d,material=mats.wall){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh);scene.add(mesh);const box={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(box);return mesh}
+const CHUNK=24,chunkRecords=new Map(),chunkQueue=[];let lastChunkCenter='';
+function addChunk(cx,cz){
+ const key=cx+','+cz;if(chunkRecords.has(key))return;
+ const meshes=[],bounds=[],x0=cx*CHUNK,z0=cz*CHUNK;
+ const add=(x,y,z,w,h,d,m=mats.wall,solidFlag=true)=>{const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);if(solidFlag){mesh.userData.navObstacle=true;navObstacleMeshes.push(mesh)}scene.add(mesh);meshes.push(mesh);if(solidFlag){const b={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(b);bounds.push(b)}};
+ add(x0,-.2,z0,CHUNK,.4,CHUNK,mats.floor,false);
+ add(x0,3.25,z0,CHUNK,.18,CHUNK,mats.trim,false); // roof over every generated room
+ for(const side of [-1,1]){add(x0+side*12,1.5,z0-7,.25,3,10);add(x0+side*12,1.5,z0+7,.25,3,10);add(x0-7,1.5,z0+side*12,10,3,.25);add(x0+7,1.5,z0+side*12,10,3,.25)}
+ const seed=Math.abs((cx*73856093)^(cz*19349663));
+ for(let n=0;n<6;n++){const dx=(seed+n*17)%17-8,dz=(seed+n*29)%17-8;if(Math.abs(dx)<3||Math.abs(dz)<3)continue;add(x0+dx,.55,z0+dz,1.7,.9,1.2,mats.desk)}
+ const record={meshes,bounds,cx,cz,pickups:[]};chunkRecords.set(key,record);
+ // Every generated school chunk automatically receives two reachable paper collectibles.
+ let made=0;
+ for(let attempt=0;attempt<36&&made<2;attempt++){
+  const px=x0+(fpePlacementHash(cx*31+attempt,cz*17-attempt,seed)*14-7);
+  const pz=z0+(fpePlacementHash(cx*13-attempt,cz*29+attempt,seed+7)*14-7);
+  if(blocked(px,pz,.48))continue;
+  const pickup=addPickup(px,pz);pickup.userData.chunkKey=key;record.pickups.push(pickup);made++;
+ }
+}
+
 let fpeContinuousFloorMask=null;
 function fpeRebuildContinuousFloorMask(){
- const chunks=[...chunkRecords.values()];
- if(!chunks.length)return;
- const minCX=Math.min(...chunks.map(r=>r.cx)),maxCX=Math.max(...chunks.map(r=>r.cx));
- const minCZ=Math.min(...chunks.map(r=>r.cz)),maxCZ=Math.max(...chunks.map(r=>r.cz));
- const xMin=minCX*CHUNK-12,xMax=(maxCX+1)*CHUNK-12;
- const zMin=minCZ*CHUNK-12,zMax=(maxCZ+1)*CHUNK-12;
- const shape=new THREE.Shape();
- shape.moveTo(xMin,-zMin);shape.lineTo(xMax,-zMin);shape.lineTo(xMax,-zMax);shape.lineTo(xMin,-zMax);shape.closePath();
- const addHole=(left,right,nearZ,farZ)=>{
-  const l=Math.max(xMin,left),r=Math.min(xMax,right),nz=Math.min(zMax,Math.max(zMin,nearZ)),fz=Math.min(zMax,Math.max(zMin,farZ));
-  if(r-l<.04||fz-nz<.04)return;
-  const h=new THREE.Path();h.moveTo(l,-nz);h.lineTo(l,-fz);h.lineTo(r,-fz);h.lineTo(r,-nz);h.closePath();shape.holes.push(h);
- };
- // Unloaded cells are also holes, so the plane never bridges missing world chunks.
+ const chunks=[...chunkRecords.values()];if(!chunks.length)return;
+ const minCX=Math.min(...chunks.map(r=>r.cx)),maxCX=Math.max(...chunks.map(r=>r.cx)),minCZ=Math.min(...chunks.map(r=>r.cz)),maxCZ=Math.max(...chunks.map(r=>r.cz));
+ const xMin=minCX*CHUNK-12,xMax=(maxCX+1)*CHUNK-12,zMin=minCZ*CHUNK-12,zMax=(maxCZ+1)*CHUNK-12;
+ const shape=new THREE.Shape();shape.moveTo(xMin,-zMin);shape.lineTo(xMax,-zMin);shape.lineTo(xMax,-zMax);shape.lineTo(xMin,-zMax);shape.closePath();
+ const addHole=(left,right,nz,fz)=>{const l=Math.max(xMin,left),r=Math.min(xMax,right),near=Math.max(zMin,nz),far=Math.min(zMax,fz);if(r-l<.04||far-near<.04)return;const h=new THREE.Path();h.moveTo(l,-near);h.lineTo(l,-far);h.lineTo(r,-far);h.lineTo(r,-near);h.closePath();shape.holes.push(h)};
  for(let cx=minCX;cx<=maxCX;cx++)for(let cz=minCZ;cz<=maxCZ;cz++)if(!chunkRecords.has(cx+','+cz))addHole(cx*CHUNK-12,(cx+1)*CHUNK-12,cz*CHUNK-12,(cz+1)*CHUNK-12);
- for(const b of obstacles)addHole(b.minX-.55,b.maxX+.55,b.minZ-.55,b.maxZ+.55);
+ for(const ob of obstacles)addHole(ob.minX-.55,ob.maxX+.55,ob.minZ-.55,ob.maxZ+.55);
  const geometry=new THREE.ShapeGeometry(shape);
- if(!fpeContinuousFloorMask){
-  fpeContinuousFloorMask=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));
-  fpeContinuousFloorMask.name='FPE single continuous NPC floor-mask plane';fpeContinuousFloorMask.rotation.x=-Math.PI/2;
-  fpeContinuousFloorMask.userData.walkableFloor=true;fpeContinuousFloorMask.userData.navigationOnly=true;fpeContinuousFloorMask.userData.sensorOnly=true;fpeContinuousFloorMask.userData.noCollision=true;
-  scene.add(fpeContinuousFloorMask);fpeWalkableFloorMeshes.push(fpeContinuousFloorMask);
- }else{
-  const old=fpeContinuousFloorMask.geometry;fpeContinuousFloorMask.geometry=geometry;old.dispose();
- }
+ if(!fpeContinuousFloorMask){fpeContinuousFloorMask=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));fpeContinuousFloorMask.name='FPE single continuous NPC floor-mask plane';fpeContinuousFloorMask.rotation.x=-Math.PI/2;Object.assign(fpeContinuousFloorMask.userData,{walkableFloor:true,navigationOnly:true,sensorOnly:true,noCollision:true});scene.add(fpeContinuousFloorMask);fpeWalkableFloorMeshes.push(fpeContinuousFloorMask)}
+ else{const old=fpeContinuousFloorMask.geometry;fpeContinuousFloorMask.geometry=geometry;old.dispose()}
  fpeContinuousFloorMask.position.set(0,.006,0);fpeContinuousFloorMask.updateMatrixWorld(true);
 }
 function updateChunks(){

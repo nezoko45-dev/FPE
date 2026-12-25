@@ -325,13 +325,6 @@ function fpeObstacleCorridorCheck(agent,target){
  return {clear:dist<.001||navClear(p.x,p.z,target.x,target.z,.42),hit:null,dist};
 }
 function fpePerlinHash(ix,iz,seed){let h=(Math.imul(ix,374761393)+Math.imul(iz,668265263)+Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;}
-function fpePerlinNoise(x,z,seed=0){
- const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz;
- const fade=t=>t*t*t*(t*(t*6-15)+10),lerp=(a,b,t)=>a+(b-a)*t;
- const a=fpePerlinHash(ix,iz,seed)*2-1,b=fpePerlinHash(ix+1,iz,seed)*2-1;
- const c=fpePerlinHash(ix,iz+1,seed)*2-1,d=fpePerlinHash(ix+1,iz+1,seed)*2-1;
- return lerp(lerp(a,b,fade(fx)),lerp(c,d,fade(fx)),fade(fz));
-}
 // Nearby-object candidate steering. Candidates are generated around objects within 23 units.
 const FPE_OBJECT_CANDIDATE_RANGE=8;
 const FPE_POSITION_STEP=1.05;
@@ -392,7 +385,7 @@ function fpeVelocityDisplacement(root,dirX,dirZ,speed,dt,maxDistance){
  if(travel>maxDistance&&maxDistance>=0){const k=maxDistance/(travel||1);mx*=k;mz*=k}
  return {x:mx,z:mz,speed:Math.hypot(v.x,v.z)};
 }
-function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
+function tangentVelocityMove(agent,target,dt,r,speed,targetKey=null){
  const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));
  if(!p||!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
@@ -406,7 +399,7 @@ function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  const ud=root.userData||(root.userData={});ud.positionSteeringMemory=null;ud._npcVelocitySpeed=move.speed;agent.navSteeringMode=d.branch?'SPHERE_BOUNDARY_GUIDANCE':'VELOCITY_DIRECT';
  return true;
 }
-function moveSurvivorTowardCollectible(s,target,dt){return perlinSteerMove(s,target,dt,.4,2.1)}
+function moveSurvivorTowardCollectible(s,target,dt){return tangentVelocityMove(s,target,dt,.4,2.1)}
 
 function findSafeNpcSpawn(x,z,r=.4,reserved=[]){for(let ring=0;ring<=12;ring++){const steps=ring===0?1:ring*8;for(let i=0;i<steps;i++){const a=ring===0?0:i/steps*Math.PI*2,px=x+Math.cos(a)*ring*.8,pz=z+Math.sin(a)*ring*.8;if(blocked(px,pz,r))continue;if(reserved.some(q=>Math.hypot(q.x-px,q.z-pz)<1.05))continue;return new THREE.Vector3(px,0,pz)}}return new THREE.Vector3(x,0,z)}
 function makeFallback(color){const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),new THREE.MeshLambertMaterial({color}));body.position.y=.9;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.3,10,8),new THREE.MeshLambertMaterial({color:0xe2bda1}));head.position.y=1.7;g.add(head);return g}
@@ -429,7 +422,7 @@ function steerActor(t,dt){
  if(state!==t.animState){t.animState=state;teacherAnim(t,state)}
  if(distance>.8){
   const beforeX=p.x,beforeZ=p.z,lockBefore=t.root.userData?._sensorTangentLock;
-  perlinSteerMove(t,target,dt,.52,t.speed,night?chosen.root:t.home);
+  tangentVelocityMove(t,target,dt,.52,t.speed,night?chosen.root:t.home);
   const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
   const probe=t._teacherStuckProbe||(t._teacherStuckProbe={x:p.x,z:p.z,still:0});
   if(moved<.012&&distance>1.8&&lockBefore){
@@ -449,7 +442,7 @@ function steerActor(t,dt){
  }
  if(night&&distance<1.65&&elapsed-t.attack>1.1){t.attack=elapsed;if(chosen.kind==='player'){hp=Math.max(0,hp-18);document.querySelector('#status').textContent='A teacher caught you!';if(hp<=0&&!playerRespawnAt){playerRespawnAt=elapsed+2;document.querySelector('#status').textContent='You were caught — respawning...';document.exitPointerLock?.()}}else{chosen.root.health=Math.max(0,chosen.root.health-20);if(chosen.root.health<=0&&!chosen.root.respawnAt){chosen.root.respawnAt=elapsed+2;clearAgentSamples(chosen.root);chosen.root.root.visible=false}}}
 }
-function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);let dx=side,dz=-f;if(dx||dz){const l=Math.hypot(dx,dz);dx/=l;dz/=l;const vx=dx*Math.cos(yaw)+dz*Math.sin(yaw),vz=-dx*Math.sin(yaw)+dz*Math.cos(yaw),speed=keys.ShiftLeft?8:5;moveCircle(player.pos,vx*speed*dt,vz*speed*dt,.42)}camera.position.set(player.pos.x,1.65,player.pos.z);camera.rotation.set(pitch,yaw,0);elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);if(elapsed-(update.lastChunkBuild||0)>=.08){update.lastChunkBuild=elapsed;updateChunks()}const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.root.position.y=FPE_NAV_MESH_Y;t.mixer?.update(dt);steerActor(t,dt)}for(const s of survivors){if(s.respawnAt)continue;s.root.position.y=FPE_NAV_MESH_Y;const pickupTarget=survivorTarget(s);if(pickupTarget&&Math.hypot(s.root.position.x-pickupTarget.position.x,s.root.position.z-pickupTarget.position.z)<1.65){collectSurvivorPickup(pickupTarget);clearAgentSamples(s);}const destination=pickupTarget?pickupTarget.position:player.pos;s.goal.copy(destination);const moved=perlinSteerMove(s,s.goal,dt,.4,2.1,pickupTarget||player.pos);if(moved){s.walk+=2.1*dt;for(let j=0;j<2;j++)s.legs[j].rotation.x=Math.sin(s.walk*5+j*Math.PI)*.35;for(let j=0;j<2;j++)s.arms[j].rotation.x=-Math.sin(s.walk*5+j*Math.PI)*.25}}
+function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);let dx=side,dz=-f;if(dx||dz){const l=Math.hypot(dx,dz);dx/=l;dz/=l;const vx=dx*Math.cos(yaw)+dz*Math.sin(yaw),vz=-dx*Math.sin(yaw)+dz*Math.cos(yaw),speed=keys.ShiftLeft?8:5;moveCircle(player.pos,vx*speed*dt,vz*speed*dt,.42)}camera.position.set(player.pos.x,1.65,player.pos.z);camera.rotation.set(pitch,yaw,0);elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);if(elapsed-(update.lastChunkBuild||0)>=.08){update.lastChunkBuild=elapsed;updateChunks()}const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.root.position.y=FPE_NAV_MESH_Y;t.mixer?.update(dt);steerActor(t,dt)}for(const s of survivors){if(s.respawnAt)continue;s.root.position.y=FPE_NAV_MESH_Y;const pickupTarget=survivorTarget(s);if(pickupTarget&&Math.hypot(s.root.position.x-pickupTarget.position.x,s.root.position.z-pickupTarget.position.z)<1.65){collectSurvivorPickup(pickupTarget);clearAgentSamples(s);}const destination=pickupTarget?pickupTarget.position:player.pos;s.goal.copy(destination);const moved=tangentVelocityMove(s,s.goal,dt,.4,2.1,pickupTarget||player.pos);if(moved){s.walk+=2.1*dt;for(let j=0;j<2;j++)s.legs[j].rotation.x=Math.sin(s.walk*5+j*Math.PI)*.35;for(let j=0;j<2;j++)s.arms[j].rotation.x=-Math.sin(s.walk*5+j*Math.PI)*.25}}
 
  for(let i=pickups.length-1;i>=0;i--){const p=pickups[i];p.rotation.y+=dt;if(p.position.distanceTo(player.pos)<1.35){scene.remove(p);pickups.splice(i,1);papers++;document.querySelector('#paper').textContent=papers}}
  document.querySelector('#hp').textContent=hp;document.querySelector('#clock').textContent=night?'NIGHT':'DAY';

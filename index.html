@@ -129,7 +129,7 @@ function ensureNPCSteeringSphere(actor,radius){
 }
 
 function fpeBranchRaySteer(actor,targetX,targetZ,radius){
- const p=actor.position,ud=actor.userData||(actor.userData={});
+ const root=actor.root||actor,p=root.position,ud=root.userData||(root.userData={});
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return {x:0,z:0};
  const rayHit=(x,z,dx,dz,max,r)=>{let near=0,far=max,nx=0,nz=0;for(const b of obstacles){let lo=0,hi=max,hnx=0,hnz=0;for(const [o,d,mn,mx,ax] of [[x,dx,b.minX-r,b.maxX+r,0],[z,dz,b.minZ-r,b.maxZ+r,1]]){if(Math.abs(d)<1e-9){if(o<mn||o>mx){lo=Infinity;break}continue}let a=(mn-o)/d,c=(mx-o)/d,sign=d>0?-1:1;if(a>c){const t=a;a=c;c=t;sign=-sign}if(a>lo){lo=a;hnx=ax===0?sign:0;hnz=ax===1?sign:0}hi=Math.min(hi,c);if(hi<lo)break}if(lo>=0&&lo<far&&hi>=lo){far=lo;near=lo;nx=hnx;nz=hnz}}return far<max?{x:x+dx*far,z:z+dz*far,nx,nz}:null};
  const clear=(ax,az,bx,bz)=>{const vx=bx-ax,vz=bz-az,len=Math.hypot(vx,vz);return len<.001||!rayHit(ax,az,vx/len,vz/len,len,radius)};

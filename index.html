@@ -139,9 +139,9 @@ fpeBranchRayGizmo.name='FPE_Branching_Navmesh_Ray_Gizmo';
 fpeBranchRayGizmo.visible=false;
 fpeBranchRayGizmo.frustumCulled=false;
 scene.add(fpeBranchRayGizmo);
-const fpeBranchRayMaxDepth=6;
-const fpeBranchRayStep=.18;
-const fpeBranchRaySplitAngle=.68;
+const fpeBranchRayMaxDepth=18;
+const fpeBranchRayStep=.22;
+const fpeBranchRaySplitAngle=.62;
 function fpeBranchRaySegment(x1,z1,x2,z2,y,found){
  const c=found?[.15,1,.28]:[1,.22,.16];
  fpeBranchRaySegments.push(x1,y,z1,x2,y,z2,...c,...c);
@@ -199,9 +199,15 @@ function fpeBranchTreeNextPoint(agent,target){
     continue;
    }
    if(node.depth>=fpeBranchRayMaxDepth)continue;
+   // The blocked ray becomes a branch junction: grow two new rays from
+   // the last clear point on its parent ray, then let each child branch again
+   // whenever it encounters another obstacle.
    const left=node.dir.clone().rotateAround(new THREE.Vector2(),fpeBranchRaySplitAngle);
    const right=node.dir.clone().rotateAround(new THREE.Vector2(),-fpeBranchRaySplitAngle);
-   next.push({x:node.x,z:node.z,dir:left,depth:node.depth+1,first:node.first},{x:node.x,z:node.z,dir:right,depth:node.depth+1,first:node.first});
+   next.push(
+    {x:node.x,z:node.z,dir:left,depth:node.depth+1,first:node.first},
+    {x:node.x,z:node.z,dir:right,depth:node.depth+1,first:node.first}
+   );
   }
   frontier=next;
  }

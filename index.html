@@ -141,7 +141,7 @@ function fpePositionBranchNextPoint(agent,target,r=FPE_POSITION_AGENT_RADIUS){
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
  const radius=Math.max(FPE_POSITION_AGENT_RADIUS,r||0),pad=radius+.2;
- const nearby=[];
+ const nearby=[],points=[];
  for(const b of obstacles){
   const cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;
   const reach=Math.hypot(Math.max(0,Math.abs(cx-p.x)-(b.maxX-b.minX)*.5),Math.max(0,Math.abs(cz-p.z)-(b.maxZ-b.minZ)*.5));
@@ -173,9 +173,13 @@ function fpePositionBranchNextPoint(agent,target,r=FPE_POSITION_AGENT_RADIUS){
   return new THREE.Vector3(p.x+dx/dist*step,p.y,p.z+dz/dist*step);
  }
  // Otherwise commit to the best reachable perimeter candidate around nearby geometry.
+ const ud=agent.root.userData||(agent.root.userData={});ud.fpeCandidatePositions=points;ud.fpeSelectedCandidate=best?{x:best.x,z:best.z}:null;
  if(!best)return null;
  return new THREE.Vector3(best.x,p.y,best.z);
 }
+let fpeCandidateGizmosEnabled=false;const fpeCandidateGizmoMap=new Map();
+function fpeUpdateCandidateGizmo(agent){const root=agent?.root,ud=root?.userData;if(!root||!ud)return;let g=fpeCandidateGizmoMap.get(root);if(!g){g=new THREE.Group();scene.add(g);fpeCandidateGizmoMap.set(root,g);g.userData.dots=new THREE.Group();g.add(g.userData.dots);g.userData.selected=new THREE.Mesh(new THREE.SphereGeometry(.24,10,8),new THREE.MeshBasicMaterial({color:0x39ff91,depthTest:false}));g.add(g.userData.selected)}const dots=g.userData.dots;while(dots.children.length){const m=dots.children[0];dots.remove(m);m.geometry?.dispose();m.material?.dispose()}for(const q of ud.fpeCandidatePositions||[]){const m=new THREE.Mesh(new THREE.SphereGeometry(.11,6,5),new THREE.MeshBasicMaterial({color:q.exit?0x39e879:0xffc04a,depthTest:false}));m.position.set(q.x,root.position.y+.22,q.z);dots.add(m)}const pick=ud.fpeSelectedCandidate;g.userData.selected.visible=!!pick;if(pick)g.userData.selected.position.set(pick.x,root.position.y+.3,pick.z);g.visible=fpeCandidateGizmosEnabled}
+addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){fpeCandidateGizmosEnabled=!fpeCandidateGizmosEnabled;for(const g of fpeCandidateGizmoMap.values())g.visible=fpeCandidateGizmosEnabled}});
 function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));
  if(!p||!target||fd<=0||speed<=0)return false;
@@ -199,6 +203,7 @@ function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  if(length<.0001){memory.waypoint=null;p.y=FPE_NAV_MESH_Y;return false;}
  const step=Math.min(speed*fd,length),vx=dx/length,vz=dz/length;
  const moved=fpeMoveNpcSafe(agent,vx*step,vz*step,r);
+ fpeUpdateCandidateGizmo(agent);
  p.y=FPE_NAV_MESH_Y;
  if(moved){root.rotation.y=Math.atan2(vx,vz);memory.heading=root.rotation.y}
  else {memory.waypoint=null;memory.age=1.1}

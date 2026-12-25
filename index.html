@@ -84,34 +84,34 @@ function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.
 function fpeMoveNpcSafe(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;
- const radius=Math.max(.1,r+.035);
+ const radius=Math.max(.1,r+.035),skin=.012;
  let x=p.x,z=p.z,rx=dx,rz=dz,moved=false;
- // Sweep the circular agent against expanded object bounds. At contact,
- // remove only the inward component so the remaining motion follows the wall.
- for(let pass=0;pass<3;pass++){
-  const remaining=Math.hypot(rx,rz);if(remaining<.0001)break;
-  if(!blocked(x+rx,z+rz,radius,x,z)){x+=rx;z+=rz;moved=true;break}
-  let lo=0,hi=1;
-  for(let i=0;i<14;i++){const mid=(lo+hi)*.5;if(blocked(x+rx*mid,z+rz*mid,radius,x,z))hi=mid;else lo=mid}
-  const advance=Math.max(0,lo-Math.min(.02/remaining,.08));
-  x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
-  let nx=0,nz=0,best=Infinity;
-  const cx=x+rx*(1-advance),cz=z+rz*(1-advance);
-  for(const b of obstacles){
-   const minX=b.minX-radius,maxX=b.maxX+radius,minZ=b.minZ-radius,maxZ=b.maxZ+radius;
-   if(cx<minX-.08||cx>maxX+.08||cz<minZ-.08||cz>maxZ+.08)continue;
-   const qx=Math.max(minX,Math.min(cx,maxX)),qz=Math.max(minZ,Math.min(cz,maxZ));
-   let ax=cx-qx,az=cz-qz,n=Math.hypot(ax,az);
-   if(n<1e-5){
-    const sides=[{d:cx-minX,x:-1,z:0},{d:maxX-cx,x:1,z:0},{d:cz-minZ,x:0,z:-1},{d:maxZ-cz,x:0,z:1}].sort((a,b)=>a.d-b.d);
-    ax=sides[0].x;az=sides[0].z;n=1;
+ // Kinematic physics body: sweep to first collider contact, then project
+ // the remaining displacement onto the contacted surface tangent.
+ for(let pass=0;pass<5;pass++){
+  const len=Math.hypot(rx,rz);if(len<.0001)break;
+  let hit=1,hnx=0,hnz=0;
+  for(const box of obstacles){
+   const minX=box.minX-radius,maxX=box.maxX+radius,minZ=box.minZ-radius,maxZ=box.maxZ+radius;
+   if(x>minX&&x<maxX&&z>minZ&&z<maxZ){
+    const sides=[{d:x-minX,nx:-1,nz:0},{d:maxX-x,nx:1,nz:0},{d:z-minZ,nx:0,nz:-1},{d:maxZ-z,nx:0,nz:1}].sort((u,v)=>u.d-v.d);
+    x+=sides[0].nx*(sides[0].d+skin);z+=sides[0].nz*(sides[0].d+skin);moved=true;
    }
-   const score=Math.hypot(cx-qx,cz-qz);
-   if(score<best){best=score;nx=ax/n;nz=az/n}
+   let tx0=-Infinity,tx1=Infinity,tz0=-Infinity,tz1=Infinity,nx=0,nz=0;
+   if(Math.abs(rx)<1e-9){if(x<=minX||x>=maxX)continue}
+   else{const u=(minX-x)/rx,v=(maxX-x)/rx;tx0=Math.min(u,v);tx1=Math.max(u,v);nx=rx>0?-1:1}
+   if(Math.abs(rz)<1e-9){if(z<=minZ||z>=maxZ)continue}
+   else{const u=(minZ-z)/rz,v=(maxZ-z)/rz;tz0=Math.min(u,v);tz1=Math.max(u,v)}
+   const enter=Math.max(tx0,tz0),leave=Math.min(tx1,tz1);
+   if(enter<0||enter>leave||enter>hit||enter>1||leave<0)continue;
+   if(tx0>tz0){hnx=nx;hnz=0}else{hnx=0;hnz=rz>0?-1:1}
+   hit=enter;
   }
-  if(best===Infinity)break;
-  const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*nx+leftZ*nz;
-  if(into<0){rx=leftX-into*nx;rz=leftZ-into*nz}else break;
+  if(hit>=1){x+=rx;z+=rz;moved=true;break}
+  const advance=Math.max(0,hit-Math.min(skin/len,.08));
+  x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
+  const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*hnx+leftZ*hnz;
+  if(into<0){rx=leftX-into*hnx;rz=leftZ-into*hnz}else break;
  }
  if(moved){p.x=x;p.z=z}
  return moved;

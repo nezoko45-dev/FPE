@@ -13,6 +13,10 @@
 import * as THREE from 'three';
 import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+const gameYukaNav={mesh:null,mask:null,version:0};
+function buildGameYukaNav(mask){if(!mask?.geometry?.attributes?.position)return null;mask.updateMatrixWorld(true);const g=mask.geometry,a=g.attributes.position,idx=g.index?.array,polys=[],count=idx?idx.length/3:a.count/3;for(let i=0;i<count;i++){const ids=idx?[idx[i*3],idx[i*3+1],idx[i*3+2]]:[i*3,i*3+1,i*3+2];const pts=ids.map(k=>{const v=new THREE.Vector3().fromBufferAttribute(a,k);mask.localToWorld(v);return v});const area=(pts[1].x-pts[0].x)*(pts[2].z-pts[0].z)-(pts[1].z-pts[0].z)*(pts[2].x-pts[0].x);if(Math.abs(area)<1e-7)continue;if(area<0)[pts[1],pts[2]]=[pts[2],pts[1]];const poly=new YUKA.Polygon();poly.fromContour(pts.map(v=>new YUKA.Vector3(v.x,v.y,v.z)));polys.push(poly)}if(!polys.length)return null;const nav=new YUKA.NavMesh();nav.fromPolygons(polys);gameYukaNav.mesh=nav;gameYukaNav.mask=mask;gameYukaNav.version++;return nav}
+function gameYukaWaypoint(root,targetX,targetZ){const nav=gameYukaNav.mesh,p=root?.position;if(!nav||!p||!Number.isFinite(targetX)||!Number.isFinite(targetZ))return null;const ud=root.userData||(root.userData={}),now=performance.now();let c=ud._yukaMaskPath;if(!c||now-c.at>420||Math.hypot(c.tx-targetX,c.tz-targetZ)>1.15||c.version!==gameYukaNav.version){let path=[];try{path=nav.findPath(new YUKA.Vector3(p.x,p.y,p.z),new YUKA.Vector3(targetX,p.y,targetZ))||[]}catch(e){}c=ud._yukaMaskPath={at:now,tx:targetX,tz:targetZ,version:gameYukaNav.version,path,index:1}}if(!c.path||c.path.length<2)return null;while(c.index<c.path.length-1&&Math.hypot(c.path[c.index].x-p.x,c.path[c.index].z-p.z)<.85)c.index++;const q=c.path[Math.min(c.index,c.path.length-1)];return {x:q.x,z:q.z}}
+
 
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x9eabbc);scene.fog=new THREE.Fog(0x9eabbc,45,115);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,130);camera.rotation.order='YXZ';
@@ -54,7 +58,7 @@ function fpeRebuildContinuousFloorMask(){
  for(let cx=minCX;cx<=maxCX;cx++)for(let cz=minCZ;cz<=maxCZ;cz++)if(!chunkRecords.has(cx+','+cz))addHole(cx*CHUNK-12,(cx+1)*CHUNK-12,cz*CHUNK-12,(cz+1)*CHUNK-12);
  for(const ob of obstacles)addHole(ob.minX-.55,ob.maxX+.55,ob.minZ-.55,ob.maxZ+.55);
  const geometry=new THREE.ShapeGeometry(shape);
- if(!fpeContinuousFloorMask){fpeContinuousFloorMask=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x777777,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));fpeContinuousFloorMask.name='FPE single continuous NPC floor-mask plane';fpeContinuousFloorMask.rotation.x=-Math.PI/2;Object.assign(fpeContinuousFloorMask.userData,{walkableFloor:true,navigationOnly:true,sensorOnly:true,noCollision:true});scene.add(fpeContinuousFloorMask);fpeWalkableFloorMeshes.push(fpeContinuousFloorMask)}
+ if(!fpeContinuousFloorMask){fpeContinuousFloorMask=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x1769ff,side:THREE.DoubleSide,transparent:true,opacity:.2,depthWrite:false}));fpeContinuousFloorMask.name='FPE single continuous NPC floor-mask plane';fpeContinuousFloorMask.rotation.x=-Math.PI/2;Object.assign(fpeContinuousFloorMask.userData,{walkableFloor:true,navigationOnly:true,sensorOnly:true,noCollision:true});scene.add(fpeContinuousFloorMask);fpeWalkableFloorMeshes.push(fpeContinuousFloorMask)}
  else{const old=fpeContinuousFloorMask.geometry;fpeContinuousFloorMask.geometry=geometry;old.dispose()}
  fpeContinuousFloorMask.position.set(0,.006,0);fpeContinuousFloorMask.updateMatrixWorld(true);
 }
@@ -63,7 +67,7 @@ function updateChunks(){
  if(key!==lastChunkCenter){lastChunkCenter=key;for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)if(!chunkRecords.has(x+','+z)&&!chunkQueue.some(q=>q[0]===x&&q[1]===z))chunkQueue.push([x,z])}
  if(chunkQueue.length){addChunk(...chunkQueue.shift());changed=true;}
  for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);const fi=fpeWalkableFloorMeshes.indexOf(m);if(fi>=0)fpeWalkableFloorMeshes.splice(fi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}for(const p of rec.pickups||[]){scene.remove(p);const pi=pickups.indexOf(p);if(pi>=0)pickups.splice(pi,1)}chunkRecords.delete(key);changed=true}}
- if(changed){fpeRebuildNavMesh();fpeRebuildContinuousFloorMask();}
+ if(changed){fpeRebuildContinuousFloorMask();fpeRebuildNavMesh();}
 }
 // Ensure the spawn tile exists before the first rendered frame.
 addChunk(0,1);
@@ -71,8 +75,9 @@ addChunk(0,1);
 // Walkable floor geometry is queried directly for grounding; obstacle avoidance is object-sound tangent steering.
 const FPE_NAV_MESH_Y=.04;
 const FPE_NAV_AGENT_RADIUS=.42;
-function fpeRebuildNavMesh(){} // retained as a harmless chunk-update hook; no mesh is built.
+function fpeRebuildNavMesh(){return fpeContinuousFloorMask?buildGameYukaNav(fpeContinuousFloorMask):null;}
 updateChunks();
+fpeRebuildContinuousFloorMask();
 fpeRebuildNavMesh();
 function navClear(x1,z1,x2,z2,r=.42){
  const dx=x2-x1,dz=z2-z1;

@@ -139,8 +139,9 @@ fpeBranchRayGizmo.name='FPE_Branching_Navmesh_Ray_Gizmo';
 fpeBranchRayGizmo.visible=false;
 fpeBranchRayGizmo.frustumCulled=false;
 scene.add(fpeBranchRayGizmo);
-const fpeBranchRayMaxDepth=18;
-const fpeBranchRayStep=.22;
+const fpeBranchRayMaxDepth=10;
+const fpeBranchRayStep=2.4; // long child-ray reach, in world units
+const fpeBranchRaySampleStep=.18; // collision/floor checks along each long ray
 const fpeBranchRaySplitAngle=.62;
 function fpeBranchRaySegment(x1,z1,x2,z2,y,found){
  const c=found?[.15,1,.28]:[1,.22,.16];
@@ -174,39 +175,44 @@ function fpeBranchTreeNextPoint(agent,target){
  };
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
- // The tree grows from the NPC's facing/remembered ray, NOT a vector toward the target.
  const ud=root.userData||(root.userData={});
  const remembered=Number.isFinite(ud._branchTreeHeading)?ud._branchTreeHeading:root.rotation.y;
- const start=new THREE.Vector2(Math.sin(remembered),Math.cos(remembered)).normalize();
- let frontier=[{x:p.x,z:p.z,dir:start,depth:0,first:null}];
+ const startDir=new THREE.Vector2(Math.sin(remembered),Math.cos(remembered)).normalize();
+ let frontier=[{x:p.x,z:p.z,dir:startDir,depth:0,first:null}];
  const visited=new Set();let best=null,bestScore=-Infinity;
  while(frontier.length){
   const next=[];
   for(const node of frontier){
-   const key=node.depth+':'+Math.round(node.dir.x*100)+':'+Math.round(node.dir.y*100);
+   const key=node.depth+':'+Math.round(node.x*10)+':'+Math.round(node.z*10)+':'+Math.round(node.dir.x*100)+':'+Math.round(node.dir.y*100);
    if(visited.has(key))continue;visited.add(key);
-   const x=node.x+node.dir.x*fpeBranchRayStep,z=node.z+node.dir.y*fpeBranchRayStep;
-   const hit=castAt(x,z),clear=!!hit;
-   fpeBranchRaySegment(node.x,node.z,x,z,p.y+.12,clear);
-   if(clear){
-    const first=node.first||new THREE.Vector3(x,p.y,z);
-    const progress=((x-p.x)*dx+(z-p.z)*dz)/Math.max(.0001,dist);
-    const score=progress-node.depth*.002;
-    if(score>bestScore){bestScore=score;best={first,hit,depth:node.depth,dir:node.dir.clone()};}
-    // Continue tracing the same ray so the tree evaluates a real corridor,
-    // rather than treating the first clear sample as the destination.
-    if(node.depth<fpeBranchRayMaxDepth)next.push({x,z,dir:node.dir,depth:node.depth+1,first});
+   // Long rays are sampled internally to avoid skipping thin obstacles or floor gaps.
+   let lastX=node.x,lastZ=node.z,lastHit=null,blockedRay=false;
+   const samples=Math.ceil(fpeBranchRayStep/fpeBranchRaySampleStep);
+   for(let i=1;i<=samples;i++){
+    const d=Math.min(i*fpeBranchRaySampleStep,fpeBranchRayStep);
+    const x=node.x+node.dir.x*d,z=node.z+node.dir.y*d;
+    const hit=castAt(x,z);
+    if(!hit){blockedRay=true;break}
+    lastX=x;lastZ=z;lastHit=hit;
+   }
+   fpeBranchRaySegment(node.x,node.z,lastX,lastZ,p.y+.12,!blockedRay);
+   if(lastHit){
+    const first=node.first||new THREE.Vector3(lastX,p.y,lastZ);
+    const progress=((lastX-p.x)*dx+(lastZ-p.z)*dz)/Math.max(.0001,dist);
+    const score=progress-node.depth*.012;
+    if(score>bestScore){bestScore=score;best={first,hit:lastHit,depth:node.depth,dir:node.dir.clone()};}
+   }
+   if(!blockedRay){
+    if(node.depth<fpeBranchRayMaxDepth)next.push({x:lastX,z:lastZ,dir:node.dir,depth:node.depth+1,first:node.first||new THREE.Vector3(lastX,p.y,lastZ)});
     continue;
    }
-   if(node.depth>=fpeBranchRayMaxDepth)continue;
-   // The blocked ray becomes a branch junction: grow two new rays from
-   // the last clear point on its parent ray, then let each child branch again
-   // whenever it encounters another obstacle.
+   if(node.depth>=fpeBranchRayMaxDepth||!lastHit)continue;
+   // Two large child rays sprout at the obstruction edge and can branch again.
    const left=node.dir.clone().rotateAround(new THREE.Vector2(),fpeBranchRaySplitAngle);
    const right=node.dir.clone().rotateAround(new THREE.Vector2(),-fpeBranchRaySplitAngle);
    next.push(
-    {x:node.x,z:node.z,dir:left,depth:node.depth+1,first:node.first},
-    {x:node.x,z:node.z,dir:right,depth:node.depth+1,first:node.first}
+    {x:lastX,z:lastZ,dir:left,depth:node.depth+1,first:node.first||new THREE.Vector3(lastX,p.y,lastZ)},
+    {x:lastX,z:lastZ,dir:right,depth:node.depth+1,first:node.first||new THREE.Vector3(lastX,p.y,lastZ)}
    );
   }
   frontier=next;

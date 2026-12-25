@@ -10,6 +10,7 @@
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
 
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x9eabbc);scene.fog=new THREE.Fog(0x9eabbc,45,115);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,130);camera.rotation.order='YXZ';
@@ -56,32 +57,38 @@ addChunk(0,1);
 let fpeJoinedNavMesh=null;
 const fpeNavRaycaster=new THREE.Raycaster();
 const FPE_NAV_AGENT_RADIUS=.42;
+let fpeYukaNavMesh=null,fpeNavRevision=0;
 function fpeRebuildNavMesh(){
- const records=[...chunkRecords.values()];
- if(!records.length)return;
+ const records=[...chunkRecords.values()];if(!records.length)return;
  let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
  for(const rec of records){minX=Math.min(minX,rec.cx*CHUNK);minZ=Math.min(minZ,rec.cz*CHUNK);maxX=Math.max(maxX,(rec.cx+1)*CHUNK);maxZ=Math.max(maxZ,(rec.cz+1)*CHUNK);}
- // Expand each solid footprint by the NPC radius, then union overlapping
- // Z spans in each X slab. Build only the remaining walkable rectangles.
  const cuts=obstacles.map(b=>({minX:Math.max(minX,b.minX-FPE_NAV_AGENT_RADIUS),maxX:Math.min(maxX,b.maxX+FPE_NAV_AGENT_RADIUS),minZ:Math.max(minZ,b.minZ-FPE_NAV_AGENT_RADIUS),maxZ:Math.min(maxZ,b.maxZ+FPE_NAV_AGENT_RADIUS)})).filter(b=>b.minX<b.maxX&&b.minZ<b.maxZ);
- const xs=[...new Set([minX,maxX,...cuts.flatMap(b=>[b.minX,b.maxX])])].sort((a,b)=>a-b);
- const positions=[];
- const quad=(x0,z0,x1,z1)=>{positions.push(x0,.04,z0,x1,.04,z0,x1,.04,z1,x0,.04,z0,x1,.04,z1,x0,.04,z1)};
- for(let i=0;i<xs.length-1;i++){
-  const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;
-  const spans=cuts.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]);
-  const merged=[];
-  for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice());}
-  let z=minZ;
-  for(const hole of merged){if(hole[0]>z+1e-5)quad(x0,z,x1,hole[0]);z=Math.max(z,hole[1]);}
-  if(z<maxZ-1e-5)quad(x0,z,x1,maxZ);
+ // A shared-edge cell grid makes every Yuka polygon adjacency explicit.
+ // Blocked cells are the expanded cutouts from the visible clipped floor.
+ const cell=1.2,xs=[minX],zs=[minZ];
+ for(let x=minX+cell;x<maxX-1e-5;x+=cell)xs.push(x);xs.push(maxX);
+ for(let z=minZ+cell;z<maxZ-1e-5;z+=cell)zs.push(z);zs.push(maxZ);
+ for(const b of cuts){xs.push(b.minX,b.maxX);zs.push(b.minZ,b.maxZ);}
+ const ux=[...new Set(xs.map(v=>+v.toFixed(5)))].sort((a,b)=>a-b),uz=[...new Set(zs.map(v=>+v.toFixed(5)))].sort((a,b)=>a-b);
+ const positions=[],polygons=[];
+ const addCell=(x0,z0,x1,z1)=>{
+  positions.push(x0,.04,z0,x0,.04,z1,x1,.04,z1,x0,.04,z0,x1,.04,z1,x1,.04,z0);
+  const contour=[new YUKA.Vector3(x0,.04,z0),new YUKA.Vector3(x0,.04,z1),new YUKA.Vector3(x1,.04,z1),new YUKA.Vector3(x1,.04,z0)];
+  polygons.push(new YUKA.Polygon().fromContour(contour));
+ };
+ for(let ix=0;ix<ux.length-1;ix++){
+  const x0=ux[ix],x1=ux[ix+1];if(x1-x0<1e-5)continue;const cx=(x0+x1)*.5;
+  for(let iz=0;iz<uz.length-1;iz++){
+   const z0=uz[iz],z1=uz[iz+1];if(z1-z0<1e-5)continue;const cz=(z0+z1)*.5;
+   if(cuts.some(b=>cx>b.minX-1e-5&&cx<b.maxX+1e-5&&cz>b.minZ-1e-5&&cz<b.maxZ+1e-5))continue;
+   addCell(x0,z0,x1,z1);
+  }
  }
- const geo=new THREE.BufferGeometry();
- geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
- geo.computeVertexNormals();
+ const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.computeVertexNormals();
  if(!fpeJoinedNavMesh){fpeJoinedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:.18,depthWrite:false}));fpeJoinedNavMesh.name='FPE_Joined_Blue_PolygonClipped_NavigationMesh';fpeJoinedNavMesh.userData.navigationFloorMask=true;fpeJoinedNavMesh.frustumCulled=false;scene.add(fpeJoinedNavMesh);}
  else{fpeJoinedNavMesh.geometry.dispose();fpeJoinedNavMesh.geometry=geo;}
  fpeJoinedNavMesh.position.set(0,0,0);fpeJoinedNavMesh.rotation.set(0,0,0);fpeJoinedNavMesh.updateMatrixWorld(true);
+ fpeYukaNavMesh=new YUKA.NavMesh().fromPolygons(polygons);fpeNavRevision++;
 }
 function fpeSnapNpcToNavMesh(agent){
  const root=agent?.root;if(!root||!fpeJoinedNavMesh)return false;
@@ -182,28 +189,33 @@ function fpeNavMeshHitAt(x,z){
  return fpeNavRaycaster.intersectObject(fpeJoinedNavMesh,false)[0]||null;
 }
 function perlinSteerMove(agent,target,dt,r,speed){
- const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0)return false;
+ const p=agent.root.position,fd=Math.max(0,Math.min(dt,.05));if(!target||fd<=0||speed<=0||!fpeYukaNavMesh)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.85)return false;
- const ud=agent.root.userData||(agent.root.userData={}),step=Math.min(speed*fd,Math.max(0,dist-.85));if(step<=.0001)return false;
- const goal={x:dx/dist,z:dz/dist},angles=[0,12,-12,25,-25,40,-40,58,-58,78,-78,102,-102,132,-132,180];
- const old=ud._steerMemory,now=performance.now(),same=old&&now-old.time<1400;
- const mx=same?old.x:goal.x,mz=same?old.z:goal.z;
- let chosen=null;
- // The clipped mesh is the walkable-space definition. Test each candidate
- // destination against it; no obstacle repulsion or tangent field is used.
- for(let i=0;i<angles.length;i++){
-  const a=angles[i]*Math.PI/180,c=Math.cos(a),sn=Math.sin(a),vx=goal.x*c-goal.z*sn,vz=goal.x*sn+goal.z*c;
-  const hit=fpeNavMeshHitAt(p.x+vx*step,p.z+vz*step);if(!hit)continue;
-  const score=(vx*goal.x+vz*goal.z)*1.25+(vx*mx+vz*mz)*.48-i*.00001;
-  if(!chosen||score>chosen.score)chosen={x:vx,z:vz,score};
+ const ud=agent.root.userData||(agent.root.userData={}),now=performance.now();
+ let nav=ud._yukaNav;
+ if(!nav){const vehicle=new YUKA.Vehicle();vehicle.maxSpeed=speed;vehicle.maxForce=Math.max(8,speed*8);const follow=new YUKA.FollowPathBehavior();follow.nextWaypointDistance=.55;vehicle.steering.add(follow);nav=ud._yukaNav={vehicle,follow,path:new YUKA.Path(),revision:-1,targetX:NaN,targetZ:NaN};}
+ nav.vehicle.maxSpeed=speed;
+ const targetChanged= Math.hypot(target.x-nav.targetX,target.z-nav.targetZ)>.8;
+ if(nav.revision!==fpeNavRevision||targetChanged||!nav.path||nav.path.finished()){
+  const from=new YUKA.Vector3(p.x,.04,p.z),to=new YUKA.Vector3(target.x,.04,target.z);
+  const startRegion=fpeYukaNavMesh.getRegionForPoint(from,.08),endRegion=fpeYukaNavMesh.getRegionForPoint(to,.08);
+  if(!startRegion||!endRegion){agent.navSteeringMode='YUKA_POINT_OUTSIDE_MESH';return false;}
+  const route=fpeYukaNavMesh.findPath(from,to);
+  if(!route||route.length<2){agent.navSteeringMode='YUKA_NO_PATH';return false;}
+  nav.path.clear();for(const point of route)nav.path.add(point);
+  nav.follow.path=nav.path;nav.follow.active=true;nav.revision=fpeNavRevision;nav.targetX=target.x;nav.targetZ=target.z;
+  nav.vehicle.position.set(p.x,.04,p.z);nav.vehicle.velocity.set(0,0,0);
  }
- if(!chosen){agent.navSteeringMode='NAV_MESH_EDGE_BLOCKED';return false}
- const oldX=p.x,oldY=p.y,oldZ=p.z;p.x+=chosen.x*step;p.z+=chosen.z*step;
- if(!fpeSnapNpcToNavMesh(agent)){p.x=oldX;p.y=oldY;p.z=oldZ;agent.navSteeringMode='NAV_MESH_RAY_MISS';return false}
- agent.root.rotation.y=Math.atan2(chosen.x,chosen.z);
- ud._steerMemory={x:chosen.x,z:chosen.z,time:now,tx:Math.round(target.x*2),tz:Math.round(target.z*2)};
- ud._objectFieldHeading=agent.root.rotation.y;
- agent.navSteeringMode='CLIPPED_NAV_MESH_FOLLOW';return true;
+ nav.vehicle.position.set(p.x,.04,p.z);
+ nav.vehicle.update(fd);
+ const nx=nav.vehicle.position.x,nz=nav.vehicle.position.z;
+ const hit=fpeNavMeshHitAt(nx,nz);
+ if(!hit){agent.navSteeringMode='YUKA_NAVMESH_EDGE';return false;}
+ const vx=nx-p.x,vz=nz-p.z;
+ if(Math.hypot(vx,vz)<.0001){agent.navSteeringMode='YUKA_FOLLOW_PATH';return false;}
+ p.x=nx;p.z=nz;p.y=hit.point.y;agent.root.rotation.y=Math.atan2(vx,vz);
+ ud._objectFieldHeading=agent.root.rotation.y;ud._steerMemory={x:vx/(Math.hypot(vx,vz)),z:vz/(Math.hypot(vx,vz)),time:now};
+ agent.navSteeringMode='YUKA_NAVMESH_FOLLOW_PATH';return true;
 }
 function moveSurvivorTowardCollectible(s,target,dt){return perlinSteerMove(s,target,dt,.4,2.1)}
 

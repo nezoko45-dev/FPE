@@ -131,59 +131,48 @@ function fpePerlinNoise(x,z,seed=0){
  const c=fpePerlinHash(ix,iz+1,seed)*2-1,d=fpePerlinHash(ix+1,iz+1,seed)*2-1;
  return lerp(lerp(a,b,fade(fx)),lerp(c,d,fade(fx)),fade(fz));
 }
-// Position navigation: route around the first blocking object by choosing a clear corner waypoint.
-// No ray tree, no beam search, and no multi-step branch pruning.
+// Nearby-object candidate steering. Candidates are generated around objects within 23 units.
+const FPE_OBJECT_CANDIDATE_RANGE=23;
 const FPE_POSITION_STEP=1.05;
 const FPE_POSITION_AGENT_RADIUS=.42;
-function fpeSegmentBoxEntry(x1,z1,x2,z2,b,r){
- const minX=b.minX-r,maxX=b.maxX+r,minZ=b.minZ-r,maxZ=b.maxZ+r;
- const dx=x2-x1,dz=z2-z1;
- let lo=0,hi=1;
- const slab=(origin,delta,min,max)=>{
-  if(Math.abs(delta)<1e-9)return origin>=min&&origin<=max;
-  let a=(min-origin)/delta,c=(max-origin)/delta;
-  if(a>c){const t=a;a=c;c=t}
-  lo=Math.max(lo,a);hi=Math.min(hi,c);
-  return lo<=hi;
- };
- if(!slab(x1,dx,minX,maxX)||!slab(z1,dz,minZ,maxZ)||hi<0||lo>1)return Infinity;
- return Math.max(0,lo);
-}
 function fpePositionBranchNextPoint(agent,target,r=FPE_POSITION_AGENT_RADIUS){
  const p=agent?.root?.position;
  if(!p||!target)return null;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
- const radius=Math.max(FPE_POSITION_AGENT_RADIUS,r||0);
- // Clear corridor: advance directly, but keep waypoints short and stable.
- let firstBlocker=null,firstT=Infinity;
+ const radius=Math.max(FPE_POSITION_AGENT_RADIUS,r||0),pad=radius+.2;
+ const nearby=[];
  for(const b of obstacles){
-  const t=fpeSegmentBoxEntry(p.x,p.z,target.x,target.z,b,radius);
-  if(t<firstT){firstT=t;firstBlocker=b}
+  const cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;
+  const reach=Math.hypot(Math.max(0,Math.abs(cx-p.x)-(b.maxX-b.minX)*.5),Math.max(0,Math.abs(cz-p.z)-(b.maxZ-b.minZ)*.5));
+  if(reach<=FPE_OBJECT_CANDIDATE_RANGE)nearby.push({box:b,reach});
  }
- if(!firstBlocker){
+ // Generate eight safe candidate positions around every nearby object.
+ let best=null,bestScore=Infinity;
+ for(const item of nearby){
+  const b=item.box;
+  const mx=(b.minX+b.maxX)*.5,mz=(b.minZ+b.maxZ)*.5;
+  const hx=(b.maxX-b.minX)*.5+pad,hz=(b.maxZ-b.minZ)*.5+pad;
+  const candidates=[
+   {x:mx-hx,z:mz-hz},{x:mx,z:mz-hz},{x:mx+hx,z:mz-hz},
+   {x:mx+hx,z:mz},{x:mx+hx,z:mz+hz},{x:mx,z:mz+hz},
+   {x:mx-hx,z:mz+hz},{x:mx-hx,z:mz}
+  ];
+  for(const c of candidates){
+   if(blocked(c.x,c.z,radius)||!navClear(p.x,p.z,c.x,c.z,radius))continue;
+   const exitClear=navClear(c.x,c.z,target.x,target.z,radius);
+   const approach=Math.hypot(c.x-p.x,c.z-p.z);
+   const exit=Math.hypot(target.x-c.x,target.z-c.z);
+   const score=approach+exit+(exitClear?0:Math.min(8,exit*.18))+item.reach*.015;
+   if(score<bestScore){bestScore=score;best=c}
+  }
+ }
+ // If the target corridor is open, keep the direct short waypoint.
+ if(navClear(p.x,p.z,target.x,target.z,radius)){
   const step=Math.min(FPE_POSITION_STEP,dist);
   return new THREE.Vector3(p.x+dx/dist*step,p.y,p.z+dz/dist*step);
  }
- // The first blocker gets four candidate corner positions, offset beyond the NPC's collision radius.
- const b=firstBlocker,pad=radius+.18;
- const corners=[
-  {x:b.minX-pad,z:b.minZ-pad},
-  {x:b.minX-pad,z:b.maxZ+pad},
-  {x:b.maxX+pad,z:b.minZ-pad},
-  {x:b.maxX+pad,z:b.maxZ+pad}
- ];
- let best=null,bestScore=Infinity;
- for(const c of corners){
-  if(blocked(c.x,c.z,radius)||!navClear(p.x,p.z,c.x,c.z,radius))continue;
-  const toTargetClear=navClear(c.x,c.z,target.x,target.z,radius);
-  const approach=Math.hypot(c.x-p.x,c.z-p.z);
-  const exit=Math.hypot(target.x-c.x,target.z-c.z);
-  // Prefer a corner that has a clear exit toward the target; if another object blocks
-  // that exit, still allow the nearest reachable corner and re-evaluate after reaching it.
-  const score=approach+exit+(toTargetClear?0:6);
-  if(score<bestScore){bestScore=score;best=c}
- }
+ // Otherwise commit to the best reachable perimeter candidate around nearby geometry.
  if(!best)return null;
  return new THREE.Vector3(best.x,p.y,best.z);
 }

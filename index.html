@@ -447,7 +447,39 @@ function tangentVelocityMove(agent,target,dt,r,speed,targetKey=null){
  p.y=FPE_NAV_MESH_Y;if(moved&&actual>.001)root.rotation.y=Math.atan2(p.x-bx,p.z-bz);
  ud.positionSteeringMemory=null;ud._npcVelocitySpeed=moved?speed:0;agent.navSteeringMode=moved?(d.branch?'SOUND_TANGENT_ESCAPE':'VELOCITY_DIRECT'):'STUCK_RECOVERY';return moved;
 }
-function moveSurvivorTowardCollectible(s,target,dt){return tangentVelocityMove(s,target,dt,.4,2.1)}
+function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){
+ const p=s.root.position,fd=Math.max(0,Math.min(dt,.05));
+ if(!target||fd<=0)return false;
+ let route=s._clearRoute;
+ const targetShifted=!route||Math.hypot(target.x-route.targetX,target.z-route.targetZ)>1.5;
+ const reached=route&&Math.hypot(p.x-route.x,p.z-route.z)<.42;
+ const routeBlocked=route&&!navClear(p.x,p.z,route.x,route.z,r);
+ if(targetShifted||reached||routeBlocked){
+  const next=fpePositionBranchNextPoint(s,target,r);
+  if(next){
+   route=s._clearRoute={x:next.x,z:next.z,targetX:target.x,targetZ:target.z};
+  }else{
+   s._clearRoute=null;
+   const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1;
+   const moved=fpeCornerEscape(s,dx/len,dz/len,fd,r,speed);
+   if(moved){s._routeStuckTime=0;return true}
+   return false;
+  }
+ }
+ const beforeX=p.x,beforeZ=p.z,waypoint={x:route.x,y:p.y,z:route.z};
+ const moved=tangentVelocityMove(s,waypoint,fd,r,speed,route);
+ const actual=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ if(actual<.004){
+  s._routeStuckTime=(s._routeStuckTime||0)+fd;
+  if(s._routeStuckTime>.35){
+   s._clearRoute=null;s._routeStuckTime=0;resetSurvivorSteering(s);
+   const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1;
+   return fpeCornerEscape(s,dx/len,dz/len,fd,r,speed);
+  }
+ }else s._routeStuckTime=0;
+ return moved&&actual>.001;
+}
+function moveSurvivorTowardCollectible(s,target,dt){return moveSurvivorOnClearRoute(s,target,dt,.4,2.1)}
 
 function findSafeNpcSpawn(x,z,r=.4,reserved=[]){for(let ring=0;ring<=12;ring++){const steps=ring===0?1:ring*8;for(let i=0;i<steps;i++){const a=ring===0?0:i/steps*Math.PI*2,px=x+Math.cos(a)*ring*.8,pz=z+Math.sin(a)*ring*.8;if(blocked(px,pz,r))continue;if(reserved.some(q=>Math.hypot(q.x-px,q.z-pz)<1.05))continue;return new THREE.Vector3(px,0,pz)}}return new THREE.Vector3(x,0,z)}
 function makeFallback(color){const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),new THREE.MeshLambertMaterial({color}));body.position.y=.9;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.3,10,8),new THREE.MeshLambertMaterial({color:0xe2bda1}));head.position.y=1.7;g.add(head);return g}
@@ -495,7 +527,7 @@ function survivorFleeGoal(s,threat){
 }
 function resetSurvivorSteering(s){
  const ud=s.root.userData||(s.root.userData={});
- ud._npcMoveVelocity={x:0,z:0};ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;
+ ud._npcMoveVelocity={x:0,z:0};ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;s._clearRoute=null;s._routeStuckTime=0;
 }
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
 function targetFor(t){const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.root&&!q.root.respawnAt));if(valid(t.target))return t.target;const first= !dead&&hp>0?{kind:'player',root:player,pos:player.pos}:survivors.find(s=>!s.respawnAt)?{kind:'survivor',root:survivors.find(s=>!s.respawnAt),pos:survivors.find(s=>!s.respawnAt).root.position}:null;t.target=first;return first||{kind:'player',root:player,pos:player.pos};}
@@ -557,7 +589,7 @@ function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?
   if(s._moveState!==state){s._moveState=state;resetSurvivorSteering(s)}
   s.goal.copy(destination);
   const beforeX=s.root.position.x,beforeZ=s.root.position.z;
-  const moved=tangentVelocityMove(s,s.goal,dt,.4,speed,destination);
+  const moved=moveSurvivorOnClearRoute(s,s.goal,dt,.4,speed);
   const actual=Math.hypot(s.root.position.x-beforeX,s.root.position.z-beforeZ);
   if(moved&&actual>.001){
    s.walk+=speed*dt;

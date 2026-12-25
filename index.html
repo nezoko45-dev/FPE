@@ -382,16 +382,27 @@ function fpePositionBranchNextPoint(agent,target,r=FPE_POSITION_AGENT_RADIUS){
 let fpeCandidateGizmosEnabled=false;const fpeCandidateGizmoMap=new Map();
 function fpeUpdateCandidateGizmo(agent){const root=agent?.root,ud=root?.userData;if(!root||!ud)return;let g=fpeCandidateGizmoMap.get(root);if(!g){g=new THREE.Group();scene.add(g);fpeCandidateGizmoMap.set(root,g);g.userData.dots=new THREE.Group();g.add(g.userData.dots);g.userData.selected=new THREE.Mesh(new THREE.SphereGeometry(.24,10,8),new THREE.MeshBasicMaterial({color:0x39ff91,depthTest:false}));g.add(g.userData.selected)}const dots=g.userData.dots;while(dots.children.length){const m=dots.children[0];dots.remove(m);m.geometry?.dispose();m.material?.dispose()}for(const q of ud.fpeCandidatePositions||[]){const m=new THREE.Mesh(new THREE.SphereGeometry(.11,6,5),new THREE.MeshBasicMaterial({color:q.exit?0x39e879:0xffc04a,depthTest:false}));m.position.set(q.x,root.position.y+.22,q.z);dots.add(m)}const pick=ud.fpeSelectedCandidate;g.userData.selected.visible=!!pick;if(pick)g.userData.selected.position.set(pick.x,root.position.y+.3,pick.z);g.visible=fpeCandidateGizmosEnabled}
 addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){fpeCandidateGizmosEnabled=!fpeCandidateGizmosEnabled;for(const g of fpeCandidateGizmoMap.values())g.visible=fpeCandidateGizmosEnabled}});
+function fpeVelocityDisplacement(root,dirX,dirZ,speed,dt,maxDistance){
+ const ud=root.userData||(root.userData={}),v=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0}),len=Math.hypot(dirX,dirZ)||1;
+ const tx=dirX/len*speed,tz=dirZ/len*speed,dot=v.x*tx+v.z*tz,accel=dot<0?32:18,blend=Math.min(1,accel*dt);
+ v.x+=(tx-v.x)*blend;v.z+=(tz-v.z)*blend;
+ let mx=v.x*dt,mz=v.z*dt,travel=Math.hypot(mx,mz);
+ if(travel>maxDistance&&maxDistance>=0){const k=maxDistance/(travel||1);mx*=k;mz*=k}
+ return {x:mx,z:mz,speed:Math.hypot(v.x,v.z)};
+}
 function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));
  if(!p||!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return false;
- const step=Math.min(speed*fd,dist),moved=fpeMoveNpcSafe(agent,dx/dist*step,dz/dist*step,r,fd,target.x,target.z);
- p.y=FPE_NAV_MESH_Y;
- if(moved){root.rotation.y=Math.atan2(dx,dz);const ud=root.userData||(root.userData={});ud.positionSteeringMemory=null;agent.navSteeringMode='SPHERE_BOUNDARY_GUIDANCE'}
- else agent.navSteeringMode='SPHERE_BOUNDARY_BLOCKED';
- return moved;
+ const d=fpeBranchRaySteer(agent,target.x,target.z,r),limit=Math.min(Math.max(0,dist-.05),d.waypointDistance||Infinity);
+ if(limit<=.0001)return false;
+ const move=fpeVelocityDisplacement(root,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);
+ if(travel<=.0001)return false;
+ p.x+=move.x;p.z+=move.z;p.y=FPE_NAV_MESH_Y;
+ root.rotation.y=Math.atan2(move.x,move.z);
+ const ud=root.userData||(root.userData={});ud.positionSteeringMemory=null;ud._npcVelocitySpeed=move.speed;agent.navSteeringMode=d.branch?'SPHERE_BOUNDARY_GUIDANCE':'VELOCITY_DIRECT';
+ return true;
 }
 function moveSurvivorTowardCollectible(s,target,dt){return perlinSteerMove(s,target,dt,.4,2.1)}
 

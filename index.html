@@ -116,33 +116,23 @@ function steeringSphereBounceStep(actor,direction,dt,baseX,baseZ){
 function ensureNPCSteeringSphere(actor,radius){
  const ud=actor.userData||(actor.userData={});
  if(!ud._steeringSphere){
-  // Draw clean latitude/longitude arcs. Mesh wireframe draws every triangle diagonal,
-  // producing the large criss-cross ray web visible in the screenshot.
-  const group=new THREE.Group();group.name='NPC 5-unit steering sphere';
-  const points=[],segments=64,rings=12;
-  for(let ring=1;ring<rings;ring++){
-   const phi=Math.PI*ring/rings;
-   for(let i=0;i<segments;i++){
-    const a=i/segments*Math.PI*2,b=(i+1)/segments*Math.PI*2;
-    points.push(3.5*Math.sin(phi)*Math.cos(a),3.5*Math.cos(phi),5*Math.sin(phi)*Math.sin(a),
-                3.5*Math.sin(phi)*Math.cos(b),3.5*Math.cos(phi),5*Math.sin(phi)*Math.sin(b));
-   }
-  }
-  for(let meridian=0;meridian<24;meridian++){
-   const a=meridian/24*Math.PI*2;
-   for(let i=0;i<segments;i++){
-    const p1=Math.PI*i/segments,p2=Math.PI*(i+1)/segments;
-    points.push(3.5*Math.sin(p1)*Math.cos(a),3.5*Math.cos(p1),5*Math.sin(p1)*Math.sin(a),
-                3.5*Math.sin(p2)*Math.cos(a),3.5*Math.cos(p2),5*Math.sin(p2)*Math.sin(a));
-   }
-  }
-  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
-  const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0x39d9ff,transparent:true,opacity:.34,depthWrite:false}));
-  lines.userData.noCollision=true;lines.userData.navigationOnly=true;lines.raycast=()=>{};
-  group.add(lines);group.userData.noCollision=true;group.userData.navigationOnly=true;group.raycast=()=>{};group.frustumCulled=false;
-  actor.add(group);steeringSphereGizmoMeshes.add(group);ud._steeringSphere=group;
+  // Non-collidable 1-unit oval sensor dome, mounted slightly ahead of the NPC.
+  // Its 360 perimeter samples are used for early object-contact detection.
+  const group=new THREE.Group();group.name='NPC 1-unit forward acoustic sensor';
+  const geometry=new THREE.SphereGeometry(.5,36,18);
+  const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.18,depthWrite:false}));
+  mesh.scale.set(1,1,1.5);mesh.position.z=.55;
+  mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};
+  group.add(mesh);group.userData.noCollision=true;group.userData.navigationOnly=true;group.raycast=()=>{};
+  group.frustumCulled=false;actor.add(group);steeringSphereGizmoMeshes.add(group);ud._steeringSphere=group;
+  const samples=[];
+  for(let i=0;i<360;i++){const angle=i*Math.PI/180;samples.push({x:Math.cos(angle)*.5,z:.55+Math.sin(angle)*.75})}
+  ud._steeringSphereSamples=samples;
  }
- ud._steeringSphere.position.set(0,0,0);ud._steeringSphere.scale.set(1,1,1);const anchor=ud._sphereEdgeLock?.anchor;ud._steeringSphere.position.set(anchor?anchor.x-actor.position.x:0,0,anchor?anchor.z-actor.position.z:0);ud._steeringSphere.visible=steeringSphereGizmosVisible;return ud._steeringSphere;
+ const anchor=ud._sphereEdgeLock?.anchor;
+ ud._steeringSphere.position.set(anchor?anchor.x-actor.position.x:0,0,anchor?anchor.z-actor.position.z:0);
+ ud._steeringSphere.visible=steeringSphereGizmosVisible;
+ return ud._steeringSphere;
 }
 
 const npcFloorMaskRaycaster=new THREE.Raycaster();
@@ -168,20 +158,29 @@ function npcVisionInspectionHold(){return false;}
 function npcVisualTangentSide(){return 0;}
 
 function npcVisionObstacleHits(root,records,radius=.5){
- ensureNPCVisionCamera(root);
- const hits=[];
+ ensureNPCSteeringSphere(root,radius);
+ const ud=root.userData||(root.userData={}),hits=[];
+ const yaw=root.rotation?.y||0,co=Math.cos(yaw),si=Math.sin(yaw);
+ // The oval is 1 unit wide/high and extends 1.5 units forward.
+ // Test the 360-position perimeter in the NPC's local forward-facing frame.
  for(const b of records){
-  const qx=THREE.MathUtils.clamp(root.position.x,b.minX,b.maxX);
-  const qz=THREE.MathUtils.clamp(root.position.z,b.minZ,b.maxZ);
-  const clearance=Math.hypot(root.position.x-qx,root.position.z-qz);
-  // Use the actor's actual movement clearance; no dome volume or contact audio.
-  if(clearance<=Math.max(.7,radius+ .45)){
-   hits.push({x:(b.minX+b.maxX)*.5,z:(b.minZ+b.maxZ)*.5,d:clearance,halfX:(b.maxX-b.minX)*.5,halfZ:(b.maxZ-b.minZ)*.5});
+  const cx=(b.minX+b.maxX)*.5,cz=(b.minZ+b.maxZ)*.5;
+  const hx=(b.maxX-b.minX)*.5,hz=(b.maxZ-b.minZ)*.5;
+  const dx=cx-root.position.x,dz=cz-root.position.z;
+  const lx=dx*co-dz*si,lz=dx*si+dz*co;
+  const qx=THREE.MathUtils.clamp(lx,-hx,hx),qz=THREE.MathUtils.clamp(lz-.55,-hz,hz);
+  const localX=lx-qx,localZ=lz-(qz+.55);
+  const ellipse=(localX*localX)/(.5+hx)**2+(localZ*localZ)/(.75+hz)**2;
+  if(ellipse<=1.18){
+   hits.push({x:cx,z:cz,d:Math.hypot(dx,dz),halfX:hx,halfZ:hz,sensorContact:true});
+   // A sensor contact triggers an audible Web Audio event for this NPC.
+   const now=performance.now();
+   if(!ud._sensorSoundAt||now-ud._sensorSoundAt>420){ud._sensorSoundAt=now;playDetectedObjectSound(root,{x:cx,z:cz},Math.hypot(dx,dz))}
   }
  }
  return hits;
 }
-let objectAudioContext=null,objectLastAudibleEvent=0;
+let objectAudioContext=null;
 function unlockObjectAudio(){
  const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
  if(!objectAudioContext)objectAudioContext=new AC();
@@ -191,8 +190,8 @@ document.addEventListener("pointerdown",unlockObjectAudio,{passive:true});
 document.addEventListener("keydown",unlockObjectAudio,{passive:true});
 function playDetectedObjectSound(root,hit,distance){
  const ctx=objectAudioContext;if(!ctx||ctx.state!=="running")return;
- const now=performance.now();if(now-objectLastAudibleEvent<190)return;
- objectLastAudibleEvent=now;
+ const now=performance.now(),ud=root.userData||(root.userData={});if(now-(ud._audioEventAt||0)<190)return;
+ ud._audioEventAt=now;
  const p=root.position,cam=typeof camera!=="undefined"?camera:null;
  let pan=0;
  if(cam){

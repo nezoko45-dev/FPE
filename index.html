@@ -49,8 +49,6 @@ function updateChunks(){
 }
 // Ensure the spawn tile exists before the first rendered frame.
 addChunk(0,1);
-updateChunks();
-fpeRebuildNavMesh();
 
 // Joined blue navigation surface: one live plane for all loaded school chunks.
 // Obstacle footprints are unioned before becoming ShapeGeometry holes, so

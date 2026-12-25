@@ -176,8 +176,9 @@ function fpeBranchTreeNextPoint(agent,target){
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
  const ud=root.userData||(root.userData={});
- const remembered=Number.isFinite(ud._branchTreeHeading)?ud._branchTreeHeading:root.rotation.y;
- const startDir=new THREE.Vector2(Math.sin(remembered),Math.cos(remembered)).normalize();
+ // Aim the root ray directly at this agent's live target; branches only diverge when blocked.
+ const startDir=new THREE.Vector2(dx,dz).normalize();
+ ud._branchTreeHeading=Math.atan2(startDir.x,startDir.y);
  let frontier=[{x:p.x,z:p.z,dir:startDir,depth:0,first:null}];
  const visited=new Set();let best=null,bestScore=-Infinity;
  while(frontier.length){

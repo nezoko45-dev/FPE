@@ -271,6 +271,14 @@ function fpeBranchRaySteer(actor,targetX,targetZ,radius){
  if(npcVisionInspectionHold(root,best.key))return {x:0,z:0,branch:true,obstacleContact:true,inspecting:true,waypointDistance:dist};
 
  const sound=objectSoundDirection(root,hits,targetX,targetZ);
+ // Acoustic-follow mode: travel directly along the combined sound bearing.
+ // Follow the direction emitted by nearby object sound events instead of
+ // converting that bearing into a left/right tangent choice.
+ if(sound){
+  ud._obstacleTangentLock=null;
+  ud._visualTangentSteering={x:sound.x,z:sound.z,hits:hits.length,acousticFollow:true};
+  return {x:sound.x,z:sound.z,branch:true,obstacleContact:true,acousticFollow:true,soundGuided:true,waypointDistance:Math.max(.25,Math.min(.8,dist))};
+ }
  let lock=ud._obstacleTangentLock;
  if(lock&&sound){
   const ls=(-best.nz)*sound.x+best.nx*sound.z,rs=best.nz*sound.x-best.nx*sound.z;

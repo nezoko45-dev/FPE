@@ -297,19 +297,16 @@ function fpeInfraredObstacleHits(root,radius=.5){
 function tangentVelocityMove(agent,target,dt,r=.4,speed=2.1){
  const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
  if(!root||!p||!target||fd<=0||speed<=0)return false;
- const hits=fpeInfraredObstacleHits(root,r);
- const d=directTargetSteer(root,target.x,target.z,r,hits),crowd=fpeCrowdSeparation(root,1.05),vx=d.x+crowd.x*.55,vz=d.z+crowd.z*.55,len=Math.hypot(vx,vz)||1,dist=Math.hypot(target.x-p.x,target.z-p.z),travel=Math.min(speed*fd,Math.max(0,Math.min(dist-.04,d.waypointDistance||dist)));
- if(travel<=.0001)return false;
- const bx=p.x,bz=p.z;
- fpeMoveNpcOnFloor(agent,vx/len*travel,vz/len*travel,r);
- npcHardSnapPositionToTrail(root,.55);
- const ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
- if(actual<.0005)return false;
+ const goal=npcLockedCandidateTarget(root,target.x,target.z,r,obstacles,'box');
+ const dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
+ const travel=Math.min(speed*fd,dist),bx=p.x,bz=p.z;
+ fpeMoveNpcOnFloor(agent,dx/dist*travel,dz/dist*travel,r);
+ const ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);if(actual<.0005)return false;
  p.y=FPE_NAV_MESH_Y;root.rotation.y=Math.atan2(ax,az);
  const velocity=root.userData._npcMoveVelocity||(root.userData._npcMoveVelocity={x:0,z:0});velocity.x=ax/(actual||1)*speed;velocity.z=az/(actual||1)*speed;
- agent.navSteeringMode=d.branch?'DIRECT_TARGET':'DIRECT_TARGET';
- return true;
+ agent.navSteeringMode=goal.locked?'LOCKED_13_CANDIDATE':'DIRECT_CHASE';return true;
 }
+
 function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return moveSurvivorDirectly(s,target,dt,speed)}
 function moveSurvivorTowardCollectible(s,target,dt){return moveSurvivorDirectly(s,target,dt,2.35)}
 
@@ -395,15 +392,15 @@ function fpeCrowdSeparation(root,minGap=1.05){const p=root.position,force={x:0,z
 function moveSurvivorDirectly(s,target,dt,speed=2.35){
  const root=s?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
  if(!root||!p||!target||fd<=0||speed<=0)return false;
- const route=gameYukaWaypoint(root,target.x,target.z),moveTarget=route||target;
- const dx=moveTarget.x-p.x,dz=moveTarget.z-p.z,dist=Math.hypot(dx,dz);
+ const goal=npcLockedCandidateTarget(root,target.x,target.z,.4,obstacles,'box');
+ const dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.025)return false;
  const travel=Math.min(speed*fd,dist);
  const bx=p.x,bz=p.z;
  fpeMoveNpcOnFloor({root},dx/dist*travel,dz/dist*travel,.4);
  const ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
  if(actual<.0005)return false;
- p.y=FPE_NAV_MESH_Y;root.rotation.y=Math.atan2(ax,az);
+ p.y=FPE_NAV_MESH_Y;root.rotation.y=Math.atan2(ax,az);root.userData.npcMovementMode=goal.locked?'LOCKED_13_CANDIDATE':'DIRECT_CHASE';
  return true;
 }
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);const yukaVehicle=new YUKA.Vehicle();yukaVehicle.maxSpeed=2.35;yukaVehicle.maxForce=10;yukaVehicle.mass=1;yukaVehicle.position.set(g.position.x,0,g.position.z);const yukaGoal=new YUKA.Vector3(g.position.x,0,g.position.z);const yukaArrive=new YUKA.ArriveBehavior(yukaGoal,2,.35);yukaArrive.weight=1;yukaVehicle.steering.add(yukaArrive);const yukaAvoid=new YUKA.ObstacleAvoidanceBehavior(fpeYukaObstacleEntities);yukaAvoid.weight=3.2;yukaAvoid.dBoxMinLength=3.5;yukaVehicle.steering.add(yukaAvoid);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),yukaVehicle,yukaGoal,yukaArrive,yukaAvoid,next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
@@ -603,15 +600,70 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  root.userData._perlinSteerDiagnostics={noise,bend,mode:base.branch?'PERLIN_OBSTACLE_AVOID':'PERLIN_FLOW'};
  return {...base,x,z};
 }
-function directTargetSteer(root,targetX,targetZ,radius,hits){
- const route=gameYukaWaypoint(root,targetX,targetZ),steerTarget=route||{x:targetX,z:targetZ};
- const local=perlinSteer(root,steerTarget.x,steerTarget.z,radius,hits);
- const result=npcContinuousTrailSteer(root,steerTarget.x,steerTarget.z,local);
- const ud=root?.userData||(root&&(root.userData={}));
- if(ud)ud._yukaPathDiagnostics={active:!!route,waypoint:route?{x:route.x,z:route.z}:null,version:gameYukaNav.version};
- return {...result,yukaPathActive:!!route};
-}
 
+function npcLockedCandidateTarget(root,targetX,targetZ,radius,source,shape='box'){
+ const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
+ if(!p||!ud)return {x:targetX,z:targetZ,locked:false};
+ const lock=ud._npcCandidateLock;
+ if(lock){
+  const remaining=Math.hypot(lock.x-p.x,lock.z-p.z);
+  if(remaining>.34)return {x:lock.x,z:lock.z,locked:true};
+  delete ud._npcCandidateLock;
+ }
+ const items=(source||[]).filter(o=>o&&((shape==='box'?[o.minX,o.maxX,o.minZ,o.maxZ]:[o.x,o.z]).every(Number.isFinite)));
+ const distanceToObstacle=o=>{
+  if(shape==='box'){const qx=THREE.MathUtils.clamp(p.x,o.minX,o.maxX),qz=THREE.MathUtils.clamp(p.z,o.minZ,o.maxZ);return Math.hypot(p.x-qx,p.z-qz)}
+  return Math.max(0,Math.hypot(p.x-o.x,p.z-o.z)-(o.r||.7));
+ };
+ const nearby=items.filter(o=>distanceToObstacle(o)<=8);
+ ud._npcCandidateDiagnostics={detected:nearby.length,candidateCount:0,locked:false,range:8};
+ if(!nearby.length)return {x:targetX,z:targetZ,locked:false};
+ const collides=(x,z,o)=>{
+  if(shape==='box')return x>o.minX-radius&&x<o.maxX+radius&&z>o.minZ-radius&&z<o.maxZ+radius;
+  return Math.hypot(x-o.x,z-o.z)<radius+(o.r||.7);
+ };
+ const clearPoint=(x,z)=>!items.some(o=>collides(x,z,o));
+ const clearSegment=(x1,z1,x2,z2)=>{
+  const len=Math.hypot(x2-x1,z2-z1),steps=Math.max(2,Math.ceil(len/.22));
+  for(const o of items){
+   let startInside=collides(x1,z1,o),lastDepth=0;
+   if(startInside){
+    if(shape==='box')lastDepth=Math.min(x1-(o.minX-radius),o.maxX+radius-x1,z1-(o.minZ-radius),o.maxZ+radius-z1);
+    else lastDepth=radius+(o.r||.7)-Math.hypot(x1-o.x,z1-o.z);
+   }
+   for(let i=1;i<=steps;i++){
+    const t=i/steps,x=x1+(x2-x1)*t,z=z1+(z2-z1)*t;
+    if(!collides(x,z,o)){startInside=false;continue}
+    if(startInside&&t*len<.7){
+     let depth=shape==='box'?Math.min(x-(o.minX-radius),o.maxX+radius-x,z-(o.minZ-radius),o.maxZ+radius-z):radius+(o.r||.7)-Math.hypot(x-o.x,z-o.z);
+     if(depth<lastDepth-.002){lastDepth=depth;continue}
+    }
+    return false;
+   }
+  }
+  return true;
+ };
+ const dx=targetX-p.x,dz=targetZ-p.z,dl=Math.hypot(dx,dz)||1,ring=Math.max(1.65,radius*3.4),candidates=[];
+ for(let i=0;i<12;i++){const a=i*Math.PI/6;candidates.push({x:p.x+Math.cos(a)*ring,z:p.z+Math.sin(a)*ring,index:i})}
+ candidates.push({x:p.x+dx/dl*(ring+1.0),z:p.z+dz/dl*(ring+1.0),index:12});
+ let best=null,bestScore=Infinity;
+ for(const c of candidates){
+  if(!clearPoint(c.x,c.z)||!clearSegment(p.x,p.z,c.x,c.z))continue;
+  const toTarget=Math.hypot(targetX-c.x,targetZ-c.z),approach=Math.hypot(c.x-p.x,c.z-p.z);
+  const score=toTarget+approach*.0005;
+  if(score<bestScore){bestScore=score;best=c}
+ }
+ ud._npcCandidateDiagnostics.candidateCount=candidates.length;
+ if(!best)return {x:targetX,z:targetZ,locked:false};
+ ud._npcCandidateLock={x:best.x,z:best.z,createdAt:performance.now(),targetX,targetZ};
+ ud._npcCandidateDiagnostics.locked=true;
+ ud._npcCandidateDiagnostics.selected={x:best.x,z:best.z};
+ return {x:best.x,z:best.z,locked:true};
+}
+function directTargetSteer(root,targetX,targetZ,radius,hits){
+ const p=root?.position,dx=targetX-(p?.x||0),dz=targetZ-(p?.z||0),dist=Math.hypot(dx,dz)||1;
+ return {x:dx/dist,z:dz/dist,branch:false,obstacleContact:false,waypointDistance:Math.hypot(dx,dz),yukaPathActive:false};
+}
 
 function npcHardSnapPositionToTrail(root,maxOffset=.55){
  const p=root?.position,points=root?.userData?._continuousGroundTrail?.points;

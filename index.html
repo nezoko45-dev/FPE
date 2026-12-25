@@ -11,6 +11,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 <script type="module">
 import * as THREE from 'three';
+import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x9eabbc);scene.fog=new THREE.Fog(0x9eabbc,45,115);
@@ -241,8 +242,8 @@ addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){fpeCandidateGizmos
 // Fresh acoustic steering: sense nearby objects, hear their source bearings,
 // choose a clear heading, then move directly with dt-scaled velocity.
 function tangentVelocityMove(agent,target,dt,r,speed){return fpeAcousticEventSteerMove(agent,target,dt,r,speed)}
-function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return fpeAcousticEventSteerMove(s,target,dt,r,speed)}
-function moveSurvivorTowardCollectible(s,target,dt){return fpeAcousticEventSteerMove(s,target,dt,.4,2.1)}
+function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return fpeYukaSteerSurvivor(s,target,dt,speed)}
+function moveSurvivorTowardCollectible(s,target,dt){return fpeYukaSteerSurvivor(s,target,dt,2.35)}
 
 function findSafeNpcSpawn(x,z,r=.4,reserved=[]){for(let ring=0;ring<=12;ring++){const steps=ring===0?1:ring*8;for(let i=0;i<steps;i++){const a=ring===0?0:i/steps*Math.PI*2,px=x+Math.cos(a)*ring*.8,pz=z+Math.sin(a)*ring*.8;if(blocked(px,pz,r))continue;if(reserved.some(q=>Math.hypot(q.x-px,q.z-pz)<1.05))continue;return new THREE.Vector3(px,0,pz)}}return new THREE.Vector3(x,0,z)}
 function makeFallback(color){const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),new THREE.MeshLambertMaterial({color}));body.position.y=.9;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.3,10,8),new THREE.MeshLambertMaterial({color:0xe2bda1}));head.position.y=1.7;g.add(head);return g}
@@ -292,7 +293,42 @@ function resetSurvivorSteering(s){
  const ud=s.root.userData||(s.root.userData={});
  ud._npcMoveVelocity={x:0,z:0};ud._acousticHeading=null;ud._obstacleTangentLock=null;s._clearRoute=null;s._routeStuckTime=0;
 }
-const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
+// Yuka steering for every survivor: Arrive + ObstacleAvoidance, with one shared obstacle set.
+const fpeYukaObstacleEntities=[],fpeYukaObstacleMap=new Map();
+function fpeSyncYukaObstacles(){
+ const live=new Set();
+ for(const b of obstacles){
+  live.add(b);let entity=fpeYukaObstacleMap.get(b);
+  if(!entity){entity=new YUKA.GameEntity();fpeYukaObstacleMap.set(b,entity)}
+  entity.position.set((b.minX+b.maxX)*.5,0,(b.minZ+b.maxZ)*.5);
+  entity.boundingRadius=Math.hypot((b.maxX-b.minX)*.5,(b.maxZ-b.minZ)*.5);
+ }
+ for(const [b,e] of fpeYukaObstacleMap)if(!live.has(b))fpeYukaObstacleMap.delete(b);
+ fpeYukaObstacleEntities.length=0;
+ for(const e of fpeYukaObstacleMap.values())fpeYukaObstacleEntities.push(e);
+}
+let fpeYukaObstacleSyncAt=0;
+function fpeYukaSteerSurvivor(s,target,dt,speed=2.35){
+ const root=s.root,p=root.position,vehicle=s.yukaVehicle,fd=Math.min(Math.max(dt,0),.05);
+ if(!vehicle||!target||fd<=0)return false;
+ if(performance.now()>=fpeYukaObstacleSyncAt){fpeYukaObstacleSyncAt=performance.now()+350;fpeSyncYukaObstacles()}
+ const goal=s.yukaGoal;goal.set(target.x,0,target.z);
+ const arrive=s.yukaArrive;arrive.target=goal;
+ vehicle.position.set(p.x,0,p.z);vehicle.maxSpeed=speed;
+ vehicle.velocity.y=0;
+ vehicle.update(fd);
+ const dx=vehicle.position.x-p.x,dz=vehicle.position.z-p.z;
+ vehicle.position.set(p.x,0,p.z);
+ if(Math.hypot(dx,dz)<.0005){vehicle.velocity.set(0,0,0);return false}
+ const beforeX=p.x,beforeZ=p.z;
+ fpeMoveNpcOnFloor({root},dx,dz,.4);
+ const actualX=p.x-beforeX,actualZ=p.z-beforeZ,actual=Math.hypot(actualX,actualZ);
+ if(actual<.0005){vehicle.velocity.set(0,0,0);vehicle.position.set(p.x,0,p.z);return false}
+ vehicle.position.set(p.x,0,p.z);
+ root.rotation.y=Math.atan2(actualX,actualZ);
+ return true;
+}
+const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);const yukaVehicle=new YUKA.Vehicle();yukaVehicle.maxSpeed=2.35;yukaVehicle.maxForce=10;yukaVehicle.mass=1;yukaVehicle.position.set(g.position.x,0,g.position.z);const yukaGoal=new YUKA.Vector3(g.position.x,0,g.position.z);const yukaArrive=new YUKA.ArriveBehavior(yukaGoal,2,.35);yukaArrive.weight=1;yukaVehicle.steering.add(yukaArrive);const yukaAvoid=new YUKA.ObstacleAvoidanceBehavior(fpeYukaObstacleEntities);yukaAvoid.weight=3.2;yukaAvoid.dBoxMinLength=3.5;yukaVehicle.steering.add(yukaAvoid);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),yukaVehicle,yukaGoal,yukaArrive,yukaAvoid,next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
 function targetFor(t){const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.root&&!q.root.respawnAt));if(valid(t.target))return t.target;const first= !dead&&hp>0?{kind:'player',root:player,pos:player.pos}:survivors.find(s=>!s.respawnAt)?{kind:'survivor',root:survivors.find(s=>!s.respawnAt),pos:survivors.find(s=>!s.respawnAt).root.position}:null;t.target=first;return first||{kind:'player',root:player,pos:player.pos};}
 function clearAgentSamples(a){}
 function respawnPlayer(){const spawn=findSafeNpcSpawn(0,22,.42,survivors.map(s=>s.root.position));player.pos.copy(spawn);hp=100;playerRespawnAt=0;lastHit=elapsed;document.querySelector('#status').textContent='You are back in the school!';document.querySelector('#hp').textContent='100';yaw=0;pitch=0}
@@ -352,7 +388,7 @@ function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?
   if(s._moveState!==state){s._moveState=state;resetSurvivorSteering(s)}
   s.goal.copy(destination);
   const beforeX=s.root.position.x,beforeZ=s.root.position.z;
-  const moved=moveSurvivorOnClearRoute(s,s.goal,dt,.4,speed);
+  const moved=fpeYukaSteerSurvivor(s,s.goal,dt,speed);
   const actual=Math.hypot(s.root.position.x-beforeX,s.root.position.z-beforeZ);
   // Drive the procedural gait from distance actually travelled, then
   // ease its amplitude in/out so brief steering pauses do not freeze or snap limbs.

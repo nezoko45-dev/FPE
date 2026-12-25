@@ -61,22 +61,27 @@ function fpeRebuildNavMesh(){
  if(!records.length)return;
  let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
  for(const rec of records){minX=Math.min(minX,rec.cx*CHUNK);minZ=Math.min(minZ,rec.cz*CHUNK);maxX=Math.max(maxX,(rec.cx+1)*CHUNK);maxZ=Math.max(maxZ,(rec.cz+1)*CHUNK);}
+ // Expand each solid footprint by the NPC radius, then union overlapping
+ // Z spans in each X slab. Build only the remaining walkable rectangles.
  const cuts=obstacles.map(b=>({minX:Math.max(minX,b.minX-FPE_NAV_AGENT_RADIUS),maxX:Math.min(maxX,b.maxX+FPE_NAV_AGENT_RADIUS),minZ:Math.max(minZ,b.minZ-FPE_NAV_AGENT_RADIUS),maxZ:Math.min(maxZ,b.maxZ+FPE_NAV_AGENT_RADIUS)})).filter(b=>b.minX<b.maxX&&b.minZ<b.maxZ);
- const xs=[...new Set([minX,maxX,...cuts.flatMap(b=>[b.minX,b.maxX])])].sort((a,b)=>a-b),holes=[],active=new Map();
+ const xs=[...new Set([minX,maxX,...cuts.flatMap(b=>[b.minX,b.maxX])])].sort((a,b)=>a-b);
+ const positions=[];
+ const quad=(x0,z0,x1,z1)=>{positions.push(x0,.04,z0,x1,.04,z0,x1,.04,z1,x0,.04,z0,x1,.04,z1,x0,.04,z1)};
  for(let i=0;i<xs.length-1;i++){
   const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;
-  const spans=cuts.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];
+  const spans=cuts.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]);
+  const merged=[];
   for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice());}
-  const next=new Map();
-  for(const [z0,z1] of merged){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const rect={minX:x0,maxX:x1,minZ:z0,maxZ:z1};holes.push(rect);next.set(key,rect)}}
-  active.clear();for(const [key,rect] of next)active.set(key,rect);
+  let z=minZ;
+  for(const hole of merged){if(hole[0]>z+1e-5)quad(x0,z,x1,hole[0]);z=Math.max(z,hole[1]);}
+  if(z<maxZ-1e-5)quad(x0,z,x1,maxZ);
  }
- const shape=new THREE.Shape();shape.moveTo(minX,-minZ);shape.lineTo(maxX,-minZ);shape.lineTo(maxX,-maxZ);shape.lineTo(minX,-maxZ);shape.closePath();
- for(const b of holes){const h=new THREE.Path();h.moveTo(b.minX,-b.minZ);h.lineTo(b.minX,-b.maxZ);h.lineTo(b.maxX,-b.maxZ);h.lineTo(b.maxX,-b.minZ);h.closePath();shape.holes.push(h);}
- const geo=new THREE.ShapeGeometry(shape);
+ const geo=new THREE.BufferGeometry();
+ geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+ geo.computeVertexNormals();
  if(!fpeJoinedNavMesh){fpeJoinedNavMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:.18,depthWrite:false}));fpeJoinedNavMesh.name='FPE_Joined_Blue_PolygonClipped_NavigationMesh';fpeJoinedNavMesh.userData.navigationFloorMask=true;fpeJoinedNavMesh.frustumCulled=false;scene.add(fpeJoinedNavMesh);}
  else{fpeJoinedNavMesh.geometry.dispose();fpeJoinedNavMesh.geometry=geo;}
- fpeJoinedNavMesh.rotation.set(-Math.PI/2,0,0);fpeJoinedNavMesh.position.set(0,.04,0);fpeJoinedNavMesh.updateMatrixWorld(true);
+ fpeJoinedNavMesh.position.set(0,0,0);fpeJoinedNavMesh.rotation.set(0,0,0);fpeJoinedNavMesh.updateMatrixWorld(true);
 }
 function fpeSnapNpcToNavMesh(agent){
  const root=agent?.root;if(!root||!fpeJoinedNavMesh)return false;

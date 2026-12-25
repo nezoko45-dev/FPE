@@ -222,55 +222,6 @@ function fpeUpdateCandidateGizmo(agent){const root=agent?.root,ud=root?.userData
 addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){fpeCandidateGizmosEnabled=!fpeCandidateGizmosEnabled;for(const g of fpeCandidateGizmoMap.values())g.visible=fpeCandidateGizmosEnabled}});
 // Fresh acoustic steering: sense nearby objects, hear their source bearings,
 // choose a clear heading, then move directly with dt-scaled velocity.
-function acousticSteerMove(agent,target,dt,r=.4,speed=2.1){
- const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
- if(!root||!p||!target||fd<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.08){const ud=root.userData||(root.userData={});ud._acousticHeading=null;return false}
- const ud=root.userData||(root.userData={}),hearing=acousticHearTarget(root,target.x,target.z);
- const probe=Math.max(.9,Math.min(1.5,speed*.48));
- let best=null,bestScore=-Infinity;
- // When the destination is loud and clear, follow its binaural bearing.
- // When muffled, compare clear candidate corridors and move toward the
- // heading that makes the destination sound less occluded.
- for(let i=0;i<32;i++){
-  const a=i*Math.PI*2/32,cx=Math.cos(a),cz=Math.sin(a);
-  const ex=p.x+cx*probe,ez=p.z+cz*probe;
-  if(!navClear(p.x,p.z,ex,ez,r)||blocked(ex,ez,r,p.x,p.z))continue;
-  const candidateHear=acousticHearTarget({position:{x:ex,z:ez},rotation:root.rotation},target.x,target.z);
-  const goalScore=cx*hearing.x+cz*hearing.z;
-  const clarityGain=candidateHear.clarity-hearing.clarity;
-  let clearance=1;
-  for(const b of obstacles){
-   const qx=THREE.MathUtils.clamp(ex,b.minX,b.maxX),qz=THREE.MathUtils.clamp(ez,b.minZ,b.maxZ);
-   const gap=Math.hypot(ex-qx,ez-qz)-r;
-   clearance=Math.min(clearance,Math.max(0,Math.min(1,gap)));
-  }
-  const score=hearing.clarity>.7
-   ? goalScore*.9+candidateHear.level*.08+clearance*.02
-   : clarityGain*.78+goalScore*.17+clearance*.05;
-  if(score>bestScore){bestScore=score;best={x:cx,z:cz}}
- }
- if(!best){
-  const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}
-  agent.navSteeringMode='ACOUSTIC_BLOCKED';return false;
- }
- const prior=ud._acousticHeading||best,blend=1-Math.exp(-fd*9);
- let hx=prior.x+(best.x-prior.x)*blend,hz=prior.z+(best.z-prior.z)*blend;
- let hl=Math.hypot(hx,hz)||1;hx/=hl;hz/=hl;
- const hxEnd=p.x+hx*probe,hzEnd=p.z+hz*probe;
- if(!navClear(p.x,p.z,hxEnd,hzEnd,r)||blocked(hxEnd,hzEnd,r,p.x,p.z)){hx=best.x;hz=best.z}
- ud._acousticHeading={x:hx,z:hz};
- const beforeX=p.x,beforeZ=p.z,travel=Math.min(speed*fd,Math.max(.04,dist-.04));
- fpeMoveNpcOnFloor(agent,hx*travel,hz*travel,r);
- const actual=Math.hypot(p.x-beforeX,p.z-beforeZ);
- p.y=FPE_NAV_MESH_Y;
- if(actual>.0005)root.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
- const velocity=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0});
- velocity.x=hx*speed;velocity.z=hz*speed;
- agent.navSteeringMode=hearing.clarity>.7?'ACOUSTIC_FOLLOW_CLEAR':'ACOUSTIC_STEER_TO_CLEAR_SOUND';
- return actual>.0005;
-}
 function tangentVelocityMove(agent,target,dt,r,speed){return acousticSteerMove(agent,target,dt,r,speed)}
 function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return acousticSteerMove(s,target,dt,r,speed)}
 function moveSurvivorTowardCollectible(s,target,dt){return acousticSteerMove(s,target,dt,.4,2.1)}

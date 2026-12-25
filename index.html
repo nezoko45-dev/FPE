@@ -134,18 +134,30 @@ function listenForFpeSoundEvents(root,now=performance.now()){
 }
 function fpeAcousticEventSteerMove(agent,target,dt,r=.4,speed=2.1){
  const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);if(!root||!p||!target||fd<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.08){const ud=root.userData||(root.userData={});ud._acousticHeading=null;return false}
- const ud=root.userData||(root.userData={}),gx=dx/dist,gz=dz/dist,sound=listenForFpeSoundEvents(root),probe=Math.max(.9,Math.min(1.5,speed*.48));let best=null,bestScore=-Infinity;
- for(let i=0;i<32;i++){const a=i*Math.PI*2/32,cx=Math.cos(a),cz=Math.sin(a),ex=p.x+cx*probe,ez=p.z+cz*probe;if(!navClear(p.x,p.z,ex,ez,r)||blocked(ex,ez,r,p.x,p.z))continue;let clearance=1;
-  for(const b of obstacles){const qx=THREE.MathUtils.clamp(ex,b.minX,b.maxX),qz=THREE.MathUtils.clamp(ez,b.minZ,b.maxZ),gap=Math.hypot(ex-qx,ez-qz)-r;clearance=Math.min(clearance,Math.max(0,Math.min(1,gap)))}
-  let score;if(sound?.clear&&sound.level>.16)score=(cx*sound.x+cz*sound.z)*.78+(cx*gx+cz*gz)*.18+clearance*.04;else if(sound&&!sound.clear)score=(navClear(ex,ez,sound.event.x,sound.event.z,.12)? .66:0)+(cx*gx+cz*gz)*.27+clearance*.07;else score=(cx*gx+cz*gz)*.94+clearance*.06;
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz),ud=root.userData||(root.userData={});
+ if(dist<.12){ud._acousticHeading=null;const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}return false}
+ const gx=dx/dist,gz=dz/dist,sound=listenForFpeSoundEvents(root),probe=Math.max(.9,Math.min(1.5,speed*.48));
+ const prior=ud._acousticHeading||{x:gx,z:gz};let best=null,bestScore=-Infinity;
+ for(let i=0;i<48;i++){
+  const a=i*Math.PI*2/48,cx=Math.cos(a),cz=Math.sin(a),ex=p.x+cx*probe,ez=p.z+cz*probe;
+  if(!navClear(p.x,p.z,ex,ez,r)||blocked(ex,ez,r,p.x,p.z))continue;
+  let clearance=1;
+  for(const ob of obstacles){const qx=THREE.MathUtils.clamp(ex,ob.minX,ob.maxX),qz=THREE.MathUtils.clamp(ez,ob.minZ,ob.maxZ),gap=Math.hypot(ex-qx,ez-qz)-r;clearance=Math.min(clearance,Math.max(0,Math.min(1,gap)))}
+  const goalAlign=cx*gx+cz*gz,headingAlign=cx*prior.x+cz*prior.z;
+  let eventPenalty=0;
+  // Sound events are obstacle cues, never destinations: discourage moving into a nearby source.
+  if(sound&&sound.distance<4){const toward=(cx*sound.x+cz*sound.z);if(toward>.35)eventPenalty=(4-sound.distance)*.025*toward}
+  const score=goalAlign*.78+headingAlign*.17+clearance*.05-eventPenalty;
   if(score>bestScore){bestScore=score;best={x:cx,z:cz}}
  }
  if(!best){const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}agent.navSteeringMode='ACOUSTIC_BLOCKED';return false}
- const prior=ud._acousticHeading||best,blend=1-Math.exp(-fd*9);let hx=prior.x+(best.x-prior.x)*blend,hz=prior.z+(best.z-prior.z)*blend,hl=Math.hypot(hx,hz)||1;hx/=hl;hz/=hl;
+ const blend=1-Math.exp(-fd*5);let hx=prior.x+(best.x-prior.x)*blend,hz=prior.z+(best.z-prior.z)*blend,hl=Math.hypot(hx,hz)||1;hx/=hl;hz/=hl;
  if(!navClear(p.x,p.z,p.x+hx*probe,p.z+hz*probe,r)||blocked(p.x+hx*probe,p.z+hz*probe,r,p.x,p.z)){hx=best.x;hz=best.z}
- ud._acousticHeading={x:hx,z:hz};const beforeX=p.x,beforeZ=p.z,travel=Math.min(speed*fd,Math.max(.04,dist-.04));fpeMoveNpcOnFloor(agent,hx*travel,hz*travel,r);const actual=Math.hypot(p.x-beforeX,p.z-beforeZ);p.y=FPE_NAV_MESH_Y;if(actual>.0005)root.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
- const velocity=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0});velocity.x=hx*speed;velocity.z=hz*speed;agent.navSteeringMode=sound?.clear&&sound.level>.16?'SOUND_EVENT_FOLLOW':sound?'SOUND_EVENT_MUFFLED_STEER':'ACOUSTIC_SEEK';ud._heardSoundEvent=sound?.event||null;return actual>.0005;
+ ud._acousticHeading={x:hx,z:hz};const beforeX=p.x,beforeZ=p.z,travel=Math.min(speed*fd,Math.max(.04,dist-.04));
+ fpeMoveNpcOnFloor(agent,hx*travel,hz*travel,r);const actual=Math.hypot(p.x-beforeX,p.z-beforeZ);p.y=FPE_NAV_MESH_Y;
+ if(actual>.0005)root.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ const velocity=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0});velocity.x=hx*speed;velocity.z=hz*speed;
+ agent.navSteeringMode=sound?'SOUND_AWARE_GOAL_STEER':'GOAL_STEER';ud._heardSoundEvent=sound?.event||null;return actual>.0005;
 }
 function fpeMoveNpcOnFloor(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);
@@ -314,7 +326,7 @@ function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?
    const threatId=threat.actor.id;
    if(!s.fleeUntil||elapsed>=s.fleeUntil||s.fleeThreat!==threatId){
     const flee=survivorFleeGoal(s,threat);
-    s.fleeGoal||(s.fleeGoal=new THREE.Vector3());s.fleeGoal.set(flee.x,0,flee.z);s.fleeUntil=elapsed+.7;s.fleeThreat=threatId;
+    s.fleeGoal||(s.fleeGoal=new THREE.Vector3());s.fleeGoal.set(flee.x,0,flee.z);s.fleeUntil=elapsed+2.0;s.fleeThreat=threatId;
     resetSurvivorSteering(s);
    }
    destination=s.fleeGoal;speed=3.25;state='flee';

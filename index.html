@@ -169,11 +169,21 @@ function fpePerlinNoise(x,z,seed=0){
 function fpeThreePathSnapNpcToNavMesh(agent){
  const root=agent?.root;
  if(!root||!fpeJoinedNavMesh)return false;
- // The clipped navigation surface is planar; its vertices are authored at y=.04.
- root.position.y=FPE_NAV_MESH_Y;
+ // Read the actual local surface height from the generated mesh geometry.
+ const attr=fpeJoinedNavMesh.geometry?.getAttribute('position');
+ if(!attr||attr.count<1)return false;
+ fpeJoinedNavMesh.updateMatrixWorld(true);
+ const surfacePoint=new THREE.Vector3(attr.getX(0),attr.getY(0),attr.getZ(0));
+ fpeJoinedNavMesh.localToWorld(surfacePoint);
+ root.position.y=surfacePoint.y;
  const ud=root.userData||(root.userData={});
- ud._lastNavGround={x:root.position.x,y:FPE_NAV_MESH_Y,z:root.position.z};
+ ud._lastNavGround={x:root.position.x,y:surfacePoint.y,z:root.position.z};
  return true;
+}
+function fpeSnapAllNpcsToNavMesh(){
+ if(!fpeJoinedNavMesh)return;
+ for(const actor of actors)fpeThreePathSnapNpcToNavMesh(actor);
+ for(const survivor of survivors)fpeThreePathSnapNpcToNavMesh(survivor);
 }
 function perlinSteerMove(agent,target,dt,r,speed){
  const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));
@@ -215,6 +225,8 @@ function steerActor(t,dt){const p=t.root.position,night=phase>150,chosen=night?t
 function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);let dx=side,dz=-f;if(dx||dz){const l=Math.hypot(dx,dz);dx/=l;dz/=l;const vx=dx*Math.cos(yaw)+dz*Math.sin(yaw),vz=-dx*Math.sin(yaw)+dz*Math.cos(yaw),speed=keys.ShiftLeft?8:5;moveCircle(player.pos,vx*speed*dt,vz*speed*dt,.42)}camera.position.set(player.pos.x,1.65,player.pos.z);camera.rotation.set(pitch,yaw,0);elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);if(elapsed-(update.lastChunkBuild||0)>=.08){update.lastChunkBuild=elapsed;updateChunks()}const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.root.position.y=FPE_NAV_MESH_Y;t.mixer?.update(dt);steerActor(t,dt)}for(const s of survivors){if(s.respawnAt)continue;s.root.position.y=FPE_NAV_MESH_Y;const pickupTarget=survivorTarget(s);if(pickupTarget&&Math.hypot(s.root.position.x-pickupTarget.position.x,s.root.position.z-pickupTarget.position.z)<1.65){collectSurvivorPickup(pickupTarget);clearAgentSamples(s);}const destination=pickupTarget?pickupTarget.position:player.pos;s.goal.copy(destination);const moved=perlinSteerMove(s,s.goal,dt,.4,2.1);if(moved){s.walk+=2.1*dt;for(let j=0;j<2;j++)s.legs[j].rotation.x=Math.sin(s.walk*5+j*Math.PI)*.35;for(let j=0;j<2;j++)s.arms[j].rotation.x=-Math.sin(s.walk*5+j*Math.PI)*.25}}
 
  for(let i=pickups.length-1;i>=0;i--){const p=pickups[i];p.rotation.y+=dt;if(p.position.distanceTo(player.pos)<1.35){scene.remove(p);pickups.splice(i,1);papers++;document.querySelector('#paper').textContent=papers}}
+ // Final grounding pass runs after every movement/animation update.
+ fpeSnapAllNpcsToNavMesh();
  document.querySelector('#hp').textContent=hp;document.querySelector('#clock').textContent=night?'NIGHT':'DAY';
 }
 function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastHit=-10;playerRespawnAt=0;player.pos.set(0,0,22);yaw=0;pitch=0;document.querySelector('#hp').textContent='100';document.querySelector('#paper').textContent='0';document.querySelector('#status').textContent='';document.querySelector('#overlay').style.display='none';for(let i=0;i<pickups.length;i++)scene.remove(pickups[i]);pickups.length=0;for(const rec of chunkRecords.values()){rec.pickups=[];let made=0;for(let attempt=0;attempt<36&&made<2;attempt++){const seed=Math.abs((rec.cx*73856093)^(rec.cz*19349663)),px=rec.cx*CHUNK+(fpePerlinHash(rec.cx*31+attempt,rec.cz*17-attempt,seed)*14-7),pz=rec.cz*CHUNK+(fpePerlinHash(rec.cx*13-attempt,rec.cz*29+attempt,seed+7)*14-7);if(blocked(px,pz,.48))continue;const pickup=addPickup(px,pz);pickup.userData.chunkKey=rec.cx+','+rec.cz;rec.pickups.push(pickup);made++}}actors.forEach((t,i)=>t.root.position.set([-36,36,0][i],0,-35));const reserved=[];survivors.forEach((s,i)=>{const spawn=findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,reserved);s.root.position.copy(spawn);s.root.visible=true;s.health=40;s.respawnAt=0;s.navVisited.clear();clearAgentSamples(s);reserved.push(spawn)});renderer.domElement.requestPointerLock?.()}

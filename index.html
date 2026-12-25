@@ -213,24 +213,41 @@ function playDetectedObjectSound(root,hit,distance){
 }
 function objectSoundDirection(root,hits,targetX,targetZ){
  const p=root.position,now=performance.now()/1000,period=1.25,pulseWidth=.24;
- let sx=0,sz=0,total=0;
+ const sources=[];let total=0;
  for(const hit of hits){
   const ox=p.x-hit.x,oz=p.z-hit.z,d2=ox*ox+oz*oz;
   if(d2<.16||d2>18*18)continue;
   const d=Math.sqrt(d2);
-  // Audible pings remain periodic, but steering follows the continuous
-  // acoustic bearing away from each detected object's sound source.
+  // Browser Web Audio emits the audible event; its source bearing also
+  // becomes input to the survivor's route selection.
   const seed=Math.abs(Math.sin(hit.x*12.9898+hit.z*78.233)*43758.5453);
   const phase=(seed-Math.floor(seed))*period;
-  const pulse=(now+phase)%period;
-  if(pulse<=pulseWidth)playDetectedObjectSound(root,hit,d);
+  if((now+phase)%period<=pulseWidth)playDetectedObjectSound(root,hit,d);
   const weight=1/(.35+d2*.055);
-  sx+=ox/d*weight;
-  sz+=oz/d*weight;
-  total+=weight;
+  sources.push({x:ox/d,z:oz/d,weight,hit,d});total+=weight;
  }
- const len=Math.hypot(sx,sz);
- return total>.001&&len>.0001?{x:sx/len,z:sz/len,strength:Math.min(1,total)}:null;
+ if(!sources.length)return null;
+ const gx=targetX-p.x,gz=targetZ-p.z,gl=Math.hypot(gx,gz)||1;
+ const goalX=gx/gl,goalZ=gz/gl,probe=1.65;
+ // Evaluate 32 alternate sound bearings. Directions blocked by an object
+ // are treated as muffled and rejected before selecting the best route.
+ let best=null;
+ for(let i=0;i<32;i++){
+  const angle=i*Math.PI*2/32,dx=Math.cos(angle),dz=Math.sin(angle);
+  const ex=p.x+dx*probe,ez=p.z+dz*probe;
+  if(!navClear(p.x,p.z,ex,ez,.4)||blocked(ex,ez,.4,p.x,p.z))continue;
+  let acoustic=0,nearPenalty=0;
+  for(const source of sources){
+   const dot=dx*source.x+dz*source.z;
+   acoustic+=Math.max(-.65,dot)*source.weight;
+   const side=source.x*dz-source.z*dx;
+   nearPenalty+=Math.max(0,.28-Math.abs(side))*.16*source.weight;
+  }
+  const alignment=dx*goalX+dz*goalZ;
+  const score=acoustic/total+alignment*.24-nearPenalty/total;
+  if(!best||score>best.score)best={x:dx,z:dz,score};
+ }
+ return best?{x:best.x,z:best.z,strength:Math.min(1,total),soundGuided:true,alternatives:32}:null;
 }
 function fpeBranchRaySteer(actor,targetX,targetZ,radius){
  const root=(actor.root||actor),p=root.position,ud=root.userData||(root.userData={});

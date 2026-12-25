@@ -83,6 +83,15 @@ function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.
 
 let steeringSphereGizmosVisible=false;const steeringSphereGizmoMeshes=new Set();addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){steeringSphereGizmosVisible=!steeringSphereGizmosVisible;for(const mesh of steeringSphereGizmoMeshes)mesh.visible=steeringSphereGizmosVisible}});
 function steeringOvalContains(actor,ox,oz,margin=0){const yaw=actor?.rotation?.y||0,c=Math.cos(yaw),sn=Math.sin(yaw),localX=ox*c-oz*sn,localZ=ox*sn+oz*c,side=3.5+Math.max(0,margin),forward=5+Math.max(0,margin);return (localX*localX)/(side*side)+(localZ*localZ)/(forward*forward)<=1;}
+
+function steeringSphereBounceStep(actor,direction,dt,baseX,baseZ){
+ const ud=actor&&(actor.userData||(actor.userData={}));if(!ud)return {x:baseX,z:baseZ};
+ const fd=Math.max(0,Math.min(dt||0,.05));let v=ud._sphereBounceVelocity||(ud._sphereBounceVelocity={x:0,z:0});
+ const influence=Math.max(0,Math.min(1,direction.bounce||0)),nx=direction.normalX||0,nz=direction.normalZ||0;
+ if(influence>0&&fd>0){v.x+=nx*26*influence*fd;v.z+=nz*26*influence*fd;}
+ const damping=Math.exp(-7*fd);v.x*=damping;v.z*=damping;const vl=Math.hypot(v.x,v.z);if(vl>4.5){v.x*=4.5/vl;v.z*=4.5/vl;}
+ return {x:baseX+v.x*fd,z:baseZ+v.z*fd};
+}
 function ensureNPCSteeringSphere(actor,radius){
  const ud=actor.userData||(actor.userData={});
  if(!ud._steeringSphere){
@@ -136,17 +145,17 @@ function fpeSphereEdgeDirection(agent,dx,dz,radius){
   const leftScore=leftX*gx+leftZ*gz,rightScore=rightX*gx+rightZ*gz;
   lock=ud._sphereEdgeLock={key,side:leftScore>=rightScore?1:-1};
  }
- return lock.side===1?{x:-nz,z:nx}:{x:nz,z:-nx};
-}function fpeMoveNpcSafe(agent,dx,dz,r){
+ const bounce=Math.max(0,Math.min(1,(5-Math.max(0,best.clearance))/5));return lock.side===1?{x:-nz,z:nx,normalX:nx,normalZ:nz,bounce}:{x:nz,z:-nx,normalX:nx,normalZ:nz,bounce};
+}function fpeMoveNpcSafe(agent,dx,dz,r,dt){
   // Obstacles are sensed by the 5-unit steering sphere, not treated as
   // physical barriers. Let the NPC overlap the sensed volume while the
   // sphere-boundary tangent redirects its movement around the object.
   const direction=fpeSphereEdgeDirection(agent,dx,dz,r);
   const length=Math.hypot(dx,dz);
   if(length<.0001)return false;
-  const p=agent.root.position;
-  p.x+=direction.x*length;
-  p.z+=direction.z*length;
+  const p=agent.root.position,step=steeringSphereBounceStep(agent.root,direction,dt,direction.x*length,direction.z*length);
+  p.x+=step.x;
+  p.z+=step.z;
   return true;
 }
 function fpeCornerEscape(agent,fx,fz,dt,r,speed){
@@ -255,7 +264,7 @@ function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  if(!p||!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return false;
- const step=Math.min(speed*fd,dist),moved=fpeMoveNpcSafe(agent,dx/dist*step,dz/dist*step,r);
+ const step=Math.min(speed*fd,dist),moved=fpeMoveNpcSafe(agent,dx/dist*step,dz/dist*step,r,fd);
  p.y=FPE_NAV_MESH_Y;
  if(moved){root.rotation.y=Math.atan2(dx,dz);const ud=root.userData||(root.userData={});ud.positionSteeringMemory=null;agent.navSteeringMode='SPHERE_BOUNDARY_GUIDANCE'}
  else agent.navSteeringMode='SPHERE_BOUNDARY_BLOCKED';

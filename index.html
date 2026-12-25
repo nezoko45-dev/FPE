@@ -74,16 +74,10 @@ function fpeMoveNpcSafe(agent,dx,dz,r){
  if(length<.0001)return false;
  const radius=Math.max(.1,r+.035),steps=Math.max(1,Math.ceil(length/.025)),sx=dx/steps,sz=dz/steps;
  let nx=p.x,nz=p.z,moved=false;
+ // Strict ray tracking: never substitute a wall tangent or target-directed slide.
  for(let i=0;i<steps;i++){
-  if(!blocked(nx+sx,nz+sz,radius)){nx+=sx;nz+=sz;moved=true;continue}
-  // Try each wall tangent independently; never push diagonally into a corner.
-  const options=[];
-  if(Math.abs(sx)>1e-6&&!blocked(nx+sx,nz,radius))options.push({x:sx,z:0});
-  if(Math.abs(sz)>1e-6&&!blocked(nx,nz+sz,radius))options.push({x:0,z:sz});
-  if(!options.length)break;
-  options.sort((a,b)=>((a.x*dx+a.z*dz)-(b.x*dx+b.z*dz)));
-  const chosen=options[options.length-1];
-  nx+=chosen.x;nz+=chosen.z;moved=true;
+  if(blocked(nx+sx,nz+sz,radius))break;
+  nx+=sx;nz+=sz;moved=true;
  }
  if(moved){p.x=nx;p.z=nz}
  return moved;
@@ -180,10 +174,10 @@ function fpeBranchTreeNextPoint(agent,target){
  };
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
- const start=new THREE.Vector2(dx/dist,dz/dist);
- // Branches grow from the last safe point, never from inside the blocked area.
- // Each node stores the first traversable point so the NPC can physically
- // follow the successful ray branch rather than teleporting to its endpoint.
+ // The tree grows from the NPC's facing/remembered ray, NOT a vector toward the target.
+ const ud=root.userData||(root.userData={});
+ const remembered=Number.isFinite(ud._branchTreeHeading)?ud._branchTreeHeading:root.rotation.y;
+ const start=new THREE.Vector2(Math.sin(remembered),Math.cos(remembered)).normalize();
  let frontier=[{x:p.x,z:p.z,dir:start,depth:0,first:null}];
  const visited=new Set();let best=null,bestScore=-Infinity;
  while(frontier.length){
@@ -196,9 +190,12 @@ function fpeBranchTreeNextPoint(agent,target){
    fpeBranchRaySegment(node.x,node.z,x,z,p.y+.12,clear);
    if(clear){
     const first=node.first||new THREE.Vector3(x,p.y,z);
-    const align=((x-p.x)*dx+(z-p.z)*dz)/(Math.max(.0001,Math.hypot(x-p.x,z-p.z)*dist));
-    const score=align*3-node.depth*.015;
-    if(score>bestScore){bestScore=score;best={first,hit,depth:node.depth};}
+    const progress=((x-p.x)*dx+(z-p.z)*dz)/Math.max(.0001,dist);
+    const score=progress-node.depth*.002;
+    if(score>bestScore){bestScore=score;best={first,hit,depth:node.depth,dir:node.dir.clone()};}
+    // Continue tracing the same ray so the tree evaluates a real corridor,
+    // rather than treating the first clear sample as the destination.
+    if(node.depth<fpeBranchRayMaxDepth)next.push({x,z,dir:node.dir,depth:node.depth+1,first});
     continue;
    }
    if(node.depth>=fpeBranchRayMaxDepth)continue;
@@ -206,12 +203,10 @@ function fpeBranchTreeNextPoint(agent,target){
    const right=node.dir.clone().rotateAround(new THREE.Vector2(),-fpeBranchRaySplitAngle);
    next.push({x:node.x,z:node.z,dir:left,depth:node.depth+1,first:node.first},{x:node.x,z:node.z,dir:right,depth:node.depth+1,first:node.first});
   }
-  if(best)break;
   frontier=next;
  }
  if(!best)return null;
- const ud=root.userData||(root.userData={});
- ud._branchTreeHeading=Math.atan2(best.first.x-p.x,best.first.z-p.z);
+ ud._branchTreeHeading=Math.atan2(best.dir.x,best.dir.y);
  ud._lastNavGround={x:best.hit.point.x,y:best.hit.point.y,z:best.hit.point.z};
  return best.first;
 }

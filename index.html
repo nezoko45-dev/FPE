@@ -121,7 +121,7 @@ function fpeSphereEdgeDirection(agent,dx,dz,radius){
  const scanContacts=ud._sphereCollisionContacts||[];
  for(const b of scanContacts){
   const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),ox=qx-p.x,oz=qz-p.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  if(clearance>5)continue;
+  if(clearance>5||(d>.001&&ox*gx+oz*gz<=0))continue;
   if(!best||clearance<best.clearance)best={b,qx,qz,ox,oz,d,clearance};
  }
  if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}

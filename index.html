@@ -462,7 +462,22 @@ function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){
  const targetShifted=!route||Math.hypot(target.x-route.targetX,target.z-route.targetZ)>1.5;
  const reached=route&&Math.hypot(p.x-route.x,p.z-route.z)<.42;
  const routeBlocked=route&&!navClear(p.x,p.z,route.x,route.z,r);
- if(targetShifted||reached||routeBlocked){
+ if(!targetShifted&&!reached&&!routeBlocked&&route){
+  // When an obstacle emits a clear acoustic bearing, keep the temporary
+  // waypoint in that same direction so the route planner cannot pull the
+  // survivor backward toward an older waypoint.
+  const acoustic=fpeBranchRaySteer(s,route.x,route.z,r);
+  if(acoustic.acousticFollow){
+   const hop=Math.min(.9,Math.max(.55,speed*.42));
+   const ax=p.x+acoustic.x*hop,az=p.z+acoustic.z*hop;
+   if(navClear(p.x,p.z,ax,az,r)&&!blocked(ax,az,r,p.x,p.z)){
+    route=s._clearRoute={x:ax,z:az,targetX:target.x,targetZ:target.z};
+   }else{
+    s._clearRoute=null;route=null;
+   }
+  }
+ }
+ if(targetShifted||reached||routeBlocked||!route){
   const next=fpePositionBranchNextPoint(s,target,r);
   if(next){
    route=s._clearRoute={x:next.x,z:next.z,targetX:target.x,targetZ:target.z};
@@ -479,7 +494,7 @@ function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){
  const actual=Math.hypot(p.x-beforeX,p.z-beforeZ);
  if(actual<.004){
   s._routeStuckTime=(s._routeStuckTime||0)+fd;
-  if(s._routeStuckTime>.35){
+  if(s._routeStuckTime>.55){
    s._clearRoute=null;s._routeStuckTime=0;resetSurvivorSteering(s);
    const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1;
    return fpeCornerEscape(s,dx/len,dz/len,fd,r,speed);

@@ -81,7 +81,39 @@ function blocked(x,z,r=.5,fromX=x,fromZ=z){
 }
 function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.z,r))pos.x=nx;if(!blocked(pos.x,nz,r))pos.z=nz}
 
+function ensureNPCSteeringSphere(actor){
+ const ud=actor.userData||(actor.userData={});
+ if(!ud._steeringSphere){
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(8,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));
+  mesh.name='NPC 8-unit steering sphere';mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);ud._steeringSphere=mesh;
+ }
+ ud._steeringSphere.visible=true;
+ return ud._steeringSphere;
+}
+function fpeSphereEdgeDirection(agent,dx,dz,radius){
+ const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),goalLen=Math.hypot(dx,dz)||1,gx=dx/goalLen,gz=dz/goalLen;
+ ensureNPCSteeringSphere(root);
+ let best=null;
+ for(const b of obstacles){
+  const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),ox=qx-p.x,oz=qz-p.z,d=Math.hypot(ox,oz),clearance=d-radius;
+  if(clearance>8||((ox*gx+oz*gz)/Math.max(.001,d))<-.18)continue;
+  if(!best||clearance<best.clearance)best={b,qx,qz,ox,oz,d,clearance};
+ }
+ if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}
+ const key=best.b.id||best.b;
+ let lock=ud._sphereEdgeLock;
+ if(!lock||lock.key!==key||best.clearance>8.5){
+  let nx,nz;
+  if(best.d>.001){nx=-best.ox/best.d;nz=-best.oz/best.d}
+  else{const sides=[{d:p.x-best.b.minX,x:-1,z:0},{d:best.b.maxX-p.x,x:1,z:0},{d:p.z-best.b.minZ,x:0,z:-1},{d:best.b.maxZ-p.z,x:0,z:1}].sort((a,b)=>a.d-b.d);nx=sides[0].x;nz=sides[0].z}
+  let tx=-nz,tz=nx;if(tx*gx+tz*gz<0){tx=-tx;tz=-tz}
+  const ex=tx*.88+gx*.12,ez=tz*.88+gz*.12,en=Math.hypot(ex,ez)||1;
+  lock=ud._sphereEdgeLock={key,x:ex/en,z:ez/en,edgeX:p.x+ex/en*8,edgeZ:p.z+ez/en*8};
+ }
+ return {x:lock.x,z:lock.z};
+}
 function fpeMoveNpcSafe(agent,dx,dz,r){
+ const sphereDirection=fpeSphereEdgeDirection(agent,dx,dz,r);dx=sphereDirection.x*Math.hypot(dx,dz);dz=sphereDirection.z*Math.hypot(dx,dz);
  const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;
  const radius=Math.max(.1,r+.035),skin=.012;

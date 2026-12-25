@@ -207,7 +207,7 @@ function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  const reached=memory.waypoint&&Math.hypot(memory.waypoint.x-p.x,memory.waypoint.z-p.z)<.32;
  const waypointBlocked=memory.waypoint&&(!navClear(p.x,p.z,memory.waypoint.x,memory.waypoint.z,Math.max(r,.42))||blocked(memory.waypoint.x,memory.waypoint.z,Math.max(r,.42)));
  // Keep the same decision across frames; only branch again at meaningful decision points.
- if(!memory.waypoint||reached||waypointBlocked||targetChanged||memory.age>=1.1){
+ if(!memory.waypoint||reached){
   const next=fpePositionBranchNextPoint(agent,target,r);
   if(!next){memory.waypoint=null;memory.targetX=target.x;memory.targetZ=target.z;memory.targetKey=targetKey;memory.age=0;const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz),step=Math.min(speed*fd,dist);let moved=false;if(dist>.001&&step>.0001){moved=fpeMoveNpcSafe(agent,dx/dist*step,dz/dist*step,r);if(!moved)moved=fpeCornerEscape(agent,dx/dist,dz/dist,fd,r,speed);}fpeUpdateCandidateGizmo(agent);p.y=FPE_NAV_MESH_Y;agent.navSteeringMode=moved?'TARGET_FALLBACK_NO_CANDIDATE':'TARGET_FALLBACK_BLOCKED';if(moved)root.rotation.y=Math.atan2(dx,dz);return moved;}
   memory.waypoint=next.clone();
@@ -216,12 +216,12 @@ function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  }
  const waypoint=memory.waypoint,dx=waypoint.x-p.x,dz=waypoint.z-p.z,length=Math.hypot(dx,dz);
  if(length<.0001){memory.waypoint=null;p.y=FPE_NAV_MESH_Y;return false;}
- const targetDistance=Math.hypot(target.x-p.x,target.z-p.z),step=Math.min(speed*fd,targetDistance),vx=dx/length,vz=dz/length;
+ const step=Math.min(speed*fd,length),vx=dx/length,vz=dz/length;
  const moved=fpeMoveNpcSafe(agent,vx*step,vz*step,r);
  fpeUpdateCandidateGizmo(agent);
  p.y=FPE_NAV_MESH_Y;
  if(moved){root.rotation.y=Math.atan2(vx,vz);memory.heading=root.rotation.y}
- else {memory.waypoint=null;memory.age=1.1}
+ else {memory.age=0}
  agent.navSteeringMode=moved?'POSITION_MEMORY_COMMITTED':'POSITION_MEMORY_REPLAN';
  return moved;
 }

@@ -170,7 +170,7 @@ function perlinSteerMove(agent,target,dt,r,speed){
  }
  if(!chosen){agent.navSteeringMode='THREE_BEHAVIOR_BLOCKED';return false}
  p.x+=chosen.x*step;p.z+=chosen.z*step;agent.root.rotation.y=Math.atan2(chosen.x,chosen.z);
- ud._objectFieldHeading=agent.root.rotation.y;updatePerlinGizmo(agent.root,chosen.x,chosen.z);
+ ud._objectFieldHeading=agent.root.rotation.y;
  agent.navSteeringMode='REPULSION_STEERING_TANGENT';return true;
 }
 function moveSurvivorTowardCollectible(s,target,dt){return perlinSteerMove(s,target,dt,.4,2.1)}

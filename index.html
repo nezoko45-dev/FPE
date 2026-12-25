@@ -119,7 +119,7 @@ function fpeSphereEdgeDirection(agent,dx,dz,radius){
  let best=null;
  for(const b of obstacles){
   const qx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX),qz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ),ox=qx-p.x,oz=qz-p.z,d=Math.hypot(ox,oz),clearance=d-radius;
-  if(clearance>5||((ox*gx+oz*gz)/Math.max(.001,d))<-.18)continue;
+  if(clearance>5)continue;
   if(!best||clearance<best.clearance)best={b,qx,qz,ox,oz,d,clearance};
  }
  if(!best){ud._sphereEdgeLock=null;return {x:gx,z:gz}}

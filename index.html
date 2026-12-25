@@ -457,10 +457,11 @@ function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?
     const d=Math.hypot(s.root.position.x-pickupTarget.position.x,s.root.position.z-pickupTarget.position.z);
     if(d<.82&&navClear(s.root.position.x,s.root.position.z,pickupTarget.position.x,pickupTarget.position.z,.4)){
      collectSurvivorPickup(pickupTarget,s);clearAgentSamples(s);resetSurvivorSteering(s);
-     destination=null;
+     const nextPickup=survivorTarget(s);
+     destination=nextPickup?nextPickup.position:s.root.position;
     }
    }
-   if(!destination){state='collect';speed=2.35}
+   if(!destination){state='collect';speed=2.35;destination=s.root.position}
   }
   if(s._moveState!==state){s._moveState=state;resetSurvivorSteering(s)}
   s.goal.copy(destination);

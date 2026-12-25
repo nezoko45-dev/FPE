@@ -390,7 +390,7 @@ function fpeCornerEscape(agent,fx,fz,dt,r,speed){
   if(score>bestScore){bestScore=score;best={x:vx,z:vz}}
  }
  if(!best)return false;
- const moved=fpeMoveNpcSafe(agent,best.x*step,best.z*step,r);
+ const moved=fpeMoveNpcOnFloor(agent,best.x*step,best.z*step,r);
  if(moved)agent.root.rotation.y=Math.atan2(best.x,best.z);
  return moved;
 }
@@ -476,18 +476,14 @@ function fpeVelocityDisplacement(root,dirX,dirZ,speed,dt,maxDistance){
  return {x:mx,z:mz,speed:Math.hypot(v.x,v.z)};
 }
 function tangentVelocityMove(agent,target,dt,r,speed,targetKey=null){
- const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));
- if(!p||!target||fd<=0||speed<=0)return false;
- const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.001)return false;
- const d=fpeBranchRaySteer(agent,target.x,target.z,r),limit=Math.min(Math.max(0,dist-.05),d.waypointDistance||Infinity);
- if(limit<=.0001)return false;
- const move=fpeVelocityDisplacement(root,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);
- if(travel<=.0001)return false;
- p.x+=move.x;p.z+=move.z;p.y=FPE_NAV_MESH_Y;
- root.rotation.y=Math.atan2(move.x,move.z);
- const ud=root.userData||(root.userData={});ud.positionSteeringMemory=null;ud._npcVelocitySpeed=move.speed;agent.navSteeringMode=d.branch?'SPHERE_BOUNDARY_GUIDANCE':'VELOCITY_DIRECT';
- return true;
+ const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));if(!p||!target||fd<=0||speed<=0)return false;
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
+ const ud=root.userData||(root.userData={}),d=fpeBranchRaySteer(agent,target.x,target.z,r),limit=Math.min(Math.max(0,dist-.05),d.waypointDistance||Infinity);if(limit<=.0001)return false;
+ const move=fpeVelocityDisplacement(root,d.x,d.z,speed,fd,limit),travel=Math.hypot(move.x,move.z);if(travel<=.0001)return false;
+ const bx=p.x,bz=p.z;let moved=fpeMoveNpcOnFloor(agent,move.x,move.z,r),actual=Math.hypot(p.x-bx,p.z-bz);
+ if(!moved||actual<.004){const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}ud._obstacleTangentLock=null;ud._sphereEdgeLock=null;moved=fpeCornerEscape(agent,dx/dist,dz/dist,fd,r,speed);actual=Math.hypot(p.x-bx,p.z-bz)}
+ p.y=FPE_NAV_MESH_Y;if(moved&&actual>.001)root.rotation.y=Math.atan2(p.x-bx,p.z-bz);
+ ud.positionSteeringMemory=null;ud._npcVelocitySpeed=moved?speed:0;agent.navSteeringMode=moved?(d.branch?'SOUND_TANGENT_ESCAPE':'VELOCITY_DIRECT'):'STUCK_RECOVERY';return moved;
 }
 function moveSurvivorTowardCollectible(s,target,dt){return tangentVelocityMove(s,target,dt,.4,2.1)}
 

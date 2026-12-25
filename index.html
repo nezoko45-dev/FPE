@@ -186,7 +186,7 @@ function fpeNavMeshHitAt(x,z){
  fpeNavRaycaster.set(new THREE.Vector3(x,24,z),new THREE.Vector3(0,-1,0));
  return fpeNavRaycaster.intersectObject(fpeJoinedNavMesh,false)[0]||null;
 }
-function fpeSnapNpcToNavMesh(agent){
+function fpeThreePathSnapNpcToNavMesh(agent){
  const root=agent?.root;if(!root)return false;
  const hit=fpeNavMeshHitAt(root.position.x,root.position.z);
  if(!hit)return false;
@@ -231,7 +231,7 @@ function perlinSteerMove(agent,target,dt,r,speed){
  const step=Math.min(speed*fd,wd),nx=p.x+vx/wd*step,nz=p.z+vz/wd*step;
  const oldX=p.x,oldY=p.y,oldZ=p.z;
  p.x=nx;p.z=nz;
- if(!fpeSnapNpcToNavMesh(agent)){
+ if(!fpeThreePathSnapNpcToNavMesh(agent)){
   p.x=oldX;p.y=oldY;p.z=oldZ;
   agent.navSteeringMode='THREE_PATH_GROUND_MISS';
   return false;

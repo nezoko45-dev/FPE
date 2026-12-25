@@ -84,7 +84,33 @@ function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.
 let steeringSphereGizmosVisible=false;const steeringSphereGizmoMeshes=new Set();addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){steeringSphereGizmosVisible=!steeringSphereGizmosVisible;for(const mesh of steeringSphereGizmoMeshes)mesh.visible=steeringSphereGizmosVisible}});
 function ensureNPCSteeringSphere(actor,radius){
  const ud=actor.userData||(actor.userData={});
- if(!ud._steeringSphere){const mesh=new THREE.Mesh(new THREE.SphereGeometry(5,24,16),new THREE.MeshBasicMaterial({color:0x39d9ff,wireframe:true,transparent:true,opacity:.11,depthWrite:false}));mesh.name='NPC 5-unit steering sphere';mesh.userData.noCollision=true;mesh.userData.navigationOnly=true;mesh.raycast=()=>{};mesh.renderOrder=8;mesh.frustumCulled=false;actor.add(mesh);steeringSphereGizmoMeshes.add(mesh);ud._steeringSphere=mesh}
+ if(!ud._steeringSphere){
+  // Draw clean latitude/longitude arcs. Mesh wireframe draws every triangle diagonal,
+  // producing the large criss-cross ray web visible in the screenshot.
+  const group=new THREE.Group();group.name='NPC 5-unit steering sphere';
+  const points=[],segments=64,rings=12;
+  for(let ring=1;ring<rings;ring++){
+   const phi=Math.PI*ring/rings;
+   for(let i=0;i<segments;i++){
+    const a=i/segments*Math.PI*2,b=(i+1)/segments*Math.PI*2;
+    points.push(5*Math.sin(phi)*Math.cos(a),5*Math.cos(phi),5*Math.sin(phi)*Math.sin(a),
+                5*Math.sin(phi)*Math.cos(b),5*Math.cos(phi),5*Math.sin(phi)*Math.sin(b));
+   }
+  }
+  for(let meridian=0;meridian<24;meridian++){
+   const a=meridian/24*Math.PI*2;
+   for(let i=0;i<segments;i++){
+    const p1=Math.PI*i/segments,p2=Math.PI*(i+1)/segments;
+    points.push(5*Math.sin(p1)*Math.cos(a),5*Math.cos(p1),5*Math.sin(p1)*Math.sin(a),
+                5*Math.sin(p2)*Math.cos(a),5*Math.cos(p2),5*Math.sin(p2)*Math.sin(a));
+   }
+  }
+  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
+  const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0x39d9ff,transparent:true,opacity:.34,depthWrite:false}));
+  lines.userData.noCollision=true;lines.userData.navigationOnly=true;lines.raycast=()=>{};
+  group.add(lines);group.userData.noCollision=true;group.userData.navigationOnly=true;group.raycast=()=>{};group.frustumCulled=false;
+  actor.add(group);steeringSphereGizmoMeshes.add(group);ud._steeringSphere=group;
+ }
  ud._steeringSphere.position.set(0,0,0);ud._steeringSphere.scale.set(1,1,1);ud._steeringSphere.visible=steeringSphereGizmosVisible;return ud._steeringSphere;
 }
 function fpeSphereEdgeDirection(agent,dx,dz,radius){

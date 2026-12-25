@@ -121,21 +121,31 @@ function ensureNPCVisionCamera(root){
 function npcVisionInspectionHold(){return false;}
 function npcVisualTangentSide(){return 0;}
 
-// Hear the destination as a spatial sound source. The two virtual ears receive
-// different levels according to source azimuth; intervening geometry muffles it.
-function acousticHearTarget(root,targetX,targetZ){
- const p=root.position,dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);
- if(dist<.001)return {left:1,right:1,level:1,clarity:1,pan:0,x:0,z:0};
- const yaw=root.rotation?.y||0,forwardX=Math.sin(yaw),forwardZ=Math.cos(yaw);
- const rightX=Math.cos(yaw),rightZ=-Math.sin(yaw);
- const side=(dx*rightX+dz*rightZ)/dist;
- const leftGain=1-THREE.MathUtils.clamp(side,-1,1)*.58;
- const rightGain=1+THREE.MathUtils.clamp(side,-1,1)*.58;
- const clear=navClear(p.x,p.z,targetX,targetZ,.12);
- const clarity=clear?1:.16;
- const distanceGain=1/(1+dist*.035);
- const level=distanceGain*clarity;
- return {left:leftGain*level,right:rightGain*level,level,clarity,pan:(rightGain-leftGain)/(rightGain+leftGain),x:dx/dist,z:dz/dist,clear};
+const fpeSoundEvents=[];let fpeNextSoundSweep=0;
+function updateFpeSoundEvents(now=performance.now()){
+ if(now<fpeNextSoundSweep)return;fpeNextSoundSweep=now+180;
+ for(let i=0;i<obstacles.length;i++){const b=obstacles[i];if(!b._soundNextAt)b._soundNextAt=now+((i*173)%2100);if(now>=b._soundNextAt){fpeSoundEvents.push({x:(b.minX+b.maxX)*.5,z:(b.minZ+b.maxZ)*.5,startedAt:now,expiresAt:now+1750,loudness:.9,source:b});b._soundNextAt=now+2800+((i*97)%1900)}}
+ while(fpeSoundEvents.length>180)fpeSoundEvents.shift();for(let i=fpeSoundEvents.length-1;i>=0;i--)if(fpeSoundEvents[i].expiresAt<now)fpeSoundEvents.splice(i,1);
+}
+function listenForFpeSoundEvents(root,now=performance.now()){
+ updateFpeSoundEvents(now);const p=root.position;let best=null,powerBest=0;
+ for(const ev of fpeSoundEvents){const dx=ev.x-p.x,dz=ev.z-p.z,d=Math.hypot(dx,dz);if(d<.08||d>22)continue;const clear=navClear(p.x,p.z,ev.x,ev.z,.12),power=ev.loudness/(1+d*.085)*(clear?1:.13);if(power>powerBest){powerBest=power;best={event:ev,x:dx/d,z:dz/d,distance:d,clear,level:power}}}
+ return best;
+}
+function acousticSteerMove(agent,target,dt,r=.4,speed=2.1){
+ const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);if(!root||!p||!target||fd<=0||speed<=0)return false;
+ const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.08){const ud=root.userData||(root.userData={});ud._acousticHeading=null;return false}
+ const ud=root.userData||(root.userData={}),gx=dx/dist,gz=dz/dist,sound=listenForFpeSoundEvents(root),probe=Math.max(.9,Math.min(1.5,speed*.48));let best=null,bestScore=-Infinity;
+ for(let i=0;i<32;i++){const a=i*Math.PI*2/32,cx=Math.cos(a),cz=Math.sin(a),ex=p.x+cx*probe,ez=p.z+cz*probe;if(!navClear(p.x,p.z,ex,ez,r)||blocked(ex,ez,r,p.x,p.z))continue;let clearance=1;
+  for(const b of obstacles){const qx=THREE.MathUtils.clamp(ex,b.minX,b.maxX),qz=THREE.MathUtils.clamp(ez,b.minZ,b.maxZ),gap=Math.hypot(ex-qx,ez-qz)-r;clearance=Math.min(clearance,Math.max(0,Math.min(1,gap)))}
+  let score;if(sound?.clear&&sound.level>.16)score=(cx*sound.x+cz*sound.z)*.78+(cx*gx+cz*gz)*.18+clearance*.04;else if(sound&&!sound.clear)score=(navClear(ex,ez,sound.event.x,sound.event.z,.12)? .66:0)+(cx*gx+cz*gz)*.27+clearance*.07;else score=(cx*gx+cz*gz)*.94+clearance*.06;
+  if(score>bestScore){bestScore=score;best={x:cx,z:cz}}
+ }
+ if(!best){const v=ud._npcMoveVelocity;if(v){v.x=0;v.z=0}agent.navSteeringMode='ACOUSTIC_BLOCKED';return false}
+ const prior=ud._acousticHeading||best,blend=1-Math.exp(-fd*9);let hx=prior.x+(best.x-prior.x)*blend,hz=prior.z+(best.z-prior.z)*blend,hl=Math.hypot(hx,hz)||1;hx/=hl;hz/=hl;
+ if(!navClear(p.x,p.z,p.x+hx*probe,p.z+hz*probe,r)||blocked(p.x+hx*probe,p.z+hz*probe,r,p.x,p.z)){hx=best.x;hz=best.z}
+ ud._acousticHeading={x:hx,z:hz};const beforeX=p.x,beforeZ=p.z,travel=Math.min(speed*fd,Math.max(.04,dist-.04));fpeMoveNpcOnFloor(agent,hx*travel,hz*travel,r);const actual=Math.hypot(p.x-beforeX,p.z-beforeZ);p.y=FPE_NAV_MESH_Y;if(actual>.0005)root.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ const velocity=ud._npcMoveVelocity||(ud._npcMoveVelocity={x:0,z:0});velocity.x=hx*speed;velocity.z=hz*speed;agent.navSteeringMode=sound?.clear&&sound.level>.16?'SOUND_EVENT_FOLLOW':sound?'SOUND_EVENT_MUFFLED_STEER':'ACOUSTIC_SEEK';ud._heardSoundEvent=sound?.event||null;return actual>.0005;
 }
 function fpeMoveNpcOnFloor(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);

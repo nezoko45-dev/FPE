@@ -121,15 +121,6 @@ function ensureNPCVisionCamera(root){
 function npcVisionInspectionHold(){return false;}
 function npcVisualTangentSide(){return 0;}
 
-let objectAudioContext=null;
-function unlockObjectAudio(){
- const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
- if(!objectAudioContext)objectAudioContext=new AC();
- if(objectAudioContext.state==="suspended")objectAudioContext.resume().catch(()=>{});
-}
-document.addEventListener("pointerdown",unlockObjectAudio,{passive:true});
-document.addEventListener("keydown",unlockObjectAudio,{passive:true});
-
 // Hear the destination as a spatial sound source. The two virtual ears receive
 // different levels according to source azimuth; intervening geometry muffles it.
 function acousticHearTarget(root,targetX,targetZ){

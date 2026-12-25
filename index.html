@@ -164,16 +164,19 @@ function fpePositionBranchNextPoint(agent,target,r=FPE_POSITION_AGENT_RADIUS){
    const approach=Math.hypot(c.x-p.x,c.z-p.z);
    const exit=Math.hypot(target.x-c.x,target.z-c.z);
    const score=approach+exit+(exitClear?0:Math.min(8,exit*.18))+item.reach*.015;
+   points.push({x:c.x,z:c.z,clear:true,exit:exitClear,score});
    if(score<bestScore){bestScore=score;best=c}
   }
  }
  // If the target corridor is open, keep the direct short waypoint.
+ const ud=agent.root.userData||(agent.root.userData={});ud.fpeCandidatePositions=points;
  if(navClear(p.x,p.z,target.x,target.z,radius)){
-  const step=Math.min(FPE_POSITION_STEP,dist);
-  return new THREE.Vector3(p.x+dx/dist*step,p.y,p.z+dz/dist*step);
+  const step=Math.min(FPE_POSITION_STEP,dist),direct={x:p.x+dx/dist*step,z:p.z+dz/dist*step};
+  ud.fpeSelectedCandidate=direct;
+  return new THREE.Vector3(direct.x,p.y,direct.z);
  }
  // Otherwise commit to the best reachable perimeter candidate around nearby geometry.
- const ud=agent.root.userData||(agent.root.userData={});ud.fpeCandidatePositions=points;ud.fpeSelectedCandidate=best?{x:best.x,z:best.z}:null;
+ ud.fpeSelectedCandidate=best?{x:best.x,z:best.z}:null;
  if(!best)return null;
  return new THREE.Vector3(best.x,p.y,best.z);
 }

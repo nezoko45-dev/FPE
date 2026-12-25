@@ -131,64 +131,61 @@ function fpePerlinNoise(x,z,seed=0){
  const c=fpePerlinHash(ix,iz+1,seed)*2-1,d=fpePerlinHash(ix+1,iz+1,seed)*2-1;
  return lerp(lerp(a,b,fade(fx)),lerp(c,d,fade(fx)),fade(fz));
 }
-// Position-based collision search. Nodes are candidate world positions, not rays.
-const FPE_POSITION_SEARCH_DEPTH=25;
-const FPE_POSITION_BEAM_WIDTH=12;
+// Position navigation: route around the first blocking object by choosing a clear corner waypoint.
+// No ray tree, no beam search, and no multi-step branch pruning.
 const FPE_POSITION_STEP=1.05;
 const FPE_POSITION_AGENT_RADIUS=.42;
-function fpeNearestObstacleDistance(x,z){
- let nearest=Infinity,nearestBox=null;
- for(const b of obstacles){
-  const qx=Math.max(b.minX,Math.min(x,b.maxX)),qz=Math.max(b.minZ,Math.min(z,b.maxZ));
-  const d=Math.hypot(x-qx,z-qz);
-  if(d<nearest){nearest=d;nearestBox=b}
- }
- return {distance:nearest,box:nearestBox};
+function fpeSegmentBoxEntry(x1,z1,x2,z2,b,r){
+ const minX=b.minX-r,maxX=b.maxX+r,minZ=b.minZ-r,maxZ=b.maxZ+r;
+ const dx=x2-x1,dz=z2-z1;
+ let lo=0,hi=1;
+ const slab=(origin,delta,min,max)=>{
+  if(Math.abs(delta)<1e-9)return origin>=min&&origin<=max;
+  let a=(min-origin)/delta,c=(max-origin)/delta;
+  if(a>c){const t=a;a=c;c=t}
+  lo=Math.max(lo,a);hi=Math.min(hi,c);
+  return lo<=hi;
+ };
+ if(!slab(x1,dx,minX,maxX)||!slab(z1,dz,minZ,maxZ)||hi<0||lo>1)return Infinity;
+ return Math.max(0,lo);
 }
-function fpePositionBranchNextPoint(agent,target){
+function fpePositionBranchNextPoint(agent,target,r=FPE_POSITION_AGENT_RADIUS){
  const p=agent?.root?.position;
  if(!p||!target)return null;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return null;
- const radius=FPE_POSITION_AGENT_RADIUS;
- const start={x:p.x,z:p.z,first:null,depth:0};
- let frontier=[start],best=null,bestScore=-Infinity;
- const visited=new Set();
- for(let depth=0;depth<FPE_POSITION_SEARCH_DEPTH&&frontier.length;depth++){
-  const next=[];
-  for(const node of frontier){
-   const key=Math.round(node.x*8)+':'+Math.round(node.z*8);
-   if(visited.has(key))continue;
-   visited.add(key);
-   const towardX=target.x-node.x,towardZ=target.z-node.z;
-   const remaining=Math.hypot(towardX,towardZ);
-   const nearest=fpeNearestObstacleDistance(node.x,node.z);
-   const proximity=nearest.distance;
-   // More nearby object geometry means more candidate positions branch around it.
-   const branchCount=proximity<.65?20:proximity<1.35?14:proximity<2.5?8:4;
-   const baseAngle=Math.atan2(towardZ,towardX);
-   const candidates=[];
-   for(let i=0;i<branchCount;i++){
-    const angle=baseAngle+(i-(branchCount-1)/2)*(Math.PI*2/branchCount);
-    const step=Math.min(FPE_POSITION_STEP,Math.max(.35,remaining));
-    const x=node.x+Math.cos(angle)*step,z=node.z+Math.sin(angle)*step;
-    // Both the destination position and the complete connecting movement are collision checked.
-    if(blocked(x,z,radius)||!navClear(node.x,node.z,x,z,radius))continue;
-    const clearance=fpeNearestObstacleDistance(x,z).distance;
-    const progress=Math.hypot(target.x-x,target.z-z);
-    const alignment=(Math.cos(angle)*towardX+Math.sin(angle)*towardZ)/Math.max(.001,remaining);
-    const score=-progress+Math.min(clearance,2)*.16+alignment*.12;
-    candidates.push({x,z,first:node.first||new THREE.Vector3(x,p.y,z),depth:node.depth+1,score});
-    if(score>bestScore){bestScore=score;best=candidates[candidates.length-1]}
-   }
-   candidates.sort((a,b)=>b.score-a.score);
-   next.push(...candidates.slice(0,Math.min(branchCount, FPE_POSITION_BEAM_WIDTH)));
-  }
-  next.sort((a,b)=>b.score-a.score);
-  frontier=next.slice(0,FPE_POSITION_BEAM_WIDTH);
+ const radius=Math.max(FPE_POSITION_AGENT_RADIUS,r||0);
+ // Clear corridor: advance directly, but keep waypoints short and stable.
+ let firstBlocker=null,firstT=Infinity;
+ for(const b of obstacles){
+  const t=fpeSegmentBoxEntry(p.x,p.z,target.x,target.z,b,radius);
+  if(t<firstT){firstT=t;firstBlocker=b}
+ }
+ if(!firstBlocker){
+  const step=Math.min(FPE_POSITION_STEP,dist);
+  return new THREE.Vector3(p.x+dx/dist*step,p.y,p.z+dz/dist*step);
+ }
+ // The first blocker gets four candidate corner positions, offset beyond the NPC's collision radius.
+ const b=firstBlocker,pad=radius+.18;
+ const corners=[
+  {x:b.minX-pad,z:b.minZ-pad},
+  {x:b.minX-pad,z:b.maxZ+pad},
+  {x:b.maxX+pad,z:b.minZ-pad},
+  {x:b.maxX+pad,z:b.maxZ+pad}
+ ];
+ let best=null,bestScore=Infinity;
+ for(const c of corners){
+  if(blocked(c.x,c.z,radius)||!navClear(p.x,p.z,c.x,c.z,radius))continue;
+  const toTargetClear=navClear(c.x,c.z,target.x,target.z,radius);
+  const approach=Math.hypot(c.x-p.x,c.z-p.z);
+  const exit=Math.hypot(target.x-c.x,target.z-c.z);
+  // Prefer a corner that has a clear exit toward the target; if another object blocks
+  // that exit, still allow the nearest reachable corner and re-evaluate after reaching it.
+  const score=approach+exit+(toTargetClear?0:6);
+  if(score<bestScore){bestScore=score;best=c}
  }
  if(!best)return null;
- return best.first;
+ return new THREE.Vector3(best.x,p.y,best.z);
 }
 function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  const root=agent?.root,p=root?.position,fd=Math.max(0,Math.min(dt,.05));
@@ -203,7 +200,7 @@ function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  const waypointBlocked=memory.waypoint&&(!navClear(p.x,p.z,memory.waypoint.x,memory.waypoint.z,Math.max(r,.42))||blocked(memory.waypoint.x,memory.waypoint.z,Math.max(r,.42)));
  // Keep the same decision across frames; only branch again at meaningful decision points.
  if(!memory.waypoint||reached||waypointBlocked||targetChanged||memory.age>=1.1){
-  const next=fpePositionBranchNextPoint(agent,target);
+  const next=fpePositionBranchNextPoint(agent,target,r);
   if(!next){memory.waypoint=null;agent.navSteeringMode='POSITION_SEARCH_NO_ROUTE';p.y=FPE_NAV_MESH_Y;return false;}
   memory.waypoint=next.clone();
   memory.targetX=target.x;memory.targetZ=target.z;

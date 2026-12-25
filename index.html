@@ -171,19 +171,40 @@ const fpeNavGroundDown=new THREE.Vector3(0,-1,0);
 function fpeThreePathSnapNpcToNavMesh(agent){
  const root=agent?.root;
  if(!root||!fpeJoinedNavMesh)return false;
- // Cast straight down at this NPC's X/Z and snap only when the clipped
- // navigation surface is actually beneath it. Cutouts naturally return no hit.
+ // First try directly beneath the NPC. If it is over a clipped-out region,
+ // probe outward in concentric rings and choose the closest walkable surface.
  fpeJoinedNavMesh.updateMatrixWorld(true);
- const origin=new THREE.Vector3(root.position.x,root.position.y+5,root.position.z);
- fpeNavGroundRaycaster.set(origin,fpeNavGroundDown);
- fpeNavGroundRaycaster.near=0;
- fpeNavGroundRaycaster.far=20;
- const hits=fpeNavGroundRaycaster.intersectObject(fpeJoinedNavMesh,false);
- if(!hits.length)return false;
- const groundY=hits[0].point.y;
- root.position.y=groundY;
+ const castAt=(x,z)=>{
+  const origin=new THREE.Vector3(x,root.position.y+5,z);
+  fpeNavGroundRaycaster.set(origin,fpeNavGroundDown);
+  fpeNavGroundRaycaster.near=0;
+  fpeNavGroundRaycaster.far=20;
+  return fpeNavGroundRaycaster.intersectObject(fpeJoinedNavMesh,false)[0]||null;
+ };
+ let hit=castAt(root.position.x,root.position.z),bestDistance=0;
+ if(!hit){
+  const maxRadius=Math.max(.65,FPE_NAV_AGENT_RADIUS*2.25);
+  for(let radius=.16;radius<=maxRadius+.001;radius+=.16){
+   for(let i=0;i<24;i++){
+    const angle=i*Math.PI*2/24;
+    const x=root.position.x+Math.cos(angle)*radius;
+    const z=root.position.z+Math.sin(angle)*radius;
+    const candidate=castAt(x,z);
+    if(!candidate)continue;
+    const distance=Math.hypot(candidate.point.x-root.position.x,candidate.point.z-root.position.z);
+    if(!hit||distance<bestDistance){hit=candidate;bestDistance=distance}
+   }
+   // Once this ring found walkable ground, farther rings cannot be closer.
+   if(hit)break;
+  }
+ }
+ if(!hit)return false;
+ // Move only as far as the nearest walkable probe, then align vertically.
+ root.position.x=hit.point.x;
+ root.position.z=hit.point.z;
+ root.position.y=hit.point.y;
  const ud=root.userData||(root.userData={});
- ud._lastNavGround={x:root.position.x,y:groundY,z:root.position.z};
+ ud._lastNavGround={x:hit.point.x,y:hit.point.y,z:hit.point.z};
  return true;
 }
 function fpeSnapAllNpcsToNavMesh(){

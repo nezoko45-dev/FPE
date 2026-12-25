@@ -182,7 +182,7 @@ function fpeSphereEdgeDirection(agent,dx,dz,radius){
   lock=ud._sphereEdgeLock={key,b:best.b,side:leftScore>=rightScore?1:-1,anchor:{x:p.x,z:p.z},nx,nz};
  }
  const bounce=Math.max(0,Math.min(1,(5-Math.max(0,best.clearance))/5));return lock.side===1?{x:-nz,z:nx,normalX:nx,normalZ:nz,bounce}:{x:nz,z:-nx,normalX:nx,normalZ:nz,bounce};
-}function fpeMoveNpcSafe(agent,dx,dz,r,dt){const p=agent.root.position,len=Math.hypot(dx,dz);if(len<.0001)return false;const d=fpeBranchRaySteer(agent,p.x+dx,p.z+dz,r),step=len,mx=d.x*step,mz=d.z*step;let moved=fpeMoveNpcOnFloor(agent,mx,mz,r);if(!moved){const beforeX=p.x,beforeZ=p.z;const movedX=fpeMoveNpcOnFloor(agent,mx,0,r),movedZ=fpeMoveNpcOnFloor(agent,0,mz,r);moved=movedX||movedZ;if(!moved){p.x=beforeX;p.z=beforeZ}}if(moved)agent.root.rotation.y=Math.atan2(d.x,d.z);return moved;}
+}function fpeMoveNpcSafe(agent,dx,dz,r,dt,targetX=null,targetZ=null){const p=agent.root.position,len=Math.hypot(dx,dz);if(len<.0001)return false;const d=fpeBranchRaySteer(agent,Number.isFinite(targetX)?targetX:p.x+dx,Number.isFinite(targetZ)?targetZ:p.z+dz,r),step=Math.min(len,d.waypointDistance||len),mx=d.x*step,mz=d.z*step;let moved=fpeMoveNpcOnFloor(agent,mx,mz,r);if(!moved){const beforeX=p.x,beforeZ=p.z;const movedX=fpeMoveNpcOnFloor(agent,mx,0,r),movedZ=fpeMoveNpcOnFloor(agent,0,mz,r);moved=movedX||movedZ;if(!moved){p.x=beforeX;p.z=beforeZ}}if(moved)agent.root.rotation.y=Math.atan2(d.x,d.z);return moved;}
 function fpeCornerEscape(agent,fx,fz,dt,r,speed){
  const p=agent.root.position,step=Math.min(Math.max(speed*dt,.12),.28),radius=Math.max(.1,r+.035);
  let best=null,bestScore=-Infinity;
@@ -289,7 +289,7 @@ function perlinSteerMove(agent,target,dt,r,speed,targetKey=null){
  if(!p||!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.001)return false;
- const step=Math.min(speed*fd,dist),moved=fpeMoveNpcSafe(agent,dx/dist*step,dz/dist*step,r,fd);
+ const step=Math.min(speed*fd,dist),moved=fpeMoveNpcSafe(agent,dx/dist*step,dz/dist*step,r,fd,target.x,target.z);
  p.y=FPE_NAV_MESH_Y;
  if(moved){root.rotation.y=Math.atan2(dx,dz);const ud=root.userData||(root.userData={});ud.positionSteeringMemory=null;agent.navSteeringMode='SPHERE_BOUNDARY_GUIDANCE'}
  else agent.navSteeringMode='SPHERE_BOUNDARY_BLOCKED';

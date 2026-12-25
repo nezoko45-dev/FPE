@@ -84,28 +84,36 @@ function moveCircle(pos,dx,dz,r){let nx=pos.x+dx,nz=pos.z+dz;if(!blocked(nx,pos.
 function fpeMoveNpcSafe(agent,dx,dz,r){
  const p=agent.root.position,length=Math.hypot(dx,dz);
  if(length<.0001)return false;
- const radius=Math.max(.1,r+.035),steps=Math.max(1,Math.ceil(length/.025)),sx=dx/steps,sz=dz/steps;
- let nx=p.x,nz=p.z,moved=false;
- for(let i=0;i<steps;i++){
-  if(!blocked(nx+sx,nz+sz,radius,nx,nz)){
-   nx+=sx;nz+=sz;moved=true;continue;
+ const radius=Math.max(.1,r+.035);
+ let x=p.x,z=p.z,rx=dx,rz=dz,moved=false;
+ // Sweep the circular agent against expanded object bounds. At contact,
+ // remove only the inward component so the remaining motion follows the wall.
+ for(let pass=0;pass<3;pass++){
+  const remaining=Math.hypot(rx,rz);if(remaining<.0001)break;
+  if(!blocked(x+rx,z+rz,radius,x,z)){x+=rx;z+=rz;moved=true;break}
+  let lo=0,hi=1;
+  for(let i=0;i<14;i++){const mid=(lo+hi)*.5;if(blocked(x+rx*mid,z+rz*mid,radius,x,z))hi=mid;else lo=mid}
+  const advance=Math.max(0,lo-Math.min(.02/remaining,.08));
+  x+=rx*advance;z+=rz*advance;moved=moved||advance>0;
+  let nx=0,nz=0,best=Infinity;
+  const cx=x+rx*(1-advance),cz=z+rz*(1-advance);
+  for(const b of obstacles){
+   const minX=b.minX-radius,maxX=b.maxX+radius,minZ=b.minZ-radius,maxZ=b.maxZ+radius;
+   if(cx<minX-.08||cx>maxX+.08||cz<minZ-.08||cz>maxZ+.08)continue;
+   const qx=Math.max(minX,Math.min(cx,maxX)),qz=Math.max(minZ,Math.min(cz,maxZ));
+   let ax=cx-qx,az=cz-qz,n=Math.hypot(ax,az);
+   if(n<1e-5){
+    const sides=[{d:cx-minX,x:-1,z:0},{d:maxX-cx,x:1,z:0},{d:cz-minZ,x:0,z:-1},{d:maxZ-cz,x:0,z:1}].sort((a,b)=>a.d-b.d);
+    ax=sides[0].x;az=sides[0].z;n=1;
+   }
+   const score=Math.hypot(cx-qx,cz-qz);
+   if(score<best){best=score;nx=ax/n;nz=az/n}
   }
-  const canX=Math.abs(sx)>.00001&&!blocked(nx+sx,nz,radius,nx,nz);
-  const canZ=Math.abs(sz)>.00001&&!blocked(nx,nz+sz,radius,nx,nz);
-  const firstX=Math.abs(sx)>=Math.abs(sz);
-  const tryOrder=(xFirst)=>{
-   let tx=nx,tz=nz,changed=false;
-   if(xFirst&&canX){tx+=sx;changed=true;if(canZ&&!blocked(tx,tz+sz,radius,tx,tz)){tz+=sz;changed=true}}
-   else if(!xFirst&&canZ){tz+=sz;changed=true;if(canX&&!blocked(tx+sx,tz,radius,tx,tz)){tx+=sx;changed=true}}
-   if(!changed&&canX){tx+=sx;changed=true}
-   if(!changed&&canZ){tz+=sz;changed=true}
-   return changed?{x:tx,z:tz}:null;
-  };
-  const result=tryOrder(firstX)||tryOrder(!firstX);
-  if(!result)break;
-  nx=result.x;nz=result.z;moved=true;
+  if(best===Infinity)break;
+  const leftX=rx*(1-advance),leftZ=rz*(1-advance),into=leftX*nx+leftZ*nz;
+  if(into<0){rx=leftX-into*nx;rz=leftZ-into*nz}else break;
  }
- if(moved){p.x=nx;p.z=nz}
+ if(moved){p.x=x;p.z=z}
  return moved;
 }
 function fpeCornerEscape(agent,fx,fz,dt,r,speed){

@@ -46,7 +46,7 @@ function updateChunks(){
  if(key!==lastChunkCenter){lastChunkCenter=key;for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)if(!chunkRecords.has(x+','+z)&&!chunkQueue.some(q=>q[0]===x&&q[1]===z))chunkQueue.push([x,z])}
  if(chunkQueue.length){addChunk(...chunkQueue.shift());changed=true;}
  for(const [key,rec] of chunkRecords){if(Math.abs(rec.cx-cx)>3||Math.abs(rec.cz-cz)>3){for(const m of rec.meshes){scene.remove(m);const oi=navObstacleMeshes.indexOf(m);if(oi>=0)navObstacleMeshes.splice(oi,1);m.geometry.dispose()}for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}for(const p of rec.pickups||[]){scene.remove(p);const pi=pickups.indexOf(p);if(pi>=0)pickups.splice(pi,1)}chunkRecords.delete(key);changed=true}}
- if(changed)fpeRebuildNavMesh();
+ if(changed&&chunkQueue.length===0)fpeRebuildNavMesh();
 }
 // Ensure the spawn tile exists before the first rendered frame.
 addChunk(0,1);

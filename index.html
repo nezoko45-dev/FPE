@@ -132,7 +132,7 @@ function listenForFpeSoundEvents(root,now=performance.now()){
  for(const ev of fpeSoundEvents){const dx=ev.x-p.x,dz=ev.z-p.z,d=Math.hypot(dx,dz);if(d<.08||d>22)continue;const clear=navClear(p.x,p.z,ev.x,ev.z,.12),power=ev.loudness/(1+d*.085)*(clear?1:.13);if(power>powerBest){powerBest=power;best={event:ev,x:dx/d,z:dz/d,distance:d,clear,level:power}}}
  return best;
 }
-function acousticSteerMove(agent,target,dt,r=.4,speed=2.1){
+function fpeAcousticEventSteerMove(agent,target,dt,r=.4,speed=2.1){
  const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);if(!root||!p||!target||fd<=0||speed<=0)return false;
  const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);if(dist<.08){const ud=root.userData||(root.userData={});ud._acousticHeading=null;return false}
  const ud=root.userData||(root.userData={}),gx=dx/dist,gz=dz/dist,sound=listenForFpeSoundEvents(root),probe=Math.max(.9,Math.min(1.5,speed*.48));let best=null,bestScore=-Infinity;
@@ -222,9 +222,9 @@ function fpeUpdateCandidateGizmo(agent){const root=agent?.root,ud=root?.userData
 addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){fpeCandidateGizmosEnabled=!fpeCandidateGizmosEnabled;for(const g of fpeCandidateGizmoMap.values())g.visible=fpeCandidateGizmosEnabled}});
 // Fresh acoustic steering: sense nearby objects, hear their source bearings,
 // choose a clear heading, then move directly with dt-scaled velocity.
-function tangentVelocityMove(agent,target,dt,r,speed){return acousticSteerMove(agent,target,dt,r,speed)}
-function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return acousticSteerMove(s,target,dt,r,speed)}
-function moveSurvivorTowardCollectible(s,target,dt){return acousticSteerMove(s,target,dt,.4,2.1)}
+function tangentVelocityMove(agent,target,dt,r,speed){return fpeAcousticEventSteerMove(agent,target,dt,r,speed)}
+function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return fpeAcousticEventSteerMove(s,target,dt,r,speed)}
+function moveSurvivorTowardCollectible(s,target,dt){return fpeAcousticEventSteerMove(s,target,dt,.4,2.1)}
 
 function findSafeNpcSpawn(x,z,r=.4,reserved=[]){for(let ring=0;ring<=12;ring++){const steps=ring===0?1:ring*8;for(let i=0;i<steps;i++){const a=ring===0?0:i/steps*Math.PI*2,px=x+Math.cos(a)*ring*.8,pz=z+Math.sin(a)*ring*.8;if(blocked(px,pz,r))continue;if(reserved.some(q=>Math.hypot(q.x-px,q.z-pz)<1.05))continue;return new THREE.Vector3(px,0,pz)}}return new THREE.Vector3(x,0,z)}
 function makeFallback(color){const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),new THREE.MeshLambertMaterial({color}));body.position.y=.9;g.add(body);const head=new THREE.Mesh(new THREE.SphereGeometry(.3,10,8),new THREE.MeshLambertMaterial({color:0xe2bda1}));head.position.y=1.7;g.add(head);return g}

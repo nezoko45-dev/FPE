@@ -317,7 +317,7 @@ function fpeYukaSteerSurvivor(s,target,dt,speed=2.35){
  const root=s.root,p=root.position,vehicle=s.yukaVehicle,fd=Math.min(Math.max(dt,0),.05);
  if(!vehicle||!target||fd<=0)return false;
  if(performance.now()>=fpeYukaObstacleSyncAt){fpeYukaObstacleSyncAt=performance.now()+350;fpeSyncYukaObstacles()}
- const goal=s.yukaGoal;goal.set(target.x,0,target.z);
+ const route=gameYukaWaypoint(root,target.x,target.z),goal=s.yukaGoal;goal.set(route?.x??target.x,0,route?.z??target.z);
  const arrive=s.yukaArrive;arrive.target=goal;
  vehicle.position.set(p.x,0,p.z);vehicle.maxSpeed=speed;
  vehicle.velocity.y=0;

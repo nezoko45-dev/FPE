@@ -44,6 +44,34 @@ function addChunk(cx,cz){
 }
 
 let fpeContinuousFloorMask=null;
+const fpeNavmeshSoundBeacons=[];
+const FPE_NAV_SOUND_INTERVAL=1.35,FPE_NAV_SOUND_RANGE=14;
+function fpeRebuildNavmeshSoundBeacons(){
+ fpeNavmeshSoundBeacons.length=0;
+ for(const rec of chunkRecords.values()){
+  const x0=rec.cx*CHUNK-12,z0=rec.cz*CHUNK-12;
+  for(let x=x0+2.25;x<x0+CHUNK;x+=4.5)for(let z=z0+2.25;z<z0+CHUNK;z+=4.5){
+   if(!blocked(x,z,.48))fpeNavmeshSoundBeacons.push({x,z,phase:((Math.abs(Math.sin(x*12.9898+z*78.233))*43758.5453)%1)*FPE_NAV_SOUND_INTERVAL});
+  }
+ }
+}
+function fpeNavmeshSoundDirection(root,targetX,targetZ){
+ const p=root.position,tx=targetX-p.x,tz=targetZ-p.z,tl=Math.hypot(tx,tz)||1;
+ let sx=0,sz=0,total=0;
+ const now=elapsed%FPE_NAV_SOUND_INTERVAL;
+ for(const b of fpeNavmeshSoundBeacons){
+  const dx=b.x-p.x,dz=b.z-p.z,d2=dx*dx+dz*dz;
+  if(d2<.25||d2>FPE_NAV_SOUND_RANGE*FPE_NAV_SOUND_RANGE)continue;
+  const d=Math.sqrt(d2),alignment=(dx*tx+dz*tz)/(d*tl);
+  if(alignment<-.18)continue;
+  const pulse=(now+b.phase)%FPE_NAV_SOUND_INTERVAL;
+  if(pulse>.30)continue;
+  const envelope=1-pulse/.30,weight=(.25+Math.max(0,alignment))*envelope/(1+d2*.16);
+  sx+=dx/d*weight;sz+=dz/d*weight;total+=weight;
+ }
+ const len=Math.hypot(sx,sz);
+ return total>.025&&len>.0001?{x:sx/len,z:sz/len,strength:Math.min(1,total)}:null;
+}
 function fpeRebuildContinuousFloorMask(){
  const chunks=[...chunkRecords.values()];if(!chunks.length)return;
  const minCX=Math.min(...chunks.map(r=>r.cx)),maxCX=Math.max(...chunks.map(r=>r.cx)),minCZ=Math.min(...chunks.map(r=>r.cz)),maxCZ=Math.max(...chunks.map(r=>r.cz));
@@ -56,6 +84,7 @@ function fpeRebuildContinuousFloorMask(){
  if(!fpeContinuousFloorMask){fpeContinuousFloorMask=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x168cff,side:THREE.DoubleSide,transparent:true,opacity:0,depthWrite:false}));fpeContinuousFloorMask.name='FPE single continuous NPC floor-mask plane';fpeContinuousFloorMask.rotation.x=-Math.PI/2;Object.assign(fpeContinuousFloorMask.userData,{walkableFloor:true,navigationOnly:true,sensorOnly:true,noCollision:true});scene.add(fpeContinuousFloorMask);fpeWalkableFloorMeshes.push(fpeContinuousFloorMask)}
  else{const old=fpeContinuousFloorMask.geometry;fpeContinuousFloorMask.geometry=geometry;old.dispose()}
  fpeContinuousFloorMask.position.set(0,.006,0);fpeContinuousFloorMask.updateMatrixWorld(true);
+ fpeRebuildNavmeshSoundBeacons();
 }
 function updateChunks(){
  const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;let changed=false;
@@ -273,7 +302,9 @@ function fpeBranchRaySteer(actor,targetX,targetZ,radius){
  let lock=ud._obstacleTangentLock;
  if(!lock){
   const leftX=-best.nz,leftZ=best.nx,rightX=best.nz,rightZ=-best.nx;
-  const leftScore=leftX*gx+leftZ*gz,rightScore=rightX*gx+rightZ*gz;
+  const sound=fpeNavmeshSoundDirection(root,targetX,targetZ);
+  const leftScore=sound?leftX*sound.x+leftZ*sound.z:leftX*gx+leftZ*gz;
+  const rightScore=sound?rightX*sound.x+rightZ*sound.z:rightX*gx+rightZ*gz;
   const forcedSide=ud._teacherForcedTangentSide;const visualSide=npcVisualTangentSide(root);const side=(forcedSide===1||forcedSide===-1)?forcedSide:(visualSide|| (leftScore>=rightScore?1:-1));delete ud._teacherForcedTangentSide;
   const tx=side===1?-best.nz:best.nz;
   const tz=side===1?best.nx:-best.nx;
@@ -294,8 +325,8 @@ function fpeBranchRaySteer(actor,targetX,targetZ,radius){
  // captured tangent heading until the obstacle has cleared.
  const sx=wd>.15?wx/wd:lock.dirX;
  const sz=wd>.15?wz/wd:lock.dirZ;
- ud._visualTangentSteering={x:sx,z:sz,hits:hits.length,object:lock.key,waypointX:lock.waypointX,waypointZ:lock.waypointZ};
- return {x:sx,z:sz,branch:true,obstacleContact:true,tangent:true,waypointDistance:Math.max(.25,Math.min(.8,dist))};
+ ud._visualTangentSteering={x:sx,z:sz,hits:hits.length,object:lock.key,waypointX:lock.waypointX,waypointZ:lock.waypointZ,soundGuided:!!sound};
+ return {x:sx,z:sz,branch:true,obstacleContact:true,tangent:true,soundGuided:!!sound,waypointDistance:Math.max(.25,Math.min(.8,dist))};
 }
 function fpeSphereEdgeDirection(agent,dx,dz,radius){
  const root=agent.root,p=root.position,ud=root.userData||(root.userData={}),goalLen=Math.hypot(dx,dz)||1,gx=dx/goalLen,gz=dz/goalLen;

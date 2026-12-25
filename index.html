@@ -86,20 +86,24 @@ function fpeMoveNpcSafe(agent,dx,dz,r){
  if(length<.0001)return false;
  const radius=Math.max(.1,r+.035),steps=Math.max(1,Math.ceil(length/.025)),sx=dx/steps,sz=dz/steps;
  let nx=p.x,nz=p.z,moved=false;
- // Strict ray tracking: never substitute a wall tangent or target-directed slide.
  for(let i=0;i<steps;i++){
-  if(blocked(nx+sx,nz+sz,radius,nx,nz)){
-   // Axis slide: keep the unblocked component of this substep.
-   const canX=Math.abs(sx)>.00001&&!blocked(nx+sx,nz,radius,nx,nz);
-   const canZ=Math.abs(sz)>.00001&&!blocked(nx,nz+sz,radius,nx,nz);
-   if(canX||canZ){
-    const xProgress=canX?Math.abs(sx):0,zProgress=canZ?Math.abs(sz):0;
-    if(xProgress>=zProgress){nx+=sx;moved=true}else{nz+=sz;moved=true}
-    continue;
-   }
-   break;
+  if(!blocked(nx+sx,nz+sz,radius,nx,nz)){
+   nx+=sx;nz+=sz;moved=true;continue;
   }
-  nx+=sx;nz+=sz;moved=true;
+  const canX=Math.abs(sx)>.00001&&!blocked(nx+sx,nz,radius,nx,nz);
+  const canZ=Math.abs(sz)>.00001&&!blocked(nx,nz+sz,radius,nx,nz);
+  const firstX=Math.abs(sx)>=Math.abs(sz);
+  const tryOrder=(xFirst)=>{
+   let tx=nx,tz=nz,changed=false;
+   if(xFirst&&canX){tx+=sx;changed=true;if(canZ&&!blocked(tx,tz+sz,radius,tx,tz)){tz+=sz;changed=true}}
+   else if(!xFirst&&canZ){tz+=sz;changed=true;if(canX&&!blocked(tx+sx,tz,radius,tx,tz)){tx+=sx;changed=true}}
+   if(!changed&&canX){tx+=sx;changed=true}
+   if(!changed&&canZ){tz+=sz;changed=true}
+   return changed?{x:tx,z:tz}:null;
+  };
+  const result=tryOrder(firstX)||tryOrder(!firstX);
+  if(!result)break;
+  nx=result.x;nz=result.z;moved=true;
  }
  if(moved){p.x=nx;p.z=nz}
  return moved;

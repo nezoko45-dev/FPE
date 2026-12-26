@@ -541,6 +541,7 @@ function npcObjectVectorNodeTarget(root,targetX,targetZ,radius,source,shape='box
  const collides=(x,z,o)=>shape==='box'?x>o.minX-radius&&x<o.maxX+radius&&z>o.minZ-radius&&z<o.maxZ+radius:Math.hypot(x-o.x,z-o.z)<radius+(o.r||.7);
  const clearPoint=(x,z)=>!items.some(o=>collides(x,z,o));
  const clearSegment=(x1,z1,x2,z2)=>{const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(2,Math.ceil(length/.18));for(let i=1;i<=steps;i++){const t=i/steps;if(!clearPoint(x1+(x2-x1)*t,z1+(z2-z1)*t))return false}return true};
+ const segmentHits=(x1,z1,x2,z2,o)=>{const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(2,Math.ceil(length/.18));for(let i=1;i<=steps;i++){const t=i/steps;if(collides(x1+(x2-x1)*t,z1+(z2-z1)*t,o))return true}return false};
  const nearby=items.filter(o=>{const qx=shape==='box'?THREE.MathUtils.clamp(p.x,o.minX,o.maxX):o.x,qz=shape==='box'?THREE.MathUtils.clamp(p.z,o.minZ,o.maxZ):o.z;return Math.hypot(p.x-qx,p.z-qz)<=8});
  if(clearSegment(p.x,p.z,targetX,targetZ)){delete ud._npcObjectVectorRoute;ud._npcObjectVectorDiagnostics={blocked:false,nearby:nearby.length,nodes:[]};npcObjectVectorGizmoUpdate(root,ud._npcObjectVectorDiagnostics);return {x:targetX,z:targetZ,blocked:false}}
  const dx=targetX-p.x,dz=targetZ-p.z,length=Math.hypot(dx,dz)||1,fx=dx/length,fz=dz/length,px=-fz,pz=fx;
@@ -551,7 +552,7 @@ function npcObjectVectorNodeTarget(root,targetX,targetZ,radius,source,shape='box
  };
  let route=ud._npcObjectVectorRoute;
  if(!route||!nearby.includes(route.obstacleRef)||route.nodes?.some(v=>!v?.isVector3)||route.index>=3){route=null;let chosen=null,chosenScore=Infinity;
-  for(const obstacle of nearby){if(clearSegment(p.x,p.z,targetX,targetZ,[obstacle].filter(Boolean))&&clearSegment(p.x,p.z,targetX,targetZ))continue;
+  for(const obstacle of nearby){if(!segmentHits(p.x,p.z,targetX,targetZ,obstacle))continue;
    for(const scale of [1,1.25,1.55,1.9])for(const sideSign of [-1,1]){
     const trial=makeThreeNodes(obstacle,scale,sideSign);
     if(!trial.every(v=>clearPoint(v.x,v.z))||!clearSegment(p.x,p.z,trial[0].x,trial[0].z)||!clearSegment(trial[0].x,trial[0].z,trial[1].x,trial[1].z)||!clearSegment(trial[1].x,trial[1].z,trial[2].x,trial[2].z))continue;

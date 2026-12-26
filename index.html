@@ -559,7 +559,8 @@ function npcObjectVectorNodeTarget(root,targetX,targetZ,radius,source,shape='box
   ];
  };
  let route=ud._npcObjectVectorRoute;
- if(!route||route.obstacle!==route.obstacleRef||route.nodes?.some(v=>!v?.isVector3)||route.index>=3){
+ if(!route||!nearby.includes(route.obstacleRef)||route.nodes?.some(v=>!v?.isVector3)||route.index>=3){
+  route=null;
   let chosen=null,chosenScore=Infinity;
   for(const obstacle of nearby){
    const nodes=makeThreeNodes(obstacle);

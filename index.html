@@ -588,9 +588,8 @@ function npcObjectVectorNodeTarget(root,targetX,targetZ,radius,source,shape='box
    return {x:node.x,z:node.z,blocked:true,nodeIndex:route.index};
   }
  }
- const fallback=nearby.find(o=>{const cx=shape==='box'?(o.minX+o.maxX)*.5:o.x,cz=shape==='box'?(o.minZ+o.maxZ)*.5:o.z;return Math.hypot(cx-p.x,cz-p.z)<10});
- const fallbackNodes=fallback?makeThreeNodes(fallback):[];
- ud._npcObjectVectorDiagnostics={blocked:true,nearby:nearby.length,nodes:fallbackNodes.map(position=>({position,clear:clearPoint(position.x,position.z),active:false})),routeIndex:-1};
+ const allNodes=[];for(const obstacle of nearby)for(const position of makeThreeNodes(obstacle))allNodes.push({position,clear:clearPoint(position.x,position.z),active:false});
+ ud._npcObjectVectorDiagnostics={blocked:true,nearby:nearby.length,nodes:allNodes,routeIndex:-1};
  npcObjectVectorGizmoRoots.add(root);npcObjectVectorGizmoUpdate(root,ud._npcObjectVectorDiagnostics);
  return {x:targetX,z:targetZ,blocked:true};
 }

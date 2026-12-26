@@ -407,7 +407,7 @@ renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.po
 addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
 addEventListener('keyup',e=>{keys[e.code]=false});addEventListener('blur',()=>{for(const k in keys)keys[k]=false});addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-const clock=new THREE.Clock();function loop(){requestAnimationFrame(loop);const dt=Math.min(clock.getDelta(),.04);update(dt);renderer.render(scene,camera)}loop();
+const clock=new THREE.Clock();let lastFrame=performance.now();function loop(now=performance.now()){requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((now-lastFrame)/1000,.05);lastFrame=now;update(dt);renderer.render(scene,camera)}loop();
 
 function npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits){
  const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
@@ -520,6 +520,7 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
 function npcObjectVectorGizmoUpdate(root,diag){
  const sceneRef=typeof scene!=='undefined'?scene:null;if(!root||!sceneRef)return;
  const ud=root.userData||(root.userData={});let group=ud._npcObjectVectorGizmo;
+ if(!npcObjectVectorGizmosEnabled){if(group)group.visible=false;return}
  if(!group){group=new THREE.Group();group.name='Three Vector3 obstacle nodes';group.renderOrder=999;group.frustumCulled=false;group.userData.markers=[];sceneRef.add(group);ud._npcObjectVectorGizmo=group}
  const items=diag?.nodes||[],markers=group.userData.markers;
  while(markers.length<items.length){const marker=new THREE.Mesh(new THREE.SphereGeometry(.16,8,6),new THREE.MeshBasicMaterial({color:0xffb52e,depthTest:false,transparent:true,opacity:.98}));marker.renderOrder=999;marker.frustumCulled=false;group.add(marker);markers.push(marker)}

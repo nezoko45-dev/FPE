@@ -251,6 +251,33 @@ function moveSurvivorDirectly(s,target,dt,speed=2.35){
  root.position.y=FPE_NAV_MESH_Y;return moved;
 }
 
+function findSafeNpcSpawn(preferredX,preferredZ,radius=.4,reserved=[]){
+ const pad=Math.max(.1,radius||.4),occupied=Array.isArray(reserved)?reserved:[];
+ const isClear=(x,z)=>{
+  if(!Number.isFinite(x)||!Number.isFinite(z))return false;
+  for(const b of obstacles){
+   if(x>b.minX-pad&&x<b.maxX+pad&&z>b.minZ-pad&&z<b.maxZ+pad)return false;
+  }
+  for(const q of occupied){
+   if(!q)continue;
+   const qx=Number.isFinite(q.x)?q.x:q.position?.x,qz=Number.isFinite(q.z)?q.z:q.position?.z;
+   if(Number.isFinite(qx)&&Number.isFinite(qz)&&Math.hypot(x-qx,z-qz)<pad*2.5)return false;
+  }
+  return true;
+ };
+ if(isClear(preferredX,preferredZ))return new THREE.Vector3(preferredX,FPE_NAV_MESH_Y,preferredZ);
+ // Search outward in small rings so NPCs spawn on clear floor, not inside desks/walls
+ // or on top of another reserved character.
+ for(let ring=1;ring<=32;ring++){
+  const distance=ring*.55,count=Math.max(8,Math.ceil(2*Math.PI*distance/.55));
+  for(let i=0;i<count;i++){
+   const angle=i/count*Math.PI*2,x=preferredX+Math.cos(angle)*distance,z=preferredZ+Math.sin(angle)*distance;
+   if(isClear(x,z))return new THREE.Vector3(x,FPE_NAV_MESH_Y,z);
+  }
+ }
+ return new THREE.Vector3(preferredX,FPE_NAV_MESH_Y,preferredZ);
+}
+
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);const yukaVehicle=new YUKA.Vehicle();yukaVehicle.maxSpeed=2.35;yukaVehicle.maxForce=10;yukaVehicle.mass=1;yukaVehicle.position.set(g.position.x,0,g.position.z);const yukaGoal=new YUKA.Vector3(g.position.x,0,g.position.z);const yukaArrive=new YUKA.ArriveBehavior(yukaGoal,2,.35);yukaArrive.weight=1;yukaVehicle.steering.add(yukaArrive);const yukaAvoid=new YUKA.ObstacleAvoidanceBehavior(fpeYukaObstacleEntities);yukaAvoid.weight=3.2;yukaAvoid.dBoxMinLength=3.5;yukaVehicle.steering.add(yukaAvoid);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),yukaVehicle,yukaGoal,yukaArrive,yukaAvoid,next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
 function targetFor(t){const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.survivor&&!q.survivor.respawnAt&&q.survivor.health>0));if(valid(t.target))return t.target;const survivor=survivors.find(s=>!s.respawnAt&&s.health>0);const first= !dead&&hp>0?{kind:'player',root:player,pos:player.pos}:survivor?{kind:'survivor',root:survivor.root,pos:survivor.root.position,survivor}:null;t.target=first;return first||{kind:'player',root:player,pos:player.pos};}
 function clearAgentSamples(a){}

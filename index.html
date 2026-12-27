@@ -213,14 +213,14 @@ function fpeInfraredObstacleHits(root,radius=.5){
 function tangentVelocityMove(agent,target,dt,r=.4,speed=2.1){
  const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
  if(!root||!p||!target||fd<=0||speed<=0)return false;
- const goal=npcEventRayTarget(root,target.x,target.z,r);
+ const goal=npcThreeNodeTarget(root,target.x,target.z,r);
  const dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
  const travel=Math.min(speed*fd,dist),bx=p.x,bz=p.z;
  fpeMoveNpcOnFloor(agent,dx/dist*travel,dz/dist*travel,r);
  const ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);if(actual<.0005)return false;
  p.y=FPE_NAV_MESH_Y;root.rotation.y=Math.atan2(ax,az);
  const velocity=root.userData._npcMoveVelocity||(root.userData._npcMoveVelocity={x:0,z:0});velocity.x=ax/(actual||1)*speed;velocity.z=az/(actual||1)*speed;
- agent.navSteeringMode=goal.blocked?'EVENT_RAY_AVOIDANCE':'DIRECT_CHASE';return true;
+ agent.navSteeringMode=goal.blocked?'THREE_NODE_BEND':'DIRECT_CHASE';return true;
 }
 
 function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return moveSurvivorDirectly(s,target,dt,speed)}
@@ -308,7 +308,7 @@ function fpeCrowdSeparation(root,minGap=1.05){const p=root.position,force={x:0,z
 function moveSurvivorDirectly(s,target,dt,speed=2.35){
  const root=s?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
  if(!root||!p||!target||fd<=0||speed<=0)return false;
- const goal=npcEventRayTarget(root,target.x,target.z,.4);
+ const goal=npcThreeNodeTarget(root,target.x,target.z,.4);
  const dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.025)return false;
  const travel=Math.min(speed*fd,dist);
@@ -518,45 +518,38 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
 }
 
 
-const npcEventRayDispatcher=new THREE.EventDispatcher(),npcEventRaycaster=new THREE.Raycaster();
-const npcEventRayAngles=[-Math.PI/3,-Math.PI/6,0,Math.PI/6,Math.PI/3],npcEventRayRange=9;
-let npcEventRayGizmosEnabled=false;
-const npcEventRayRoots=new Set();
-npcEventRayDispatcher.addEventListener('objectdetected',e=>{
- const ud=e.actor.userData||(e.actor.userData={});ud._eventRayLastDetection={index:e.index,object:e.object};
-});
-npcEventRayDispatcher.addEventListener('objectcleared',e=>{
- const ud=e.actor.userData||(e.actor.userData={});if(ud._eventRayLock?.index===e.index)ud._eventRayLock=null;
-});
-function npcEventRayGizmoUpdate(root,states){
- const ud=root.userData||(root.userData={});let group=ud._eventRayGizmo;
- if(!group){group=new THREE.Group();group.name='Event-driven five-ray avoidance gizmos';group.userData.lines=[];group.renderOrder=999;scene.add(group);ud._eventRayGizmo=group}
- while(group.userData.lines.length<5){const line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x36a9ff,depthTest:false}));line.renderOrder=999;group.add(line);group.userData.lines.push(line)}
- for(let i=0;i<5;i++){const line=group.userData.lines[i],yaw=root.rotation.y+npcEventRayAngles[i],origin=root.position.clone().add(new THREE.Vector3(0,1.05,0)),end=origin.clone().add(new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)).multiplyScalar(states[i].object?states[i].distance:npcEventRayRange));line.geometry.setFromPoints([origin,end]);line.material.color.setHex(states[i].object?0xff4545:(i===2?0xffdc55:0x36a9ff));line.visible=npcEventRayGizmosEnabled}
- group.visible=npcEventRayGizmosEnabled;
+
+let npcThreeNodeGizmos=false;
+const npcThreeNodeRoots=new Set();
+function npcThreeNodeSegmentClear(a,b,r=.42){return navClear(a.x,a.z,b.x,b.z,r)}
+function npcThreeNodeCandidates(box,r){const pad=r+.72;return [{x:box.minX-pad,z:box.minZ-pad},{x:box.minX-pad,z:box.maxZ+pad},{x:box.maxX+pad,z:box.minZ-pad},{x:box.maxX+pad,z:box.maxZ+pad}]}
+function npcThreeNodeGizmo(root,route){
+ const ud=root.userData||(root.userData={});let g=ud._threeNodeGizmo;
+ if(!g){g=new THREE.Group();g.name='Start Middle End obstacle-bending nodes';g.userData.points=[];g.userData.lines=[];scene.add(g);ud._threeNodeGizmo=g}
+ while(g.userData.points.length<3){const colors=[0x45d483,0xffc857,0x4aa6ff],mesh=new THREE.Mesh(new THREE.SphereGeometry(.19,10,8),new THREE.MeshBasicMaterial({color:colors[g.userData.points.length],depthTest:false}));mesh.renderOrder=1001;g.add(mesh);g.userData.points.push(mesh)}
+ while(g.userData.lines.length<2){const line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffd36b,depthTest:false}));line.renderOrder=1000;g.add(line);g.userData.lines.push(line)}
+ const pts=route?[route.start,route.middle||route.end,route.end]:null;g.visible=!!(npcThreeNodeGizmos&&pts);
+ if(pts){for(let i=0;i<3;i++){g.userData.points[i].position.set(pts[i].x,.5,pts[i].z);g.userData.points[i].visible=true}for(let i=0;i<2;i++){g.userData.lines[i].geometry.setFromPoints([new THREE.Vector3(pts[i].x,.5,pts[i].z),new THREE.Vector3(pts[i+1].x,.5,pts[i+1].z)]);g.userData.lines[i].visible=true}}
+ else{for(const p of g.userData.points)p.visible=false;for(const l of g.userData.lines)l.visible=false}
 }
-function npcEventRayTarget(root,targetX,targetZ,radius=.42){
- scene.updateMatrixWorld(true);
- const p=root?.position,ud=root?.userData||(root&&(root.userData={}));if(!p||!ud)return {x:targetX,z:targetZ,blocked:false};
- const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return {x:targetX,z:targetZ,blocked:false};
- const directYaw=Math.atan2(dx,dz);
- if(!ud._eventRayStates)ud._eventRayStates=npcEventRayAngles.map(()=>({object:null,distance:npcEventRayRange}));
- const states=ud._eventRayStates,origin=p.clone().add(new THREE.Vector3(0,1.05,0));
- for(let i=0;i<5;i++){
-  const yaw=directYaw+npcEventRayAngles[i],direction=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
-  npcEventRaycaster.set(origin,direction);npcEventRaycaster.near=.05;npcEventRaycaster.far=npcEventRayRange;
-  const hit=npcEventRaycaster.intersectObjects(navObstacleMeshes,false).find(h=>h.object.visible&&h.distance<=npcEventRayRange);
-  if(hit&&states[i].object!==hit.object)npcEventRayDispatcher.dispatchEvent({type:'objectdetected',actor:root,index:i,object:hit.object,distance:hit.distance});
-  else if(!hit&&states[i].object)npcEventRayDispatcher.dispatchEvent({type:'objectcleared',actor:root,index:i,object:states[i].object});
-  states[i]={object:hit?.object||null,distance:hit?.distance??npcEventRayRange};
+function npcThreeNodeTarget(root,targetX,targetZ,r=.42){
+ const p=root.position,ud=root.userData||(root.userData={}),end={x:targetX,z:targetZ};let route=ud._threeNodeRoute;
+ if(route&&Math.hypot(p.x-route.middle.x,p.z-route.middle.z)<Math.max(.5,r*1.4)){route=null;ud._threeNodeRoute=null}
+ if(!route){
+  const start={x:p.x,z:p.z};
+  if(npcThreeNodeSegmentClear(start,end,r)){npcThreeNodeGizmo(root,null);return {x:end.x,z:end.z,blocked:false}}
+  let best=null,bestCost=Infinity;
+  for(const box of obstacles)for(const mid of npcThreeNodeCandidates(box,r)){
+   if(!npcThreeNodeSegmentClear(start,mid,r)||!npcThreeNodeSegmentClear(mid,end,r))continue;
+   const cost=Math.hypot(mid.x-start.x,mid.z-start.z)+Math.hypot(end.x-mid.x,end.z-mid.z);
+   if(cost<bestCost){bestCost=cost;best={start,middle:mid,end}}
+  }
+  if(best){route=best;ud._threeNodeRoute=route}
  }
- ud._eventRayStates=states;
- if(!ud._eventRayLock){const blocked=states.map((v,i)=>v.object?i:-1).filter(i=>i>=0).sort((a,b)=>Math.abs(a-2)-Math.abs(b-2));if(blocked.length){const i=blocked[0],left=!!states[1].object,right=!!states[3].object;ud._eventRayLock={index:i,side:i<2?-1:i>2?1:(left&&!right?1:right&&!left?-1:(root.id%2?1:-1))}}}
- npcEventRayRoots.add(root);npcEventRayGizmoUpdate(root,states);
- const lock=ud._eventRayLock,yaw=directYaw+(lock?lock.side*.88:0);
- return {x:p.x+Math.sin(yaw)*dist,z:p.z+Math.cos(yaw)*dist,blocked:!!lock};
+ if(route){route.start={x:p.x,z:p.z};route.end=end;npcThreeNodeRoots.add(root);npcThreeNodeGizmo(root,route);return {x:route.middle.x,z:route.middle.z,blocked:true}}
+ npcThreeNodeGizmo(root,null);return {x:end.x,z:end.z,blocked:false};
 }
-addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){npcEventRayGizmosEnabled=!npcEventRayGizmosEnabled;for(const root of npcEventRayRoots){const g=root.userData?._eventRayGizmo;if(g)g.visible=npcEventRayGizmosEnabled}}},true);
+addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){npcThreeNodeGizmos=!npcThreeNodeGizmos;for(const root of npcThreeNodeRoots){const g=root.userData?._threeNodeGizmo;if(g)g.visible=npcThreeNodeGizmos}}},true);
 
 function directTargetSteer(root,targetX,targetZ,radius,hits){
  const p=root?.position,dx=targetX-(p?.x||0),dz=targetZ-(p?.z||0),dist=Math.hypot(dx,dz)||1;

@@ -344,7 +344,7 @@ function makeTeacher(index){
   model.position.y-=scaledBox.min.y;
   for(const child of [...root.children]){root.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose()}
   root.add(model);actor.model=model;actor.modelLoaded=true;actor.modelBaseY=model.position.y;actor.bones=[];actor.boneRest=new Map();model.traverse(o=>{if(o.isBone){actor.bones.push(o);actor.boneRest.set(o,o.rotation.clone())}});actor.limbs=[];
-  if(gltf.animations?.length){actor.mixer=new THREE.AnimationMixer(model);const clips=gltf.animations;const preferred=clips.find(c=>/walk|run/i.test(c.name))||clips[0];actor.walkAction=actor.mixer.clipAction(preferred);actor.walkAction.reset();actor.walkAction.play();actor.walkAction.paused=actor._gait!==1;actor.walkAction.timeScale=actor.animState==='run'?1.35:1}
+  if(gltf.animations?.length){actor.mixer=new THREE.AnimationMixer(model);const clips=gltf.animations;const preferred=clips.find(c=>/walk|run/i.test(c.name))||clips[0];actor.walkAction=actor.mixer.clipAction(preferred);actor.walkAction.reset();actor.walkAction.play();actor.walkAction.paused=!(actor._gait>0);actor.walkAction.timeScale=actor.animState==='run'?1.35:1}
  },undefined,error=>console.error('FPE teacher model failed to load:',fpeTeacherModels[index],error));
  return actor;
 }

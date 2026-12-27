@@ -67,7 +67,7 @@ function fpeRebuildContinuousFloorMask(){
  const geometry=new THREE.ShapeGeometry(shape);
  if(!fpeContinuousFloorMask){fpeContinuousFloorMask=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:0x1769ff,side:THREE.DoubleSide,transparent:true,opacity:.2,depthWrite:false}));fpeContinuousFloorMask.name='FPE single continuous NPC floor-mask plane';fpeContinuousFloorMask.rotation.x=-Math.PI/2;Object.assign(fpeContinuousFloorMask.userData,{walkableFloor:true,navigationOnly:true,sensorOnly:true,noCollision:true});scene.add(fpeContinuousFloorMask);fpeWalkableFloorMeshes.push(fpeContinuousFloorMask)}
  else{const old=fpeContinuousFloorMask.geometry;fpeContinuousFloorMask.geometry=geometry;old.dispose()}
- fpeContinuousFloorMask.position.set(0,.006,0);fpeContinuousFloorMask.updateMatrixWorld(true);
+ fpeContinuousFloorMask.userData.walkableFloor=true;fpeContinuousFloorMask.position.set(0,.006,0);fpeContinuousFloorMask.updateMatrixWorld(true);
 }
 function updateChunks(){
  const cx=Math.round(player.pos.x/CHUNK),cz=Math.round(player.pos.z/CHUNK),key=cx+','+cz;let changed=false;

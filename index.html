@@ -311,21 +311,21 @@ function teacherAnim(t,state){
  const key=state==='attack'?'attack':state==='run'?'run':moving?'walk':'idle';
  const next=t.actions[key]||t.actions.walk||t.actions.run||t.actions.idle;
  if(!next)return;
- if(t.activeAction!==next){if(t.activeAction)t.activeAction.fadeOut(.12);next.reset().fadeIn(.12).play();t.activeAction=next}
- next.enabled=true;next.paused=false;next.timeScale=state==='run'?1.35:1;
+ if(t.activeAction!==next){
+  if(t.activeAction)t.activeAction.stop();
+  next.reset();next.enabled=true;next.setEffectiveWeight(1);next.setEffectiveTimeScale(state==='run'?1.35:1);next.play();t.activeAction=next;
+ }else{next.paused=false;next.setEffectiveTimeScale(state==='run'?1.35:1)}
 }
 function animateTeacherModel(t,dt){
  if(!t.modelLoaded||!t.model)return;
  const moving=t._gait||0,phase=elapsed*(t.animState==='run'?11:7);
- if(t.mixer&&t.actions)return;
- const swing=Math.sin(phase)*.48*moving;
- let animated=false;
- for(const b of t.bones||[]){
-  const n=b.name.toLowerCase();
-  if(/left.*(arm|hand)|arm.*left/.test(n)){b.rotation.x=t.boneRest.get(b).x+swing*.7;animated=true}
-  else if(/right.*(arm|hand)|arm.*right/.test(n)){b.rotation.x=t.boneRest.get(b).x-swing*.7;animated=true}
-  else if(/left.*(leg|foot)|leg.*left/.test(n)){b.rotation.x=t.boneRest.get(b).x-swing;animated=true}
-  else if(/right.*(leg|foot)|leg.*right/.test(n)){b.rotation.x=t.boneRest.get(b).x+swing;animated=true}
+ if(t.activeAction?.isRunning())return;
+ const swing=Math.sin(phase)*.48*moving;let animated=false;
+ for(const bone of t.bones||[]){
+  const name=bone.name.toLowerCase(),rest=t.boneRest.get(bone);if(!rest)continue;
+  const left=/(^|[_ .])l([_ .]|$)|left/.test(name),right=/(^|[_ .])r([_ .]|$)|right/.test(name);
+  if(/upperarm|lowerarm|hand/.test(name)&&(left||right)){bone.rotation.x=rest.x+(left?1:-1)*swing*.7;animated=true}
+  else if(/thigh|leg|foot|ankle/.test(name)&&(left||right)){bone.rotation.x=rest.x+(left?-1:1)*swing;animated=true}
  }
  if(!animated){t.model.position.y=t.modelBaseY+Math.abs(Math.sin(phase*2))*.07*moving;t.model.rotation.z=Math.sin(phase)*.035*moving}
 }

@@ -305,20 +305,57 @@ function fpeSyncYukaObstacles(){
 }
 let fpeYukaObstacleSyncAt=0;
 function fpeCrowdSeparation(root,minGap=1.05){const p=root.position,force={x:0,z:0};for(const other of survivors){if(other.root===root)continue;const q=other.root.position,dx=p.x-q.x,dz=p.z-q.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<minGap){const k=(minGap-d)/d;force.x+=dx*k;force.z+=dz*k}}for(const other of actors){if(other.root===root)continue;const q=other.root?.position||other.position;if(!q)continue;const dx=p.x-q.x,dz=p.z-q.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<.9){const k=(.9-d)/d;force.x+=dx*k;force.z+=dz*k}}const n=Math.hypot(force.x,force.z);if(n>1){force.x/=n;force.z/=n}return force}
-function moveSurvivorDirectly(s,target,dt,speed=2.35){
- const root=s?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
- if(!root||!p||!target||fd<=0||speed<=0)return false;
- const goal=npcThreeNodeTarget(root,target.x,target.z,.4);
- const dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
- if(dist<.025)return false;
- const travel=Math.min(speed*fd,dist);
- const bx=p.x,bz=p.z;
- fpeMoveNpcOnFloor({root},dx/dist*travel,dz/dist*travel,.4);
- const ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
- if(actual<.0005)return false;
- p.y=FPE_NAV_MESH_Y;root.rotation.y=Math.atan2(ax,az);root.userData.npcMovementMode=goal.blocked?'EVENT_RAY_AVOIDANCE':'DIRECT_CHASE';
- return true;
+
+function makeFOVSensor(actor,range=9,halfAngle=Math.PI/3){
+ const ud=actor.userData||(actor.userData={});
+ if(ud._fovSensor)return ud._fovSensor;
+ const group=new THREE.Group();group.name='FOV obstacle sensor (non-collidable)';group.position.set(0,0,0);
+ const mesh=new THREE.Mesh(new THREE.ConeGeometry(range*Math.tan(halfAngle),range,28,1,true),new THREE.MeshBasicMaterial({color:0x55ddff,transparent:true,opacity:.13,side:THREE.DoubleSide,depthWrite:false,wireframe:false}));
+ mesh.rotation.x=Math.PI/2;mesh.position.set(0,1.05,range/2);mesh.userData.nonCollidable=true;mesh.raycast=()=>{};group.add(mesh);group.visible=false;actor.add(group);
+ const events=new THREE.EventDispatcher(),active=new Map();
+ const sensor={group,events,active,range,halfAngle,update(records){
+  const yaw=actor.rotation?.y||0,fx=Math.sin(yaw),fz=Math.cos(yaw),seen=new Map();
+  for(const o of records||[]){if(!o)continue;const dx=o.x-actor.position.x,dz=o.z-actor.position.z,d=Math.hypot(dx,dz),rr=Math.max(0,o.r||0);
+   if(d>range+rr||d<.001)continue;
+   const dot=(dx*fx+dz*fz)/d;if(dot<Math.cos(halfAngle))continue;
+   seen.set(o.key??o,o);
+  }
+  for(const [key,o] of seen)if(!active.has(key)){active.set(key,o);events.dispatchEvent({type:'objectdetected',obstacle:o})}
+  for(const [key,o] of [...active])if(!seen.has(key)){active.delete(key);events.dispatchEvent({type:'objectleft',obstacle:o})}
+  return [...active.values()];
+ }};
+ ud._fovSensor=sensor;return sensor;
 }
+function fovPhysicsMove(actor,target,speed,dt,records,radius,moveStep){
+ const sensor=makeFOVSensor(actor),detected=sensor.update(records),p=actor.position;
+ if(!target||dt<=0)return false;
+ let dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+ if(dist<.001)return false;
+ let sx=dx/dist,sz=dz/dist;
+ for(const o of detected){const ox=p.x-o.x,oz=p.z-o.z,od=Math.hypot(ox,oz)||.001,clearance=Math.max(.1,od-(o.r||0)-radius),weight=THREE.MathUtils.clamp((4.2-clearance)/4.2,0,1);sx+=ox/od*weight*1.8;sz+=oz/od*weight*1.8}
+ const sl=Math.hypot(sx,sz)||1;sx/=sl;sz/=sl;
+ const ud=actor.userData||(actor.userData={}),v=ud._fovVelocity||(ud._fovVelocity={x:0,z:0}),blend=Math.min(1,dt*8);
+ v.x+=(sx*speed-v.x)*blend;v.z+=(sz*speed-v.z)*blend;
+ const beforeX=p.x,beforeZ=p.z;moveStep(v.x*dt,v.z*dt);
+ const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
+ if(moved<.0005){v.x*=.35;v.z*=.35}
+ if(moved>.0001)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);
+ return moved>.0001;
+}
+function setFOVDebug(show){
+ for(const root of scene.children){root.traverse?.(o=>{if(o.userData?._fovSensor)o.userData._fovSensor.group.visible=show})}
+}
+
+function fpeObstacleRecords(){return obstacles.map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o}))}
+function fpePhysicsMove(root,target,speed,dt,radius){
+ return fovPhysicsMove(root,target,speed,dt,fpeObstacleRecords(),radius,(dx,dz)=>fpeMoveNpcOnFloor({root},dx,dz,radius));
+}
+function moveSurvivorDirectly(s,target,dt,speed=2.35){
+ const root=s?.root;if(!root||!target)return false;
+ const before=root.position.clone(),moved=fpePhysicsMove(root,target,speed,dt,fpeObstacleRecords(),.4,(dx,dz)=>fpeMoveNpcOnFloor({root},dx,dz,.4));
+ root.position.y=FPE_NAV_MESH_Y;return moved;
+}
+
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);const yukaVehicle=new YUKA.Vehicle();yukaVehicle.maxSpeed=2.35;yukaVehicle.maxForce=10;yukaVehicle.mass=1;yukaVehicle.position.set(g.position.x,0,g.position.z);const yukaGoal=new YUKA.Vector3(g.position.x,0,g.position.z);const yukaArrive=new YUKA.ArriveBehavior(yukaGoal,2,.35);yukaArrive.weight=1;yukaVehicle.steering.add(yukaArrive);const yukaAvoid=new YUKA.ObstacleAvoidanceBehavior(fpeYukaObstacleEntities);yukaAvoid.weight=3.2;yukaAvoid.dBoxMinLength=3.5;yukaVehicle.steering.add(yukaAvoid);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),yukaVehicle,yukaGoal,yukaArrive,yukaAvoid,next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
 function targetFor(t){const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.survivor&&!q.survivor.respawnAt&&q.survivor.health>0));if(valid(t.target))return t.target;const survivor=survivors.find(s=>!s.respawnAt&&s.health>0);const first= !dead&&hp>0?{kind:'player',root:player,pos:player.pos}:survivor?{kind:'survivor',root:survivor.root,pos:survivor.root.position,survivor}:null;t.target=first;return first||{kind:'player',root:player,pos:player.pos};}
 function clearAgentSamples(a){}
@@ -330,7 +367,7 @@ function steerActor(t,dt){
  if(state!==t.animState){t.animState=state;teacherAnim(t,state)}
  if(distance>.8){
   const beforeX=p.x,beforeZ=p.z,lockBefore=t.root.userData?._obstacleTangentLock;
-  tangentVelocityMove(t,target,dt,.52,t.speed,night?chosen.root:t.home);
+  fpePhysicsMove(t.root,target,t.speed,dt,fpeObstacleRecords(),.52,(dx,dz)=>fpeMoveNpcOnFloor({root:t.root},dx,dz,.52));
   const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
   const probe=t._teacherStuckProbe||(t._teacherStuckProbe={x:p.x,z:p.z,still:0});
   if(moved<.012&&distance>1.8&&lockBefore){
@@ -404,7 +441,7 @@ function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?
 function reset(){started=true;dead=false;hp=100;papers=0;elapsed=0;phase=0;lastHit=-10;playerRespawnAt=0;player.pos.set(0,0,22);yaw=0;pitch=0;document.querySelector('#hp').textContent='100';document.querySelector('#paper').textContent='0';document.querySelector('#status').textContent='';document.querySelector('#overlay').style.display='none';for(let i=0;i<pickups.length;i++)scene.remove(pickups[i]);pickups.length=0;for(const rec of chunkRecords.values()){rec.pickups=[];let made=0;for(let attempt=0;attempt<72&&made<4;attempt++){const seed=Math.abs((rec.cx*73856093)^(rec.cz*19349663)),px=rec.cx*CHUNK+(fpePlacementHash(rec.cx*31+attempt,rec.cz*17-attempt,seed)*14-7),pz=rec.cz*CHUNK+(fpePlacementHash(rec.cx*13-attempt,rec.cz*29+attempt,seed+7)*14-7);if(blocked(px,pz,.48))continue;const pickup=addPickup(px,pz);pickup.userData.chunkKey=rec.cx+','+rec.cz;rec.pickups.push(pickup);made++}}actors.forEach((t,i)=>t.root.position.set([-36,36,0][i],0,-35));const reserved=[];survivors.forEach((s,i)=>{const spawn=findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,reserved);s.root.position.copy(spawn);s.root.visible=true;s.health=40;s.respawnAt=0;s.navVisited.clear();s.targetPickup=null;s.fleeUntil=0;s.fleeThreat=null;s._moveState=null;resetSurvivorSteering(s);clearAgentSamples(s);reserved.push(spawn)});renderer.domElement.requestPointerLock?.()}
 document.querySelector('#start').addEventListener('click',reset);
 renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.pointerLockElement!==renderer.domElement)renderer.domElement.requestPointerLock?.()});
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat){npcThreeNodeGizmos=!npcThreeNodeGizmos;setFOVDebug(npcThreeNodeGizmos)}if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
 addEventListener('keyup',e=>{keys[e.code]=false});addEventListener('blur',()=>{for(const k in keys)keys[k]=false});addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 const clock=new THREE.Clock();let lastFrame=performance.now();function loop(now=performance.now()){requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((now-lastFrame)/1000,.05);lastFrame=now;update(dt);renderer.render(scene,camera)}loop();

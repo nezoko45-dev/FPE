@@ -376,7 +376,7 @@ function fpeCrowdSeparation(root,minGap=1.05){const p=root.position,force={x:0,z
 
 
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
-  if(recastNavigation.ready){const recastMoved=moveWithRecast(actor,target,speed,dt,moveStep);return recastMoved===null?false:recastMoved;}
+  if(recastNavigation.query){const recastMoved=moveWithRecast(actor,target,speed,dt,moveStep);return recastMoved===null?false:recastMoved;}
  if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
  const p=actor.position,ud=actor.userData||(actor.userData={});
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);

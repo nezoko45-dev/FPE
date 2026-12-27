@@ -10,6 +10,7 @@
 <script type="module">
 import * as THREE from 'three';
 import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 
 function gameYukaMergeRects(rects){
  const xs=[...new Set(rects.flatMap(b=>[b.minX,b.maxX]))].sort((a,b)=>a-b),out=[],active=new Map();
@@ -304,14 +305,33 @@ function survivorThreat(s){let best=null,bestD=Infinity;for(const actor of actor
 function survivorFleeGoal(s,threat){const dx=s.root.position.x-threat.actor.root.position.x,dz=s.root.position.z-threat.actor.root.position.z,len=Math.hypot(dx,dz)||1;for(let i=0;i<16;i++){const a=Math.atan2(dz,dx)+(i%2?1:-1)*Math.ceil(i/2)*Math.PI/8,x=s.root.position.x+Math.cos(a)*7,z=s.root.position.z+Math.sin(a)*7;if(!blocked(x,z,.45))return {x,z}}return {x:s.root.position.x+dx/len*3,z:s.root.position.z+dz/len*3}}
 function navClear(ax,az,bx,bz,r=.4){const steps=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.35));for(let i=1;i<steps;i++){const t=i/steps;if(blocked(ax+(bx-ax)*t,az+(bz-az)*t,r))return false}return true}
 function collectSurvivorPickup(p,s){if(!p||!p.parent)return false;scene.remove(p);const i=pickups.indexOf(p);if(i>=0)pickups.splice(i,1);const key=p.userData?.chunkKey,rec=key?chunkRecords.get(key):null;if(rec){const j=rec.pickups.indexOf(p);if(j>=0)rec.pickups.splice(j,1)}s.papers=(s.papers||0)+1;return true}
-function teacherAnim(t,state){t.animState=state;const gait=state==='walk'||state==='run'?1:0;for(let i=0;i<(t.limbs||[]).length;i++)t.limbs[i].rotation.x=Math.sin(elapsed*8+i*Math.PI)*.28*gait}
+function teacherAnim(t,state){t.animState=state;const moving=state==='walk'||state==='run';if(t.walkAction){t.walkAction.paused=!moving;if(moving)t.walkAction.timeScale=state==='run'?1.35:1}const gait=moving?1:0;for(let i=0;i<(t.limbs||[]).length;i++)t.limbs[i].rotation.x=Math.sin(elapsed*8+i*Math.PI)*.28*gait}
+const fpeTeacherLoader=new GLTFLoader();
+const fpeTeacherModels=[
+ 'fundamental_paper_education_-_miss_bloomie.glb',
+ 'fundamental_paper_education_-_miss_circles.glb',
+ 'fundamental_paper_education_-_miss_thavel.glb'
+];
 function makeTeacher(index){
- const root=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xd9b39a}),cloth=new THREE.MeshLambertMaterial({color:[0x5b2632,0x293b62,0x4b3d28][index%3]}),dark=new THREE.MeshLambertMaterial({color:0x24202a});
+ const root=new THREE.Group(),home=new THREE.Vector3([-36,36,0][index],0,-35),spawn=findSafeNpcSpawn(home.x,home.z,.52,actors.map(a=>a.root.position));
+ root.position.copy(spawn);scene.add(root);
+ const skin=new THREE.MeshLambertMaterial({color:0xd9b39a}),cloth=new THREE.MeshLambertMaterial({color:[0x5b2632,0x293b62,0x4b3d28][index%3]}),dark=new THREE.MeshLambertMaterial({color:0x24202a});
  const body=new THREE.Mesh(new THREE.BoxGeometry(.62,1.05,.34),cloth);body.position.y=1.05;root.add(body);
  const head=new THREE.Mesh(new THREE.SphereGeometry(.25,10,8),skin);head.position.y=1.78;root.add(head);
  const limbs=[];for(const side of [-1,1]){const arm=new THREE.Mesh(new THREE.BoxGeometry(.16,.72,.17),skin);arm.position.set(side*.42,1.12,0);root.add(arm);limbs.push(arm);const leg=new THREE.Mesh(new THREE.BoxGeometry(.2,.72,.22),dark);leg.position.set(side*.17,.38,0);root.add(leg);limbs.push(leg)}
- const home=new THREE.Vector3([-36,36,0][index],0,-35),spawn=findSafeNpcSpawn(home.x,home.z,.52,actors.map(a=>a.root.position));root.position.copy(spawn);scene.add(root);
- return {root,home,speed:2.05,attack:-10,target:null,animState:'idle',limbs,kind:'teacher'};
+ const actor={root,home,speed:2.05,attack:-10,target:null,animState:'idle',limbs,kind:'teacher',mixer:null,modelLoaded:false};
+ fpeTeacherLoader.load(fpeTeacherModels[index],gltf=>{
+  const model=gltf.scene;model.updateMatrixWorld(true);
+  const box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3());
+  const scale=3.25/Math.max(.001,size.y);model.scale.setScalar(scale);
+  model.updateMatrixWorld(true);
+  const scaledBox=new THREE.Box3().setFromObject(model);
+  model.position.y-=scaledBox.min.y;
+  for(const child of [...root.children]){root.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose()}
+  root.add(model);actor.modelLoaded=true;actor.limbs=[];
+  if(gltf.animations?.length){actor.mixer=new THREE.AnimationMixer(model);const clips=gltf.animations;const preferred=clips.find(c=>/walk|run/i.test(c.name))||clips[0];actor.walkAction=actor.mixer.clipAction(preferred);actor.walkAction.play();actor.walkAction.paused=true}
+ },undefined,error=>console.error('FPE teacher model failed to load:',fpeTeacherModels[index],error));
+ return actor;
 }
 function initTeachers(){if(actors.length)return;for(let i=0;i<3;i++)actors.push(makeTeacher(i))}
 

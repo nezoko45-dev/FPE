@@ -213,14 +213,14 @@ function fpeInfraredObstacleHits(root,radius=.5){
 function tangentVelocityMove(agent,target,dt,r=.4,speed=2.1){
  const root=agent?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
  if(!root||!p||!target||fd<=0||speed<=0)return false;
- const goal=npcObjectVectorNodeTarget(root,target.x,target.z,r,obstacles,'box');
+ const goal=npcEventRayTarget(root,target.x,target.z,r);
  const dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return false;
  const travel=Math.min(speed*fd,dist),bx=p.x,bz=p.z;
  fpeMoveNpcOnFloor(agent,dx/dist*travel,dz/dist*travel,r);
  const ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);if(actual<.0005)return false;
  p.y=FPE_NAV_MESH_Y;root.rotation.y=Math.atan2(ax,az);
  const velocity=root.userData._npcMoveVelocity||(root.userData._npcMoveVelocity={x:0,z:0});velocity.x=ax/(actual||1)*speed;velocity.z=az/(actual||1)*speed;
- agent.navSteeringMode=goal.blocked?'THREE_VECTOR3_OBSTACLE_ROUTE':'DIRECT_CHASE';return true;
+ agent.navSteeringMode=goal.blocked?'EVENT_RAY_AVOIDANCE':'DIRECT_CHASE';return true;
 }
 
 function moveSurvivorOnClearRoute(s,target,dt,r=.4,speed=2.1){return moveSurvivorDirectly(s,target,dt,speed)}
@@ -308,7 +308,7 @@ function fpeCrowdSeparation(root,minGap=1.05){const p=root.position,force={x:0,z
 function moveSurvivorDirectly(s,target,dt,speed=2.35){
  const root=s?.root,p=root?.position,fd=Math.min(Math.max(dt,0),.05);
  if(!root||!p||!target||fd<=0||speed<=0)return false;
- const goal=npcObjectVectorNodeTarget(root,target.x,target.z,.4,obstacles,'box');
+ const goal=npcEventRayTarget(root,target.x,target.z,.4);
  const dx=goal.x-p.x,dz=goal.z-p.z,dist=Math.hypot(dx,dz);
  if(dist<.025)return false;
  const travel=Math.min(speed*fd,dist);
@@ -316,7 +316,7 @@ function moveSurvivorDirectly(s,target,dt,speed=2.35){
  fpeMoveNpcOnFloor({root},dx/dist*travel,dz/dist*travel,.4);
  const ax=p.x-bx,az=p.z-bz,actual=Math.hypot(ax,az);
  if(actual<.0005)return false;
- p.y=FPE_NAV_MESH_Y;root.rotation.y=Math.atan2(ax,az);root.userData.npcMovementMode=goal.blocked?'THREE_VECTOR3_OBSTACLE_ROUTE':'DIRECT_CHASE';
+ p.y=FPE_NAV_MESH_Y;root.rotation.y=Math.atan2(ax,az);root.userData.npcMovementMode=goal.blocked?'EVENT_RAY_AVOIDANCE':'DIRECT_CHASE';
  return true;
 }
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);const yukaVehicle=new YUKA.Vehicle();yukaVehicle.maxSpeed=2.35;yukaVehicle.maxForce=10;yukaVehicle.mass=1;yukaVehicle.position.set(g.position.x,0,g.position.z);const yukaGoal=new YUKA.Vector3(g.position.x,0,g.position.z);const yukaArrive=new YUKA.ArriveBehavior(yukaGoal,2,.35);yukaArrive.weight=1;yukaVehicle.steering.add(yukaArrive);const yukaAvoid=new YUKA.ObstacleAvoidanceBehavior(fpeYukaObstacleEntities);yukaAvoid.weight=3.2;yukaAvoid.dBoxMinLength=3.5;yukaVehicle.steering.add(yukaAvoid);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),yukaVehicle,yukaGoal,yukaArrive,yukaAvoid,next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
@@ -517,61 +517,47 @@ function perlinSteer(root,targetX,targetZ,radius,hits){
  return {...base,x,z};
 }
 
-function npcObjectVectorGizmoUpdate(root,diag){
- const sceneRef=typeof scene!=='undefined'?scene:null;if(!root||!sceneRef)return;
- const ud=root.userData||(root.userData={});let group=ud._npcObjectVectorGizmo;
- if(!npcObjectVectorGizmosEnabled){if(group)group.visible=false;return}
- if(!group){group=new THREE.Group();group.name='Three Vector3 obstacle nodes';group.renderOrder=999;group.frustumCulled=false;group.userData.markers=[];sceneRef.add(group);ud._npcObjectVectorGizmo=group}
- const items=diag?.nodes||[],markers=group.userData.markers;
- while(markers.length<items.length){const marker=new THREE.Mesh(new THREE.SphereGeometry(.16,8,6),new THREE.MeshBasicMaterial({color:0xffb52e,depthTest:false,transparent:true,opacity:.98}));marker.renderOrder=999;marker.frustumCulled=false;group.add(marker);markers.push(marker)}
- for(let i=0;i<markers.length;i++){const marker=markers[i],node=items[i];marker.visible=!!node;if(node){marker.position.copy(node.position);marker.material.color.setHex(node.active?0x39ff86:node.clear?0x39e879:0xff4545);marker.scale.setScalar(node.active?1.55:1)}}
- group.visible=!!npcObjectVectorGizmosEnabled;
-}
-let npcObjectVectorGizmosEnabled=false;
-const npcObjectVectorGizmoRoots=new Set();
-addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){npcObjectVectorGizmosEnabled=!npcObjectVectorGizmosEnabled;for(const root of npcObjectVectorGizmoRoots){const g=root.userData?._npcObjectVectorGizmo;if(g)g.visible=npcObjectVectorGizmosEnabled}}},true);
 
-// Every nearby obstacle owns exactly three THREE.Vector3 route nodes.
-// When the target corridor is blocked, NPCs travel around the obstacle's
-// flank in three stages, then return to live target tracking as soon as clear.
-function npcObjectVectorNodeTarget(root,targetX,targetZ,radius,source,shape='box'){
- const p=root?.position,ud=root?.userData||(root&&(root.userData={}));
- if(!p||!ud)return {x:targetX,z:targetZ,blocked:false};
- const items=(source||[]).filter(o=>o&&((shape==='box'?[o.minX,o.maxX,o.minZ,o.maxZ]:[o.x,o.z]).every(Number.isFinite)));
- const collides=(x,z,o)=>shape==='box'?x>o.minX-radius&&x<o.maxX+radius&&z>o.minZ-radius&&z<o.maxZ+radius:Math.hypot(x-o.x,z-o.z)<radius+(o.r||.7);
- const clearPoint=(x,z)=>!items.some(o=>collides(x,z,o));
- const clearSegment=(x1,z1,x2,z2)=>{const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(2,Math.ceil(length/.18));for(let i=1;i<=steps;i++){const t=i/steps;if(!clearPoint(x1+(x2-x1)*t,z1+(z2-z1)*t))return false}return true};
- const segmentHits=(x1,z1,x2,z2,o)=>{const length=Math.hypot(x2-x1,z2-z1),steps=Math.max(2,Math.ceil(length/.18));for(let i=1;i<=steps;i++){const t=i/steps;if(collides(x1+(x2-x1)*t,z1+(z2-z1)*t,o))return true}return false};
- const nearby=items.filter(o=>{const qx=shape==='box'?THREE.MathUtils.clamp(p.x,o.minX,o.maxX):o.x,qz=shape==='box'?THREE.MathUtils.clamp(p.z,o.minZ,o.maxZ):o.z;return Math.hypot(p.x-qx,p.z-qz)<=8});
- if(clearSegment(p.x,p.z,targetX,targetZ)){delete ud._npcObjectVectorRoute;ud._npcObjectVectorDiagnostics={blocked:false,nearby:nearby.length,nodes:[]};npcObjectVectorGizmoUpdate(root,ud._npcObjectVectorDiagnostics);return {x:targetX,z:targetZ,blocked:false}}
- const dx=targetX-p.x,dz=targetZ-p.z,length=Math.hypot(dx,dz)||1,fx=dx/length,fz=dz/length,px=-fz,pz=fx;
- const makeThreeNodes=(o,scale=1,sideSign=1)=>{
-  let cx,hx,cz,hz;if(shape==='box'){cx=(o.minX+o.maxX)*.5;cz=(o.minZ+o.maxZ)*.5;hx=(o.maxX-o.minX)*.5;hz=(o.maxZ-o.minZ)*.5}else{cx=o.x;cz=o.z;hx=hz=o.r||.7}
-  const clearance=(Math.max(.12,radius||.4)+.22)*scale,halfForward=Math.abs(fx)*hx+Math.abs(fz)*hz,halfSide=Math.abs(px)*hx+Math.abs(pz)*hz,offset=halfSide+clearance;
-  return [new THREE.Vector3(cx-fx*(halfForward+clearance)+px*sideSign*offset,p.y,cz-fz*(halfForward+clearance)+pz*sideSign*offset),new THREE.Vector3(cx+px*sideSign*offset,p.y,cz+pz*sideSign*offset),new THREE.Vector3(cx+fx*(halfForward+clearance)+px*sideSign*offset,p.y,cz+fz*(halfForward+clearance)+pz*sideSign*offset)];
- };
- let route=ud._npcObjectVectorRoute;
- if(!route||!nearby.includes(route.obstacleRef)||route.nodes?.some(v=>!v?.isVector3)||route.index>=3){route=null;let chosen=null,chosenScore=Infinity;
-  for(const obstacle of nearby){if(!segmentHits(p.x,p.z,targetX,targetZ,obstacle))continue;
-   for(const scale of [1,1.6,2.4,3.4,5.0])for(const sideSign of [-1,1]){
-    const trial=makeThreeNodes(obstacle,scale,sideSign);
-    if(!trial.every(v=>clearPoint(v.x,v.z))||!clearSegment(p.x,p.z,trial[0].x,trial[0].z)||!clearSegment(trial[0].x,trial[0].z,trial[1].x,trial[1].z)||!clearSegment(trial[1].x,trial[1].z,trial[2].x,trial[2].z))continue;
-    const score=Math.hypot(trial[0].x-p.x,trial[0].z-p.z)+Math.hypot(trial[2].x-targetX,trial[2].z-targetZ);
-    if(score<chosenScore){chosenScore=score;chosen={obstacle,nodes:trial}}
-   }
-  }
-  if(chosen)route=ud._npcObjectVectorRoute={obstacleRef:chosen.obstacle,nodes:chosen.nodes,index:0};
- }
- if(route){while(route.index<3&&Math.hypot(route.nodes[route.index].x-p.x,route.nodes[route.index].z-p.z)<.24)route.index++;
-  if(route.index>=3){delete ud._npcObjectVectorRoute;return {x:targetX,z:targetZ,blocked:false}}
-  const node=route.nodes[route.index];if(!clearSegment(p.x,p.z,node.x,node.z)){delete ud._npcObjectVectorRoute;route=null}else{
-   const shown=route.nodes.map((position,i)=>({position,clear:clearPoint(position.x,position.z),active:i===route.index}));
-   ud._npcObjectVectorDiagnostics={blocked:true,nearby:nearby.length,nodes:shown,routeIndex:route.index};npcObjectVectorGizmoRoots.add(root);npcObjectVectorGizmoUpdate(root,ud._npcObjectVectorDiagnostics);return {x:node.x,z:node.z,blocked:true,nodeIndex:route.index};
-  }
- }
- const allNodes=[];for(const obstacle of nearby)for(const scale of [1,1.6,2.4,3.4,5.0])for(const sideSign of [-1,1])for(const position of makeThreeNodes(obstacle,scale,sideSign))allNodes.push({position,clear:clearPoint(position.x,position.z),active:false});
- ud._npcObjectVectorDiagnostics={blocked:true,nearby:nearby.length,nodes:allNodes,routeIndex:-1};npcObjectVectorGizmoRoots.add(root);npcObjectVectorGizmoUpdate(root,ud._npcObjectVectorDiagnostics);return {x:targetX,z:targetZ,blocked:true};
+const npcEventRayDispatcher=new THREE.EventDispatcher(),npcEventRaycaster=new THREE.Raycaster();
+const npcEventRayAngles=[-Math.PI/3,-Math.PI/6,0,Math.PI/6,Math.PI/3],npcEventRayRange=9;
+let npcEventRayGizmosEnabled=false;
+const npcEventRayRoots=new Set();
+npcEventRayDispatcher.addEventListener('objectdetected',e=>{
+ const ud=e.actor.userData||(e.actor.userData={});
+ if(!ud._eventRayLock){const states=ud._eventRayStates||[],left=!!states[1]?.object,right=!!states[3]?.object;ud._eventRayLock={index:e.index,side:e.index<2?-1:e.index>2?1:(left&&!right?1:right&&!left?-1:(e.actor.id%2?1:-1))}}
+});
+npcEventRayDispatcher.addEventListener('objectcleared',e=>{
+ const ud=e.actor.userData||(e.actor.userData={});if(ud._eventRayLock?.index===e.index)ud._eventRayLock=null;
+});
+function npcEventRayGizmoUpdate(root,states){
+ const ud=root.userData||(root.userData={});let group=ud._eventRayGizmo;
+ if(!group){group=new THREE.Group();group.name='Event-driven five-ray avoidance gizmos';group.userData.lines=[];group.renderOrder=999;scene.add(group);ud._eventRayGizmo=group}
+ while(group.userData.lines.length<5){const line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x36a9ff,depthTest:false}));line.renderOrder=999;group.add(line);group.userData.lines.push(line)}
+ for(let i=0;i<5;i++){const line=group.userData.lines[i],yaw=root.rotation.y+npcEventRayAngles[i],origin=root.position.clone().add(new THREE.Vector3(0,1.05,0)),end=origin.clone().add(new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)).multiplyScalar(states[i].object?states[i].distance:npcEventRayRange));line.geometry.setFromPoints([origin,end]);line.material.color.setHex(states[i].object?0xff4545:(i===2?0xffdc55:0x36a9ff));line.visible=npcEventRayGizmosEnabled}
+ group.visible=npcEventRayGizmosEnabled;
 }
+function npcEventRayTarget(root,targetX,targetZ,radius=.42){
+ const p=root?.position,ud=root?.userData||(root&&(root.userData={}));if(!p||!ud)return {x:targetX,z:targetZ,blocked:false};
+ const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return {x:targetX,z:targetZ,blocked:false};
+ const directYaw=Math.atan2(dx,dz);
+ if(!ud._eventRayStates)ud._eventRayStates=npcEventRayAngles.map(()=>({object:null,distance:npcEventRayRange}));
+ const states=ud._eventRayStates,origin=p.clone().add(new THREE.Vector3(0,1.05,0));
+ for(let i=0;i<5;i++){
+  const yaw=directYaw+npcEventRayAngles[i],direction=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+  npcEventRaycaster.set(origin,direction);npcEventRaycaster.near=.05;npcEventRaycaster.far=npcEventRayRange;
+  const hit=npcEventRaycaster.intersectObjects(navObstacleMeshes,false).find(h=>h.object.visible&&h.distance<=npcEventRayRange);
+  if(hit&&states[i].object!==hit.object)npcEventRayDispatcher.dispatchEvent({type:'objectdetected',actor:root,index:i,object:hit.object,distance:hit.distance});
+  else if(!hit&&states[i].object)npcEventRayDispatcher.dispatchEvent({type:'objectcleared',actor:root,index:i,object:states[i].object});
+  states[i]={object:hit?.object||null,distance:hit?.distance??npcEventRayRange};
+ }
+ ud._eventRayStates=states;
+ if(!ud._eventRayLock){const blocked=states.map((v,i)=>v.object?i:-1).filter(i=>i>=0).sort((a,b)=>Math.abs(a-2)-Math.abs(b-2));if(blocked.length){const i=blocked[0],left=!!states[1].object,right=!!states[3].object;ud._eventRayLock={index:i,side:i<2?-1:i>2?1:(left&&!right?1:right&&!left?-1:(root.id%2?1:-1))}}}
+ npcEventRayRoots.add(root);npcEventRayGizmoUpdate(root,states);
+ const lock=ud._eventRayLock,yaw=directYaw+(lock?lock.side*.88:0);
+ return {x:p.x+Math.sin(yaw)*dist,z:p.z+Math.cos(yaw)*dist,blocked:!!lock};
+}
+addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){npcEventRayGizmosEnabled=!npcEventRayGizmosEnabled;for(const root of npcEventRayRoots){const g=root.userData?._eventRayGizmo;if(g)g.visible=npcEventRayGizmosEnabled}}},true);
+
 function directTargetSteer(root,targetX,targetZ,radius,hits){
  const p=root?.position,dx=targetX-(p?.x||0),dz=targetZ-(p?.z||0),dist=Math.hypot(dx,dz)||1;
  return {x:dx/dist,z:dz/dist,branch:false,obstacleContact:false,waypointDistance:Math.hypot(dx,dz),yukaPathActive:false};

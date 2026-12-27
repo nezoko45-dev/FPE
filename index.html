@@ -306,10 +306,10 @@ function fpeSyncYukaObstacles(){
 let fpeYukaObstacleSyncAt=0;
 function fpeCrowdSeparation(root,minGap=1.05){const p=root.position,force={x:0,z:0};for(const other of survivors){if(other.root===root)continue;const q=other.root.position,dx=p.x-q.x,dz=p.z-q.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<minGap){const k=(minGap-d)/d;force.x+=dx*k;force.z+=dz*k}}for(const other of actors){if(other.root===root)continue;const q=other.root?.position||other.position;if(!q)continue;const dx=p.x-q.x,dz=p.z-q.z,d=Math.hypot(dx,dz);if(d>1e-4&&d<.9){const k=(.9-d)/d;force.x+=dx*k;force.z+=dz*k}}const n=Math.hypot(force.x,force.z);if(n>1){force.x/=n;force.z/=n}return force}
 
-function gridBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
+function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return sampleBridgeMove(actor,target,speed,dt,records,radius,moveStep);
 }
-const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=900,SAMPLE_DEDUPE=3.2;
+const SAMPLE_SPACING=8,SAMPLE_LINK_RANGE=11.5,SAMPLE_REFRESH_MS=100,SAMPLE_DEDUPE=3.2;
 const sampleDown=new THREE.Vector3(0,-1,0);
 let sampleBridgeDebugGroup=null;
 const sampleNetwork={nodes:new Map(),edges:new Map(),world:null,worldAt:0,nextId:1,lastBuild:0};
@@ -377,9 +377,16 @@ function sampleBuildAround(x,z,y,records){
  sampleNetwork.lastBuild=now;
  const anchors=[[x,z],[...arguments[4]||[]]];
  const points=[];
+ if(anchors.length>1){
+  const [ax,az]=anchors[0],[bx,bz]=anchors[1],vx=bx-ax,vz=bz-az,len=Math.hypot(vx,vz),steps=Math.ceil(len/SAMPLE_SPACING),px=len>0?-vz/len:0,pz=len>0?vx/len:0,offsets=[0,3.5,-3.5,1.75,-1.75];
+  for(let i=0;i<=steps;i++){
+   const t=steps?i/steps:0,cx=ax+vx*t,cz=az+vz*t;
+   for(const off of offsets)points.push([cx+px*off,cz+pz*off]);
+  }
+ }
  for(const [ax,az] of anchors){
   points.push([ax,az]);
-  for(let ring=1;ring<=3;ring++){
+  for(let ring=1;ring<=2;ring++){
    const count=Math.round(2*Math.PI*ring*SAMPLE_SPACING/SAMPLE_SPACING);
    for(let i=0;i<count;i++){
     const angle=(i/count)*Math.PI*2+ring*.173;
@@ -475,12 +482,12 @@ function setFOVDebug(show){
 }
 
 function fpeObstacleRecords(){return obstacles.map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o}))}
-function fpeGridMove(root,target,speed,dt,radius){
- return gridBridgeNavigate(root,target,speed,dt,fpeObstacleRecords(),radius,(dx,dz)=>fpeMoveNpcOnFloor({root},dx,dz,radius));
+function fpeSampleMove(root,target,speed,dt,radius){
+ return sampleBridgeNavigate(root,target,speed,dt,fpeObstacleRecords(),radius,(dx,dz)=>fpeMoveNpcOnFloor({root},dx,dz,radius));
 }
 function moveSurvivorDirectly(s,target,dt,speed=2.35){
  const root=s?.root;if(!root||!target)return false;
- const before=root.position.clone(),moved=fpeGridMove(root,target,speed,dt,fpeObstacleRecords(),.4,(dx,dz)=>fpeMoveNpcOnFloor({root},dx,dz,.4));
+ const before=root.position.clone(),moved=fpeSampleMove(root,target,speed,dt,fpeObstacleRecords(),.4,(dx,dz)=>fpeMoveNpcOnFloor({root},dx,dz,.4));
  root.position.y=FPE_NAV_MESH_Y;return moved;
 }
 
@@ -495,7 +502,7 @@ function steerActor(t,dt){
  if(state!==t.animState){t.animState=state;teacherAnim(t,state)}
  if(distance>.8){
   const beforeX=p.x,beforeZ=p.z,lockBefore=t.root.userData?._obstacleTangentLock;
-  fpeGridMove(t.root,target,t.speed,dt,fpeObstacleRecords(),.52,(dx,dz)=>fpeMoveNpcOnFloor({root:t.root},dx,dz,.52));
+  fpeSampleMove(t.root,target,t.speed,dt,fpeObstacleRecords(),.52,(dx,dz)=>fpeMoveNpcOnFloor({root:t.root},dx,dz,.52));
   const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
   const probe=t._teacherStuckProbe||(t._teacherStuckProbe={x:p.x,z:p.z,still:0});
   if(moved<.012&&distance>1.8&&lockBefore){

@@ -305,11 +305,19 @@ function survivorThreat(s){let best=null,bestD=Infinity;for(const actor of actor
 function survivorFleeGoal(s,threat){const dx=s.root.position.x-threat.actor.root.position.x,dz=s.root.position.z-threat.actor.root.position.z,len=Math.hypot(dx,dz)||1;for(let i=0;i<16;i++){const a=Math.atan2(dz,dx)+(i%2?1:-1)*Math.ceil(i/2)*Math.PI/8,x=s.root.position.x+Math.cos(a)*7,z=s.root.position.z+Math.sin(a)*7;if(!blocked(x,z,.45))return {x,z}}return {x:s.root.position.x+dx/len*3,z:s.root.position.z+dz/len*3}}
 function navClear(ax,az,bx,bz,r=.4){const steps=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.35));for(let i=1;i<steps;i++){const t=i/steps;if(blocked(ax+(bx-ax)*t,az+(bz-az)*t,r))return false}return true}
 function collectSurvivorPickup(p,s){if(!p||!p.parent)return false;scene.remove(p);const i=pickups.indexOf(p);if(i>=0)pickups.splice(i,1);const key=p.userData?.chunkKey,rec=key?chunkRecords.get(key):null;if(rec){const j=rec.pickups.indexOf(p);if(j>=0)rec.pickups.splice(j,1)}s.papers=(s.papers||0)+1;return true}
-function teacherAnim(t,state){t.animState=state;const moving=state==='walk'||state==='run';if(t.walkAction){t.walkAction.paused=!moving;if(moving)t.walkAction.timeScale=state==='run'?1.35:1}t._gait=moving?1:0}
+function teacherAnim(t,state){
+ t.animState=state;const moving=state==='walk'||state==='run';t._gait=moving?1:0;
+ if(!t.actions)return;
+ const key=state==='attack'?'attack':state==='run'?'run':moving?'walk':'idle';
+ const next=t.actions[key]||t.actions.walk||t.actions.run||t.actions.idle;
+ if(!next)return;
+ if(t.activeAction!==next){if(t.activeAction)t.activeAction.fadeOut(.12);next.reset().fadeIn(.12).play();t.activeAction=next}
+ next.enabled=true;next.paused=false;next.timeScale=state==='run'?1.35:1;
+}
 function animateTeacherModel(t,dt){
  if(!t.modelLoaded||!t.model)return;
  const moving=t._gait||0,phase=elapsed*(t.animState==='run'?11:7);
- if(t.walkAction)return;
+ if(t.mixer&&t.actions)return;
  const swing=Math.sin(phase)*.48*moving;
  let animated=false;
  for(const b of t.bones||[]){
@@ -344,7 +352,18 @@ function makeTeacher(index){
   model.position.y-=scaledBox.min.y;
   for(const child of [...root.children]){root.remove(child);child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose()}
   root.add(model);actor.model=model;actor.modelLoaded=true;actor.modelBaseY=model.position.y;actor.bones=[];actor.boneRest=new Map();model.traverse(o=>{if(o.isBone){actor.bones.push(o);actor.boneRest.set(o,o.rotation.clone())}});actor.limbs=[];
-  if(gltf.animations?.length){actor.mixer=new THREE.AnimationMixer(model);const clips=gltf.animations;const preferred=clips.find(c=>/walk|run/i.test(c.name))||clips[0];actor.walkAction=actor.mixer.clipAction(preferred);actor.walkAction.reset();actor.walkAction.play();actor.walkAction.paused=!(actor._gait>0);actor.walkAction.timeScale=actor.animState==='run'?1.35:1}
+  if(gltf.animations?.length){
+   actor.mixer=new THREE.AnimationMixer(model);actor.actions={};
+   const clips=gltf.animations;
+   const findClip=re=>clips.find(c=>re.test(c.name));
+   const idle=findClip(/idle/i),walk=findClip(/walk/i),run=findClip(/run/i),attack=findClip(/attack|kill|tackle/i);
+   actor.actions.idle=idle?actor.mixer.clipAction(idle):null;
+   actor.actions.walk=walk?actor.mixer.clipAction(walk):null;
+   actor.actions.run=run?actor.mixer.clipAction(run):actor.actions.walk;
+   actor.actions.attack=attack?actor.mixer.clipAction(attack):actor.actions.run;
+   for(const action of new Set(Object.values(actor.actions).filter(Boolean))){action.setLoop(THREE.LoopRepeat,Infinity);action.clampWhenFinished=false;action.enabled=true}
+   actor.activeAction=null;teacherAnim(actor,actor.animState||'idle');
+  }
  },undefined,error=>console.error('FPE teacher model failed to load:',fpeTeacherModels[index],error));
  return actor;
 }
@@ -382,7 +401,7 @@ function steerActor(t,dt){
  }
  if(night&&distance<1.65&&elapsed-t.attack>1.1){t.attack=elapsed;if(chosen.kind==='player'){hp=Math.max(0,hp-18);document.querySelector('#status').textContent='A teacher caught you!';if(hp<=0&&!playerRespawnAt){playerRespawnAt=elapsed+2;document.querySelector('#status').textContent='You were caught — respawning...';document.exitPointerLock?.()}}else{const victim=chosen.survivor;if(victim&&!victim.respawnAt){victim.health=Math.max(0,victim.health-20);if(victim.health<=0){victim.respawnAt=elapsed+2;victim.root.visible=false;clearAgentSamples(victim);t.target=null}}}}
 }
-function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);let dx=side,dz=-f;if(dx||dz){const l=Math.hypot(dx,dz);dx/=l;dz/=l;const vx=dx*Math.cos(yaw)+dz*Math.sin(yaw),vz=-dx*Math.sin(yaw)+dz*Math.cos(yaw),speed=keys.ShiftLeft?8:5;moveCircle(player.pos,vx*speed*dt,vz*speed*dt,.42)}camera.position.set(player.pos.x,1.65,player.pos.z);camera.rotation.set(pitch,yaw,0);elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);if(elapsed-(update.lastChunkBuild||0)>=.08){update.lastChunkBuild=elapsed;updateChunks()}const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.root.position.y=FPE_NAV_MESH_Y;t.mixer?.update(dt);animateTeacherModel(t,dt);steerActor(t,dt)}for(const s of survivors){
+function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);let dx=side,dz=-f;if(dx||dz){const l=Math.hypot(dx,dz);dx/=l;dz/=l;const vx=dx*Math.cos(yaw)+dz*Math.sin(yaw),vz=-dx*Math.sin(yaw)+dz*Math.cos(yaw),speed=keys.ShiftLeft?8:5;moveCircle(player.pos,vx*speed*dt,vz*speed*dt,.42)}camera.position.set(player.pos.x,1.65,player.pos.z);camera.rotation.set(pitch,yaw,0);elapsed+=dt;if(playerRespawnAt&&elapsed>=playerRespawnAt)respawnPlayer();for(const s of survivors){if(s.respawnAt&&elapsed>=s.respawnAt)respawnSurvivor(s);s.root.visible=!s.respawnAt}phase=(phase+dt)%(150+480);if(elapsed-(update.lastChunkBuild||0)>=.08){update.lastChunkBuild=elapsed;updateChunks()}const night=phase>150;const soundtrack=night?'nightOst':'dayOst';if(update.activeSoundtrack!==soundtrack){update.activeSoundtrack=soundtrack;const active=document.getElementById(soundtrack),inactive=document.getElementById(night?'dayOst':'nightOst');if(inactive){inactive.pause();inactive.currentTime=0}if(active){active.volume=.65;active.play().catch(()=>{})}}scene.background.set(night?0x11182a:0x9eabbc);scene.fog.color.copy(scene.background);sun.intensity=night?.35:1.8;for(const t of actors){t.root.position.y=FPE_NAV_MESH_Y;steerActor(t,dt);t.mixer?.update(dt);animateTeacherModel(t,dt)}for(const s of survivors){
   if(s.respawnAt)continue;
   s.root.position.y=FPE_NAV_MESH_Y;
   const threat=survivorThreat(s);

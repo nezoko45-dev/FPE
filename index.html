@@ -375,7 +375,9 @@ function sampleBuildAround(x,z,y,records){
  const now=performance.now();
  if(now-sampleNetwork.lastBuild<SAMPLE_REFRESH_MS)return;
  sampleNetwork.lastBuild=now;
- const anchors=[[x,z],[...arguments[4]||[]]];
+ const anchors=[[x,z]];
+ const targetPoint=arguments[4];
+ if(Array.isArray(targetPoint))anchors.push(targetPoint);
  const points=[];
  if(anchors.length>1){
   const [ax,az]=anchors[0],[bx,bz]=anchors[1],vx=bx-ax,vz=bz-az,len=Math.hypot(vx,vz),steps=Math.ceil(len/SAMPLE_SPACING),px=len>0?-vz/len:0,pz=len>0?vx/len:0,offsets=[0,3.5,-3.5,1.75,-1.75];
@@ -487,7 +489,7 @@ function fpeSampleMove(root,target,speed,dt,radius){
 }
 function moveSurvivorDirectly(s,target,dt,speed=2.35){
  const root=s?.root;if(!root||!target)return false;
- const before=root.position.clone(),moved=fpeSampleMove(root,target,speed,dt,fpeObstacleRecords(),.4,(dx,dz)=>fpeMoveNpcOnFloor({root},dx,dz,.4));
+ const before=root.position.clone(),moved=fpeSampleMove(root,target,speed,dt,.4);
  root.position.y=FPE_NAV_MESH_Y;return moved;
 }
 
@@ -502,7 +504,7 @@ function steerActor(t,dt){
  if(state!==t.animState){t.animState=state;teacherAnim(t,state)}
  if(distance>.8){
   const beforeX=p.x,beforeZ=p.z,lockBefore=t.root.userData?._obstacleTangentLock;
-  fpeSampleMove(t.root,target,t.speed,dt,fpeObstacleRecords(),.52,(dx,dz)=>fpeMoveNpcOnFloor({root:t.root},dx,dz,.52));
+  fpeSampleMove(t.root,target,t.speed,dt,.52);
   const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);
   const probe=t._teacherStuckProbe||(t._teacherStuckProbe={x:p.x,z:p.z,still:0});
   if(moved<.012&&distance>1.8&&lockBefore){

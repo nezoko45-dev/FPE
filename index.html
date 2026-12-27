@@ -300,7 +300,7 @@ function findSafeNpcSpawn(preferredX,preferredZ,radius=.4,reserved=[]){
 
 
 function resetSurvivorSteering(s){if(!s?.root)return;s.root.userData._vectorNodeField=null;s.root.userData._vectorNodeNavigation=null;s.root.userData._npcMoveVelocity=null;s.fleeGoal=null}
-function survivorTarget(s){let best=null,bestD=Infinity;for(const p of pickups){if(!p?.parent)continue;const d=Math.hypot(p.position.x-s.root.position.x,p.position.z-s.root.position.z);if(d<bestD){best=p;bestD=d}}return best}
+function survivorTarget(s){let best=null,bestD=Infinity;for(const p of pickups){if(!p?.parent||!p.position||!Number.isFinite(p.position.x)||!Number.isFinite(p.position.z))continue;const d=Math.hypot(p.position.x-s.root.position.x,p.position.z-s.root.position.z);if(d<bestD){best=p;bestD=d}}return best}
 function survivorThreat(s){let best=null,bestD=Infinity;for(const actor of actors){if(!actor?.root||actor.root.userData?.stunnedUntil>elapsed)continue;const d=Math.hypot(actor.root.position.x-s.root.position.x,actor.root.position.z-s.root.position.z);if(d<12&&d<bestD){best={actor,distance:d};bestD=d}}return best}
 function survivorFleeGoal(s,threat){const dx=s.root.position.x-threat.actor.root.position.x,dz=s.root.position.z-threat.actor.root.position.z,len=Math.hypot(dx,dz)||1;for(let i=0;i<16;i++){const a=Math.atan2(dz,dx)+(i%2?1:-1)*Math.ceil(i/2)*Math.PI/8,x=s.root.position.x+Math.cos(a)*7,z=s.root.position.z+Math.sin(a)*7;if(!blocked(x,z,.45))return {x,z}}return {x:s.root.position.x+dx/len*3,z:s.root.position.z+dz/len*3}}
 function navClear(ax,az,bx,bz,r=.4){const steps=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.35));for(let i=1;i<steps;i++){const t=i/steps;if(blocked(ax+(bx-ax)*t,az+(bz-az)*t,r))return false}return true}
@@ -429,7 +429,10 @@ function update(dt){if(!started||dead)return;const f=(keys.KeyW?1:0)-(keys.KeyS?
    if(!destination){state='collect';speed=2.35;destination=s.root.position}
   }
   if(s._moveState!==state){s._moveState=state;resetSurvivorSteering(s)}
-  s.goal.copy(destination);
+  // Reject stale pickup/flee goals before copying; Vector3.copy cannot accept null.
+   if(!destination||!Number.isFinite(destination.x)||!Number.isFinite(destination.z))destination=s.root.position;
+   if(!s.goal?.isVector3)s.goal=new THREE.Vector3(s.root.position.x,FPE_NAV_MESH_Y,s.root.position.z);
+   s.goal.copy(destination);
   const beforeX=s.root.position.x,beforeZ=s.root.position.z;
   const moved=moveSurvivorDirectly(s,s.goal,dt,speed);
   const actual=Math.hypot(s.root.position.x-beforeX,s.root.position.z-beforeZ);

@@ -537,6 +537,7 @@ function npcEventRayGizmoUpdate(root,states){
  group.visible=npcEventRayGizmosEnabled;
 }
 function npcEventRayTarget(root,targetX,targetZ,radius=.42){
+ scene.updateMatrixWorld(true);
  const p=root?.position,ud=root?.userData||(root&&(root.userData={}));if(!p||!ud)return {x:targetX,z:targetZ,blocked:false};
  const dx=targetX-p.x,dz=targetZ-p.z,dist=Math.hypot(dx,dz);if(dist<.001)return {x:targetX,z:targetZ,blocked:false};
  const directYaw=Math.atan2(dx,dz);

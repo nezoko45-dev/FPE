@@ -523,8 +523,7 @@ const npcEventRayAngles=[-Math.PI/3,-Math.PI/6,0,Math.PI/6,Math.PI/3],npcEventRa
 let npcEventRayGizmosEnabled=false;
 const npcEventRayRoots=new Set();
 npcEventRayDispatcher.addEventListener('objectdetected',e=>{
- const ud=e.actor.userData||(e.actor.userData={});
- if(!ud._eventRayLock){const states=ud._eventRayStates||[],left=!!states[1]?.object,right=!!states[3]?.object;ud._eventRayLock={index:e.index,side:e.index<2?-1:e.index>2?1:(left&&!right?1:right&&!left?-1:(e.actor.id%2?1:-1))}}
+ const ud=e.actor.userData||(e.actor.userData={});ud._eventRayLastDetection={index:e.index,object:e.object};
 });
 npcEventRayDispatcher.addEventListener('objectcleared',e=>{
  const ud=e.actor.userData||(e.actor.userData={});if(ud._eventRayLock?.index===e.index)ud._eventRayLock=null;

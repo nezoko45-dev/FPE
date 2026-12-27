@@ -28,6 +28,57 @@ function gameYukaWaypoint(root,targetX,targetZ){const nav=gameYukaNav.mesh,p=roo
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x9eabbc);scene.fog=new THREE.Fog(0x9eabbc,45,115);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.1,130);camera.rotation.order='YXZ';
 const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=false;document.body.appendChild(renderer.domElement);
+
+const thermalVisionRaycaster=new THREE.Raycaster();
+const thermalVisionFrustum=new THREE.Frustum();
+const thermalVisionProjection=new THREE.Matrix4();
+const thermalVisionSensors=new WeakMap();
+function thermalVisionSensor(actor){
+ if(!actor)return null;
+ let sensor=thermalVisionSensors.get(actor);
+ if(!sensor){
+  const camera=new THREE.PerspectiveCamera(118,1,.12,42);
+  camera.name='AI infrared perspective sensor';
+  const material=new THREE.ShaderMaterial({
+   uniforms:{heat:{value:0.5}},
+   vertexShader:'varying vec3 vNormal; void main(){vNormal=normalize(normalMatrix*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+   fragmentShader:'uniform float heat; varying vec3 vNormal; void main(){vec3 cold=vec3(0.035,0.12,0.95);vec3 warm=vec3(1.0,0.78,0.06);vec3 hot=vec3(1.0,0.025,0.015);vec3 c=heat<0.5?mix(cold,warm,heat*2.0):mix(warm,hot,(heat-0.5)*2.0);float shade=0.82+0.18*abs(normalize(vNormal).y);gl_FragColor=vec4(c*shade,1.0);}'
+  });
+  sensor={camera,material};thermalVisionSensors.set(actor,sensor);
+  actor.userData||(actor.userData={});actor.userData.thermalVisionCamera=camera;actor.userData.thermalVisionShader=material;
+ }
+ const p=actor.position;
+ sensor.camera.position.set(p.x,p.y+1.35,p.z);
+ sensor.camera.rotation.order='YXZ';
+ sensor.camera.rotation.set(0,actor.rotation?.y||0,0);
+ sensor.camera.updateMatrixWorld(true);
+ sensor.camera.updateProjectionMatrix();
+ return sensor;
+}
+function thermalCanSee(actor,targetPosition,targetObject=null,heat='object'){
+ if(!actor?.position||!targetPosition)return false;
+ const sensor=thermalVisionSensor(actor),camera=sensor.camera;
+ const point=targetPosition.isVector3?targetPosition:new THREE.Vector3(targetPosition.x,targetPosition.y??1.1,targetPosition.z);
+ thermalVisionProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+ thermalVisionFrustum.setFromProjectionMatrix(thermalVisionProjection);
+ if(!thermalVisionFrustum.containsPoint(point))return false;
+ const origin=camera.position,delta=point.clone().sub(origin),distance=delta.length();
+ if(distance>.12){
+  thermalVisionRaycaster.set(origin,delta.normalize());
+  thermalVisionRaycaster.far=Math.max(.12,distance-.28);
+  const hits=thermalVisionRaycaster.intersectObjects(scene.children,true);
+  const blocked=hits.some(hit=>{
+   let node=hit.object;
+   while(node){if(node===actor)return false;if(targetObject&&node===targetObject)return false;node=node.parent}
+   return true;
+  });
+  if(blocked)return false;
+ }
+ sensor.material.uniforms.heat.value=heat==='target'?1:heat==='object'?.48:.12;
+ actor.userData.thermalHeatClass=heat==='target'?'red':heat==='object'?'yellow':'blue';
+ return true;
+}
+
 scene.add(new THREE.HemisphereLight(0xeaf3ff,0x655748,2));const sun=new THREE.DirectionalLight(0xffffff,1.8);sun.position.set(20,35,10);scene.add(sun);
 const mats={floor:new THREE.MeshLambertMaterial({color:0xbebbb1}),wall:new THREE.MeshLambertMaterial({color:0xd8d2c6}),trim:new THREE.MeshLambertMaterial({color:0x665c5b}),desk:new THREE.MeshLambertMaterial({color:0x79543b}),paper:new THREE.MeshLambertMaterial({color:0xf8efc9}),dark:new THREE.MeshLambertMaterial({color:0x292329}),cream:new THREE.MeshLambertMaterial({color:0xe9ded0})};
 const obstacles=[];const navObstacleMeshes=[];const fpeWalkableFloorMeshes=[];const actors=[];const pickups=[];const keys={};let started=false,dead=false,hp=100,papers=0,elapsed=0,lastHit=-10,phase=0,yaw=0,pitch=0,playerRespawnAt=0;
@@ -275,7 +326,7 @@ function survivorThreat(s){
  let best=null,dist=13;
  for(const t of actors){
   const d=Math.hypot(t.root.position.x-s.root.position.x,t.root.position.z-s.root.position.z);
-  if(d<dist){dist=d;best=t}
+  if(d<dist&&thermalCanSee(s.root,t.root.position,t.root,'target')){dist=d;best=t}
  }
  return best?{actor:best,distance:dist}:null;
 }
@@ -480,7 +531,7 @@ function moveSurvivorDirectly(s,target,dt,speed=2.35){
 }
 
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);const yukaVehicle=new YUKA.Vehicle();yukaVehicle.maxSpeed=2.35;yukaVehicle.maxForce=10;yukaVehicle.mass=1;yukaVehicle.position.set(g.position.x,0,g.position.z);const yukaGoal=new YUKA.Vector3(g.position.x,0,g.position.z);const yukaArrive=new YUKA.ArriveBehavior(yukaGoal,2,.35);yukaArrive.weight=1;yukaVehicle.steering.add(yukaArrive);const yukaAvoid=new YUKA.ObstacleAvoidanceBehavior(fpeYukaObstacleEntities);yukaAvoid.weight=3.2;yukaAvoid.dBoxMinLength=3.5;yukaVehicle.steering.add(yukaAvoid);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),yukaVehicle,yukaGoal,yukaArrive,yukaAvoid,next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
-function targetFor(t){const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.survivor&&!q.survivor.respawnAt&&q.survivor.health>0));if(valid(t.target))return t.target;const survivor=survivors.find(s=>!s.respawnAt&&s.health>0);const first= !dead&&hp>0?{kind:'player',root:player,pos:player.pos}:survivor?{kind:'survivor',root:survivor.root,pos:survivor.root.position,survivor}:null;t.target=first;return first||{kind:'player',root:player,pos:player.pos};}
+function targetFor(t){const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.survivor&&!q.survivor.respawnAt&&q.survivor.health>0))&&thermalCanSee(t.root,q.pos,q.root,'target');if(valid(t.target))return t.target;const survivor=survivors.find(s=>!s.respawnAt&&s.health>0);const first= !dead&&hp>0?{kind:'player',root:player,pos:player.pos}:survivor?{kind:'survivor',root:survivor.root,pos:survivor.root.position,survivor}:null;t.target=first;return first||{kind:'player',root:player,pos:player.pos};}
 function clearAgentSamples(a){}
 function respawnPlayer(){const spawn=findSafeNpcSpawn(0,22,.42,survivors.map(s=>s.root.position));player.pos.copy(spawn);hp=100;playerRespawnAt=0;lastHit=elapsed;document.querySelector('#status').textContent='You are back in the school!';document.querySelector('#hp').textContent='100';yaw=0;pitch=0}
 function respawnSurvivor(s){const reserved=[player.pos,...survivors.filter(v=>v!==s&&!v.respawnAt).map(v=>v.root.position),...actors.map(t=>t.root.position)];const spawn=findSafeNpcSpawn((Math.random()-.5)*30,30+Math.random()*24,.4,reserved);s.root.position.copy(spawn);s.health=40;s.respawnAt=0;s.respawnCount++;s.navVisited.clear();s.targetPickup=null;s.fleeUntil=0;s.fleeThreat=null;s._moveState=null;resetSurvivorSteering(s);clearAgentSamples(s);s.walk=0;for(const limb of [...s.arms,...s.legs])limb.rotation.set(0,0,0)}

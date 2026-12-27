@@ -34,6 +34,15 @@ const mats={floor:new THREE.MeshLambertMaterial({color:0xbebbb1}),wall:new THREE
 const obstacles=[];const navObstacleMeshes=[];const actors=[];const pickups=[];const keys={};let started=false,dead=false,hp=100,papers=0,elapsed=0,lastHit=-10,phase=0,yaw=0,pitch=0,playerRespawnAt=0;
 const player={pos:new THREE.Vector3(0,0,22),radius:.42};
 
+const FPE_NAV_MESH_Y=0;
+const fpeYukaObstacleEntities=[];
+function fpePlacementHash(x,z,seed=0){let h=(Math.imul(x|0,374761393)^Math.imul(z|0,668265263)^Math.imul(seed|0,1442695041))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295}
+function blocked(x,z,radius=.4){for(const b of obstacles)if(x>b.minX-radius&&x<b.maxX+radius&&z>b.minZ-radius&&z<b.maxZ+radius)return true;return false}
+function addPickup(x,z){const mesh=new THREE.Mesh(new THREE.BoxGeometry(.32,.045,.24),mats.paper);mesh.position.set(x,.12,z);mesh.rotation.y=(fpePlacementHash(Math.round(x*10),Math.round(z*10))*Math.PI);mesh.userData.isPickup=true;scene.add(mesh);pickups.push(mesh);return mesh}
+function fpeMoveNpcOnFloor(actor,dx,dz,radius=.4){const root=actor?.root||actor,p=root?.position;if(!p)return false;const r=Math.max(.1,radius||.4),beforeX=p.x,beforeZ=p.z;const clear=(x,z)=>!blocked(x,z,r);if(clear(p.x+dx,p.z))p.x+=dx;if(clear(p.x,p.z+dz))p.z+=dz;return Math.hypot(p.x-beforeX,p.z-beforeZ)>.0001}
+function moveCircle(position,dx,dz,radius=.42){const r=Math.max(.1,radius);if(!blocked(position.x+dx,position.z,r))position.x+=dx;if(!blocked(position.x,position.z+dz,r))position.z+=dz}
+
+
 function solid(x,y,z,w,h,d,material=mats.wall){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);mesh.userData.navObstacle=true;mesh.userData.recastObstacle=true;navObstacleMeshes.push(mesh);scene.add(mesh);const box={minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2};obstacles.push(box);return mesh}
 const CHUNK=24,chunkRecords=new Map(),chunkQueue=[];let lastChunkCenter='';
 function addChunk(cx,cz){
@@ -53,6 +62,19 @@ function addChunk(cx,cz){
   const pz=z0+(fpePlacementHash(cx*13-attempt,cz*29+attempt,seed+7)*14-7);
   if(blocked(px,pz,.48))continue;
   const pickup=addPickup(px,pz);pickup.userData.chunkKey=key;record.pickups.push(pickup);made++;
+ }
+}
+
+
+function updateChunks(){
+ const cx=Math.floor(player.pos.x/CHUNK),cz=Math.floor(player.pos.z/CHUNK);
+ for(let z=cz-1;z<=cz+1;z++)for(let x=cx-1;x<=cx+1;x++)addChunk(x,z);
+ for(const [key,rec] of [...chunkRecords]){
+  if(Math.abs(rec.cx-cx)<=2&&Math.abs(rec.cz-cz)<=2)continue;
+  for(const mesh of rec.meshes){scene.remove(mesh);const i=navObstacleMeshes.indexOf(mesh);if(i>=0)navObstacleMeshes.splice(i,1);mesh.geometry?.dispose()}
+  for(const b of rec.bounds){const i=obstacles.indexOf(b);if(i>=0)obstacles.splice(i,1)}
+  for(const p of rec.pickups){scene.remove(p);const i=pickups.indexOf(p);if(i>=0)pickups.splice(i,1)}
+  chunkRecords.delete(key);
  }
 }
 
@@ -278,9 +300,28 @@ function findSafeNpcSpawn(preferredX,preferredZ,radius=.4,reserved=[]){
  return new THREE.Vector3(preferredX,FPE_NAV_MESH_Y,preferredZ);
 }
 
+
+function resetSurvivorSteering(s){if(!s?.root)return;s.root.userData._vectorNodeField=null;s.root.userData._vectorNodeNavigation=null;s.root.userData._npcMoveVelocity=null;s.fleeGoal=null}
+function survivorTarget(s){let best=null,bestD=Infinity;for(const p of pickups){if(!p?.parent)continue;const d=Math.hypot(p.position.x-s.root.position.x,p.position.z-s.root.position.z);if(d<bestD){best=p;bestD=d}}return best}
+function survivorThreat(s){let best=null,bestD=Infinity;for(const actor of actors){if(!actor?.root||actor.root.userData?.stunnedUntil>elapsed)continue;const d=Math.hypot(actor.root.position.x-s.root.position.x,actor.root.position.z-s.root.position.z);if(d<12&&d<bestD){best={actor,distance:d};bestD=d}}return best}
+function survivorFleeGoal(s,threat){const dx=s.root.position.x-threat.actor.root.position.x,dz=s.root.position.z-threat.actor.root.position.z,len=Math.hypot(dx,dz)||1;for(let i=0;i<16;i++){const a=Math.atan2(dz,dx)+(i%2?1:-1)*Math.ceil(i/2)*Math.PI/8,x=s.root.position.x+Math.cos(a)*7,z=s.root.position.z+Math.sin(a)*7;if(!blocked(x,z,.45))return {x,z}}return {x:s.root.position.x+dx/len*3,z:s.root.position.z+dz/len*3}}
+function navClear(ax,az,bx,bz,r=.4){const steps=Math.max(2,Math.ceil(Math.hypot(bx-ax,bz-az)/.35));for(let i=1;i<steps;i++){const t=i/steps;if(blocked(ax+(bx-ax)*t,az+(bz-az)*t,r))return false}return true}
+function collectSurvivorPickup(p,s){if(!p||!p.parent)return false;scene.remove(p);const i=pickups.indexOf(p);if(i>=0)pickups.splice(i,1);const key=p.userData?.chunkKey,rec=key?chunkRecords.get(key):null;if(rec){const j=rec.pickups.indexOf(p);if(j>=0)rec.pickups.splice(j,1)}s.papers=(s.papers||0)+1;return true}
+function teacherAnim(t,state){t.animState=state;const gait=state==='walk'||state==='run'?1:0;for(let i=0;i<(t.limbs||[]).length;i++)t.limbs[i].rotation.x=Math.sin(elapsed*8+i*Math.PI)*.28*gait}
+function makeTeacher(index){
+ const root=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xd9b39a}),cloth=new THREE.MeshLambertMaterial({color:[0x5b2632,0x293b62,0x4b3d28][index%3]}),dark=new THREE.MeshLambertMaterial({color:0x24202a});
+ const body=new THREE.Mesh(new THREE.BoxGeometry(.62,1.05,.34),cloth);body.position.y=1.05;root.add(body);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.25,10,8),skin);head.position.y=1.78;root.add(head);
+ const limbs=[];for(const side of [-1,1]){const arm=new THREE.Mesh(new THREE.BoxGeometry(.16,.72,.17),skin);arm.position.set(side*.42,1.12,0);root.add(arm);limbs.push(arm);const leg=new THREE.Mesh(new THREE.BoxGeometry(.2,.72,.22),dark);leg.position.set(side*.17,.38,0);root.add(leg);limbs.push(leg)}
+ const home=new THREE.Vector3([-36,36,0][index],0,-35),spawn=findSafeNpcSpawn(home.x,home.z,.52,actors.map(a=>a.root.position));root.position.copy(spawn);scene.add(root);
+ return {root,home,speed:2.05,attack:-10,target:null,animState:'idle',limbs,kind:'teacher'};
+}
+function initTeachers(){if(actors.length)return;for(let i=0;i<3;i++)actors.push(makeTeacher(i))}
+
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);const yukaVehicle=new YUKA.Vehicle();yukaVehicle.maxSpeed=2.35;yukaVehicle.maxForce=10;yukaVehicle.mass=1;yukaVehicle.position.set(g.position.x,0,g.position.z);const yukaGoal=new YUKA.Vector3(g.position.x,0,g.position.z);const yukaArrive=new YUKA.ArriveBehavior(yukaGoal,2,.35);yukaArrive.weight=1;yukaVehicle.steering.add(yukaArrive);const yukaAvoid=new YUKA.ObstacleAvoidanceBehavior(fpeYukaObstacleEntities);yukaAvoid.weight=3.2;yukaAvoid.dBoxMinLength=3.5;yukaVehicle.steering.add(yukaAvoid);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),yukaVehicle,yukaGoal,yukaArrive,yukaAvoid,next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
 function targetFor(t){const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.survivor&&!q.survivor.respawnAt&&q.survivor.health>0));if(valid(t.target))return t.target;const survivor=survivors.find(s=>!s.respawnAt&&s.health>0);const first= !dead&&hp>0?{kind:'player',root:player,pos:player.pos}:survivor?{kind:'survivor',root:survivor.root,pos:survivor.root.position,survivor}:null;t.target=first;return first||{kind:'player',root:player,pos:player.pos};}
-function clearAgentSamples(a){}
+function clearAgentSamples(a){const root=a?.root||a;if(!root?.userData)return;root.userData._vectorNodeField=null;root.userData._vectorNodeNavigation=null;root.userData._bodyFrustumSteer=null;const line=root.userData._continuousGroundTrailLine;if(line){scene.remove(line);line.geometry?.dispose();line.material?.dispose()}delete root.userData._continuousGroundTrailLine;delete root.userData._continuousGroundTrail}
+
 function respawnPlayer(){const spawn=findSafeNpcSpawn(0,22,.42,survivors.map(s=>s.root.position));player.pos.copy(spawn);hp=100;playerRespawnAt=0;lastHit=elapsed;document.querySelector('#status').textContent='You are back in the school!';document.querySelector('#hp').textContent='100';yaw=0;pitch=0}
 function respawnSurvivor(s){const reserved=[player.pos,...survivors.filter(v=>v!==s&&!v.respawnAt).map(v=>v.root.position),...actors.map(t=>t.root.position)];const spawn=findSafeNpcSpawn((Math.random()-.5)*30,30+Math.random()*24,.4,reserved);s.root.position.copy(spawn);s.health=40;s.respawnAt=0;s.respawnCount++;s.navVisited.clear();s.targetPickup=null;s.fleeUntil=0;s.fleeThreat=null;s._moveState=null;resetSurvivorSteering(s);clearAgentSamples(s);s.walk=0;for(const limb of [...s.arms,...s.legs])limb.rotation.set(0,0,0)}
 function steerActor(t,dt){
@@ -366,7 +407,8 @@ renderer.domElement.addEventListener('click',()=>{if(started&&!dead&&document.po
 addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat)setFOVDebug(!window.__fovShow);if(e.code==='KeyE'&&started&&!dead){for(const t of actors)if(t.root.position.distanceTo(player.pos)<3){t.root.position.add(new THREE.Vector3((t.root.position.x-player.pos.x)*.7,0,(t.root.position.z-player.pos.z)*.7));t.attack=elapsed+2}}if(e.code==='Enter'&&dead){document.querySelector('#overlay').style.display='grid';document.querySelector('#panel').querySelector('h2').textContent='TRY AGAIN';}});
 addEventListener('keyup',e=>{keys[e.code]=false});addEventListener('blur',()=>{for(const k in keys)keys[k]=false});addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-const clock=new THREE.Clock();let lastFrame=performance.now();function loop(now=performance.now()){requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((now-lastFrame)/1000,.05);lastFrame=now;update(dt);renderer.render(scene,camera)}loop();
+const clock=new THREE.Clock();let lastFrame=performance.now();initTeachers();updateChunks();
+function loop(now=performance.now()){requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((now-lastFrame)/1000,.05);lastFrame=now;update(dt);renderer.render(scene,camera)}loop();
 
 function npcDistributedBodyFrustumSteer(root,targetX,targetZ,radius,hits){
  const p=root?.position,ud=root?.userData||(root&&(root.userData={}));

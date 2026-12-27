@@ -240,11 +240,6 @@ function setFOVDebug(show){
  if(show)drawSampleBridgeDebug();
 }
 
-function setFOVDebug(show){
- window.__fovShow=!!show;
- if(sampleBridgeDebugGroup)sampleBridgeDebugGroup.visible=!!show;
- if(show)drawSampleBridgeDebug();
-}
 
 function fpeObstacleRecords(){return obstacles.map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o}))}
 function fpeSampleMove(root,target,speed,dt,radius){

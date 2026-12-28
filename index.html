@@ -204,8 +204,20 @@ function vectorNodeBuildField(actor,target,records,radius){
    let lock=locks?.get(blocker.identity);
    if(!lock){const firstRoute=vectorNodeChooseSide(q,target,blocker,radius);lock={side:firstRoute?.side??(blocker.side>=0?-1:1),x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz};locks?.set(blocker.identity,lock)}
    const route=vectorNodeBuildRoute(q,target,blocker,radius,lock.side);
-   if(route){const wx=route.nodes[0].x-q.x,wz=route.nodes[0].z-q.z,wl=Math.hypot(wx,wz)||1;vx=wx/wl;vz=wz/wl}
-   else{
+   if(route){
+    const entry=route.nodes[0],exit=route.nodes[1];
+    const qAlong=(q.x-blocker.x)*blocker.fx+(q.z-blocker.z)*blocker.fz;
+    const entryAlong=(entry.x-blocker.x)*blocker.fx+(entry.z-blocker.z)*blocker.fz;
+    const exitAlong=(exit.x-blocker.x)*blocker.fx+(exit.z-blocker.z)*blocker.fz;
+    const low=Math.min(entryAlong,exitAlong),high=Math.max(entryAlong,exitAlong);
+    if(qAlong<low-.12){
+     const wx=entry.x-q.x,wz=entry.z-q.z,wl=Math.hypot(wx,wz)||1;vx=wx/wl;vz=wz/wl;
+    }else if(qAlong<=high+.12){
+     vx=blocker.fx;vz=blocker.fz;
+    }else{
+     const wx=target.x-q.x,wz=target.z-q.z,wl=Math.hypot(wx,wz)||1;vx=wx/wl;vz=wz/wl;
+    }
+   }else{
     const side=lock.side;
     vx=fx*.35+lx*side*.94;vz=fz*.35+lz*side*.94;
     const vl=Math.hypot(vx,vz)||1;vx/=vl;vz/=vl;

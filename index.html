@@ -125,26 +125,20 @@ function vectorNodeFindBlocker(p,target,records,radius){
  return best;
 }
 function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
- const shapes=obstacle.shapes,clearance=Math.max(.7,radius+.5),padding=Math.max(.1,radius*.35);
- const {fx,fz,lx,lz}=obstacle;
- const cx=obstacle.x,cz=obstacle.z;
- const halfForward=obstacle.halfForward,halfSide=obstacle.halfSide;
- const candidates=[];
+ const shapes=obstacle.shapes,clearance=Math.max(.7,radius+.5),padding=Math.max(.1,radius*.35),{fx,fz,lx,lz}=obstacle,cx=obstacle.x,cz=obstacle.z,halfForward=obstacle.halfForward,halfSide=obstacle.halfSide,candidates=[];
  for(const side of [-1,1]){
-  const before=Math.max(.25,obstacle.along-halfForward-clearance*.55);
-  const after=obstacle.along+halfForward+clearance*.55;
-  const lateral=halfSide+clearance;
-  const start=new THREE.Vector3(p.x+fx*before,p.y,p.z+fz*before);
-  const middle=new THREE.Vector3(cx+lx*side*lateral,p.y,cz+lz*side*lateral);
-  const finish=new THREE.Vector3(p.x+fx*after,p.y,p.z+fz*after);
+  const before=Math.max(.25,obstacle.along-halfForward-clearance*.55),after=obstacle.along+halfForward+clearance*.55,lateral=halfSide+clearance;
+  const start=new THREE.Vector3(p.x+fx*before,p.y,p.z+fz*before),middle=new THREE.Vector3(cx+lx*side*lateral,p.y,cz+lz*side*lateral),finish=new THREE.Vector3(p.x+fx*after,p.y,p.z+fz*after);
   if(vectorNodePointBlocked(start.x,start.z,shapes,padding)||vectorNodePointBlocked(middle.x,middle.z,shapes,padding)||vectorNodePointBlocked(finish.x,finish.z,shapes,padding))continue;
   if(vectorNodePathBlocked(p,start,shapes,padding)||vectorNodePathBlocked(start,middle,shapes,padding)||vectorNodePathBlocked(middle,finish,shapes,padding)||vectorNodePathBlocked(finish,target,shapes,padding))continue;
   const total=Math.hypot(start.x-p.x,start.z-p.z)+Math.hypot(middle.x-start.x,middle.z-start.z)+Math.hypot(finish.x-middle.x,finish.z-middle.z)+Math.hypot(target.x-finish.x,target.z-finish.z);
   candidates.push({nodes:[start,middle,finish],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
  }
- if(preferredSide===-1||preferredSide===1){const locked=candidates.filter(c=>c.side===preferredSide);if(!locked.length)return null;return locked.sort((a,b)=>a.total-b.total)[0]}
- candidates.sort((a,b)=>a.total-b.total);return candidates[0]||null;
+ const allowed=preferredSide===-1||preferredSide===1?candidates.filter(c=>c.side===preferredSide):candidates;
+ allowed.sort((a,b)=>a.total-b.total);return allowed[0]||null;
 }
+function vectorNodeChooseSide(p,target,blocker,radius){return vectorNodeBuildRoute(p,target,blocker,radius,null)}
+
 function vectorNodeChooseSide(p,target,blocker,radius){
  const negative=vectorNodeBuildRoute(p,target,blocker,radius,-1),positive=vectorNodeBuildRoute(p,target,blocker,radius,1);
  if(negative&&positive)return negative.total<=positive.total?negative:positive;
@@ -271,11 +265,7 @@ function vector3SampleNavMeshFloorPoint(x,z,actor,floors){
 
 function vector3SampleNavMeshBuild(actor,target,records,radius){
  const p=actor.position,shapes=vectorNodeShapes(records),blocker=vectorNodeFindBlocker(p,target,records,radius),nodes=[];
- if(blocker){
-  const lock=actor.userData?._vectorNodeSideLocks?.get(blocker.identity);
-  const route=vectorNodeBuildRoute(p,target,blocker,radius,lock?.side);
-  if(route)for(let i=0;i<3;i++){const point=route.nodes[i],position=point.clone(),next=route.nodes[Math.min(2,i+1)];nodes.push({position,x:position.x,y:position.y,z:position.z,kind:['start','middle','finish'][i],dx:next.x-position.x,dz:next.z-position.z})}
- }
+ if(blocker){const lock=actor.userData?._vectorNodeSideLocks?.get(blocker.identity),route=vectorNodeBuildRoute(p,target,blocker,radius,lock?.side);if(route)for(let i=0;i<3;i++){const point=route.nodes[i],position=point.clone(),next=route.nodes[Math.min(2,i+1)];nodes.push({position,x:position.x,y:position.y,z:position.z,kind:['start','middle','finish'][i],dx:next.x-position.x,dz:next.z-position.z})}}
  return {nodes,minX:p.x-8,maxX:p.x+8,minZ:p.z-8,maxZ:p.z+8,targetX:target.x,targetZ:target.z,builtAt:performance.now(),obstacleCount:(records||[]).length,shapes,radius,navigationType:'three-point-local-detour'};
 }
 
@@ -346,17 +336,10 @@ function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveS
  const directX=tx/targetDistance,directZ=tz/targetDistance,directBlocked=vectorNodePathBlocked(p,target,field.shapes,r*.95);
  let steerX=directX,steerZ=directZ,activeNodes=0,pathLength=0,nextNode=null,route=[];
  if(directBlocked){
-  const blocker=vectorNodeFindBlocker(p,target,records,r);
-  const lock=blocker?ud._vectorNodeSideLocks?.get(blocker.identity):null;
+  const blocker=vectorNodeFindBlocker(p,target,records,r),lock=blocker?ud._vectorNodeSideLocks?.get(blocker.identity):null;
   let route=blocker?vectorNodeBuildRoute(p,target,blocker,r,lock?.side):null;
   if(!route&&blocker){route=vectorNodeChooseSide(p,target,blocker,r);if(route){const locks=ud._vectorNodeSideLocks||(ud._vectorNodeSideLocks=new Map());locks.set(blocker.identity,{side:route.side,x:blocker.x,z:blocker.z,hx:blocker.hx,hz:blocker.hz})}}
-  if(route){
-   const nodes=route.nodes;let index=0;
-   while(index<2&&Math.hypot(nodes[index].x-p.x,nodes[index].z-p.z)<.55)index++;
-   nextNode=nodes[index];activeNodes=3;pathLength=3;
-   const dx=nextNode.x-p.x,dz=nextNode.z-p.z,len=Math.hypot(dx,dz)||1;steerX=dx/len;steerZ=dz/len;
-   field.nodes=nodes.map((point,i)=>({position:point.clone(),x:point.x,y:point.y,z:point.z,kind:['start','middle','finish'][i],dx:(nodes[Math.min(2,i+1)].x-point.x),dz:(nodes[Math.min(2,i+1)].z-point.z)}));
-  }else{nextNode=null;activeNodes=0;pathLength=0}
+  if(route){const nodes=route.nodes;let index=0;while(index<2&&Math.hypot(nodes[index].x-p.x,nodes[index].z-p.z)<.55)index++;nextNode=nodes[index];activeNodes=3;pathLength=3;const dx=nextNode.x-p.x,dz=nextNode.z-p.z,len=Math.hypot(dx,dz)||1;steerX=dx/len;steerZ=dz/len;field.nodes=nodes.map((point,i)=>({position:point.clone(),x:point.x,y:point.y,z:point.z,kind:['start','middle','finish'][i],dx:nodes[Math.min(2,i+1)].x-point.x,dz:nodes[Math.min(2,i+1)].z-point.z}))}
  }
 
  const waypointDistance=nextNode?Math.hypot(nextNode.x-p.x,nextNode.z-p.z):targetDistance;

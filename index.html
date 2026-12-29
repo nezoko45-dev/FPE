@@ -125,18 +125,18 @@ function vectorNodeFindBlocker(p,target,records,radius){
  return best;
 }
 function vectorNodeBuildRoute(p,target,obstacle,radius,preferredSide=null){
- const shapes=obstacle.shapes,clearance=Math.max(.7,radius+.5),padding=Math.max(.1,radius*.35),{fx,fz,lx,lz}=obstacle,cx=obstacle.x,cz=obstacle.z,halfForward=obstacle.halfForward,halfSide=obstacle.halfSide,candidates=[];
- for(const side of [-1,1]){
-  const before=Math.max(.25,obstacle.along-halfForward-clearance*.55),after=obstacle.along+halfForward+clearance*.55,lateral=halfSide+clearance;
-  const start=new THREE.Vector3(p.x+fx*before,p.y,p.z+fz*before),middle=new THREE.Vector3(cx+lx*side*lateral,p.y,cz+lz*side*lateral),finish=new THREE.Vector3(p.x+fx*after,p.y,p.z+fz*after);
-  if(vectorNodePointBlocked(start.x,start.z,shapes,padding)||vectorNodePointBlocked(middle.x,middle.z,shapes,padding)||vectorNodePointBlocked(finish.x,finish.z,shapes,padding))continue;
-  if(vectorNodePathBlocked(p,start,shapes,padding)||vectorNodePathBlocked(start,middle,shapes,padding)||vectorNodePathBlocked(middle,finish,shapes,padding)||vectorNodePathBlocked(finish,target,shapes,padding))continue;
-  const total=Math.hypot(start.x-p.x,start.z-p.z)+Math.hypot(middle.x-start.x,middle.z-start.z)+Math.hypot(finish.x-middle.x,finish.z-middle.z)+Math.hypot(target.x-finish.x,target.z-finish.z);
-  candidates.push({nodes:[start,middle,finish],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
+  const shapes=obstacle.shapes,clearance=Math.max(.7,radius+.5),padding=Math.max(.1,radius*.35),{fx,fz,lx,lz}=obstacle,cx=obstacle.x,cz=obstacle.z,halfForward=obstacle.halfForward,halfSide=obstacle.halfSide,candidates=[];
+  for(const side of [-1,1]){
+   const entry=-halfForward-clearance*.55,exit=halfForward+clearance*.55,lateral=halfSide+clearance;
+   const start=new THREE.Vector3(cx+fx*entry+lx*side*lateral,p.y,cz+fz*entry+lz*side*lateral),finish=new THREE.Vector3(cx+fx*exit+lx*side*lateral,p.y,cz+fz*exit+lz*side*lateral),middle=new THREE.Vector3(cx+lx*side*lateral,p.y,cz+lz*side*lateral);
+   if(vectorNodePointBlocked(start.x,start.z,shapes,padding)||vectorNodePointBlocked(middle.x,middle.z,shapes,padding)||vectorNodePointBlocked(finish.x,finish.z,shapes,padding))continue;
+   if(vectorNodePathBlocked(p,start,shapes,padding)||vectorNodePathBlocked(start,middle,shapes,padding)||vectorNodePathBlocked(middle,finish,shapes,padding)||vectorNodePathBlocked(finish,target,shapes,padding))continue;
+   const total=Math.hypot(start.x-p.x,start.z-p.z)+Math.hypot(middle.x-start.x,middle.z-start.z)+Math.hypot(finish.x-middle.x,finish.z-middle.z)+Math.hypot(target.x-finish.x,target.z-finish.z);
+   candidates.push({nodes:[start,middle,finish],side,total,clearance,center:{x:cx,z:cz},fx,fz,halfForward});
+  }
+  const allowed=preferredSide===-1||preferredSide===1?candidates.filter(c=>c.side===preferredSide):candidates;
+  allowed.sort((a,b)=>a.total-b.total);return allowed[0]||null;
  }
- const allowed=preferredSide===-1||preferredSide===1?candidates.filter(c=>c.side===preferredSide):candidates;
- allowed.sort((a,b)=>a.total-b.total);return allowed[0]||null;
-}
 function vectorNodeChooseSide(p,target,blocker,radius){
  const negative=vectorNodeBuildRoute(p,target,blocker,radius,-1),positive=vectorNodeBuildRoute(p,target,blocker,radius,1);
  if(negative&&positive)return negative.total<=positive.total?negative:positive;

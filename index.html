@@ -143,12 +143,6 @@ function vectorNodeChooseSide(p,target,blocker,radius){
  return negative||positive||null;
 }
 
-function vectorNodeChooseSide(p,target,blocker,radius){
- const negative=vectorNodeBuildRoute(p,target,blocker,radius,-1);
- const positive=vectorNodeBuildRoute(p,target,blocker,radius,1);
- if(negative&&positive)return negative.total<=positive.total?negative:positive;
- return negative||positive||null;
-}
 function vectorNodeUpdateSideLocks(actor,p,target,records,radius){
  const ud=actor.userData||(actor.userData={}),locks=ud._vectorNodeSideLocks||(ud._vectorNodeSideLocks=new Map());
  for(const [id,l] of locks){const dx=Math.max(0,Math.abs(p.x-l.x)-l.hx),dz=Math.max(0,Math.abs(p.z-l.z)-l.hz);if(Math.hypot(dx,dz)>=8)locks.delete(id)}

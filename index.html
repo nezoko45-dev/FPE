@@ -594,10 +594,20 @@ function drawSampleBridgeDebug(){
  // Discover the actual scene objects carrying sensor data. The old registry
  // can exist but be empty, or contain wrappers rather than the moving root.
  const found=new Set(),actors=[];
- const addActor=a=>{if(a&&a.position&&a.userData?._vectorNodeFovPlane&&!found.has(a)){found.add(a);actors.push(a)}};
+ const addActor=a=>{
+  if(!a)return;
+  const root=a.root||a.group||a;
+  if(root?.position&&root.userData?._vectorNodeFovPlane&&!found.has(root)){
+   found.add(root);actors.push(root);
+  }
+ };
  const registry=Array.isArray(window.__vectorNodeActors)?window.__vectorNodeActors:[];
  for(const a of registry)addActor(a);
  if(Array.isArray(window.__sampleNavActors))for(const a of window.__sampleNavActors)addActor(a);
+ // FPE keeps its active teachers and survivors in these live arrays. Register
+ // their actual moving roots explicitly instead of relying only on scene scan.
+ if(Array.isArray(actors))for(const t of actors)addActor(t?.root||t?.group||t);
+ if(Array.isArray(survivors))for(const survivor of survivors)addActor(survivor?.root||survivor?.group||survivor);
  scene.traverse(o=>addActor(o));
  for(const actor of actors){
   const info=actor.userData._vectorNodeFovPlane,p=actor.position;

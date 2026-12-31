@@ -8,6 +8,9 @@
 <div id="overlay"><div id="panel"><h1>FUNDAMENTAL PAPER EDUCATION</h1><h2>THE NEW SCHOOL</h2><p>A fresh, fixed-layout school. No endless room generation, local 3D Vector3 sample navigation, and no heavy debug systems.</p><p>Explore the school freely and collect papers. No missions or objectives.</p><button id="start">ENTER SCHOOL</button><p>WASD · Mouse · Shift · E</p></div></div>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"}}</script>
 <script type="module">
+import * as THREE from 'three';
+import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
  const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;

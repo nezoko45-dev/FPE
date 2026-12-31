@@ -13,7 +13,7 @@ import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- const soundNow=performance.now();
+ const objectSoundClock=performance.now();
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
  const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;
  // Target attraction remains continuous; only world objects emit timed radial sound pulses.
@@ -27,11 +27,11 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
   const emitterKey=[shape.x,shape.z,shape.hx,shape.hz].map(v=>Number(v).toFixed(2)).join(':');
   const emitters=window.__radialObjectSoundEmitters||(window.__radialObjectSoundEmitters=new Map());
   let emitter=emitters.get(emitterKey);
-  if(!emitter||soundNow-emitter.lastEmitAt>=1750){
-   emitter={lastEmitAt:soundNow};
+  if(!emitter||objectSoundClock-emitter.lastEmitAt>=1750){
+   emitter={lastEmitAt:objectSoundClock};
    emitters.set(emitterKey,emitter);
   }
-  const pulseAge=soundNow-emitter.lastEmitAt;
+  const pulseAge=objectSoundClock-emitter.lastEmitAt;
   if(clearance>=range||pulseAge>=1750)continue;
   const strength=Math.pow(1-clearance/range,2)*(1-pulseAge/1750);
   const nx=ax/gap,nz=az/gap;

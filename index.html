@@ -1,3 +1,9 @@
+function wallTangentRepulsionField(actor,p,target,records,radius,shapesOverride){
+ const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz)||1,gx=dx/d,gz=dz/d,shapes=shapesOverride||vectorNodeShapes(records||[]),ud=actor.userData||(actor.userData={});
+ let tx=0,tz=0,total=0,nearest=null,nearestClearance=Infinity;const body=Math.max(.15,Number(radius)||.4),range=7.5;
+ for(const shape of shapes){const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx)),qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));let nx=p.x-qx,nz=p.z-qz,gap=Math.hypot(nx,nz);if(gap<.0001){nx=p.x-shape.x;nz=p.z-shape.z;gap=Math.hypot(nx,nz)||1}nx/=gap;nz/=gap;const clearance=Math.max(0,gap-body);if(clearance>=range)continue;let ax=-nz,az=nx,align=ax*gx+az*gz,side=align>.0001?1:align<-.0001?-1:(ud._wallFieldSide||1);if(Math.abs(align)>.0001)ud._wallFieldSide=side;ax*=side;az*=side;const q=1-clearance/range,w=q*q/(.35+clearance);tx+=ax*w;tz+=az*w;total+=w;if(clearance<nearestClearance){nearestClearance=clearance;nearest=shape}}
+ const tl=Math.hypot(tx,tz);let vx=gx,vz=gz,strength=0;if(tl>.00001){tx/=tl;tz/=tl;strength=Math.min(.92,total*.48);vx=gx*(1-strength)+tx*strength;vz=gz*(1-strength)+tz*strength}const len=Math.hypot(vx,vz)||1;return{x:vx/len,z:vz/len,mode:strength>.04?'wall-tangent-repulsion-field':'target-attraction',repulsion:strength,blocker:nearest};
+}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPE — New School</title>
 <style>
@@ -314,59 +320,8 @@ function vector3SampleNavMeshBuildSequence(field,actor){
  return route;
 }
 function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0||typeof moveStep!=='function')return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4);
- const actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);
- let field=ud._vectorNodeField;if(!field)field=ud._vectorNodeField={nodes:[],shapes:[],radius:r};
- field.shapes=vectorNodeShapes(records);field.radius=r;
- const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz);
- let velocity=ud._npcMoveVelocity;
- if(!velocity||!Number.isFinite(velocity.x)||!Number.isFinite(velocity.z))velocity=ud._npcMoveVelocity=new THREE.Vector3(0,0,0);
- if(distance<.06){field.nodes=[];ud._vectorNodeNavigation={active:false,arrived:true,mode:'idle',nodeCount:0,velocityX:velocity.x,velocityZ:velocity.z};return false}
- const directX=dx/distance,directZ=dz/distance,padding=Math.max(.12,r*.95),directBlocked=vectorNodePathBlocked(p,target,field.shapes,padding);
- if(!directBlocked)field.guidanceLock=null;
- let steerX=directX,steerZ=directZ,guidance=null;
- if(directBlocked){
-  const blocker=vectorNodeFindBlocker(p,target,records,r);
-  if(blocker){
-   const locked=field.guidanceLock;
-   // Keep one chosen side and direction for this obstacle. Re-selecting the
-   // far corner every frame makes the vector jump between corners and oscillate.
-   if(locked){
-    guidance=locked;
-   }else{
-    const candidates=[],ends=[
-     {x:blocker.x-blocker.hx-r-.32,y:p.y,z:blocker.z-blocker.hz-r-.32,side:'north-west-end'},
-     {x:blocker.x+blocker.hx+r+.32,y:p.y,z:blocker.z-blocker.hz-r-.32,side:'north-east-end'},
-     {x:blocker.x-blocker.hx-r-.32,y:p.y,z:blocker.z+blocker.hz+r+.32,side:'south-west-end'},
-     {x:blocker.x+blocker.hx+r+.32,y:p.y,z:blocker.z+blocker.hz+r+.32,side:'south-east-end'}
-    ];
-    for(const end of ends){
-     const ex=end.x-p.x,ez=end.z-p.z,d=Math.hypot(ex,ez);if(d>.001&&d<=8){
-      const probe={x:end.x,y:p.y,z:end.z};
-      if(vectorNodePathBlocked(p,probe,field.shapes,padding,blocker.identity))continue;
-      let vx=blocker.hx>=blocker.hz?1:0,vz=blocker.hz>blocker.hx?1:0;
-      const towardX=target.x-end.x,towardZ=target.z-end.z;
-      if(vx*towardX+vz*towardZ<0){vx=-vx;vz=-vz}
-      const progress=vx*towardX+vz*towardZ;
-      candidates.push({...end,dx:vx,dz:vz,d,score:progress-d*.035,identity:blocker.identity});
-     }
-    }
-    candidates.sort((a,b)=>b.d-a.d||b.score-a.score);
-    if(candidates.length)guidance=field.guidanceLock=candidates[0];
-   }
-  }
-  if(guidance){steerX=guidance.dx;steerZ=guidance.dz}
- }
- field.nodes=guidance?[{position:new THREE.Vector3(guidance.x,guidance.y,guidance.z),dx:steerX,dz:steerZ,kind:'single-wall-guidance',side:guidance.side}]:[];
- const desiredX=steerX*Math.max(0,speed),desiredZ=steerZ*Math.max(0,speed),turn=Math.min(1,Math.max(.01,dt*7));
- velocity.x+=(desiredX-velocity.x)*turn;velocity.z+=(desiredZ-velocity.z)*turn;
- const vlen=Math.hypot(velocity.x,velocity.z);if(vlen>.0001&&vlen>Math.max(0,speed)){velocity.x*=Math.max(0,speed)/vlen;velocity.z*=Math.max(0,speed)/vlen}
- const step=Math.min(Math.hypot(velocity.x,velocity.z)*dt,distance),beforeX=p.x,beforeZ=p.z;
- if(step>1e-6){const inv=Math.max(.0001,Math.hypot(velocity.x,velocity.z));moveStep(velocity.x/inv*step,velocity.z/inv*step)}
- const moved=Math.hypot(p.x-beforeX,p.z-beforeZ);if(actor.rotation&&vlen>.001)actor.rotation.y=Math.atan2(velocity.x,velocity.z);
- ud._vectorNodeNavigation={active:moved>.001,mode:directBlocked?'single-wall-guidance':'direct-velocity',directBlocked,nodeCount:field.nodes.length,activeNodes:guidance?1:0,guidance:guidance?{x:guidance.x,z:guidance.z,dx:steerX,dz:steerZ,side:guidance.side}:null,steeringX:steerX,steeringZ:steerZ,velocityX:velocity.x,velocityZ:velocity.z,stuck:moved<=.001};
- return moved>.001;
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);let field=ud._vectorNodeField;if(!field)field=ud._vectorNodeField={nodes:[],shapes:[],radius:r};field.shapes=vectorNodeShapes(records);field.radius=r;const distance=Math.hypot(target.x-p.x,target.z-p.z);let velocity=ud._npcMoveVelocity;if(!velocity||!Number.isFinite(velocity.x)||!Number.isFinite(velocity.z))velocity=ud._npcMoveVelocity=new THREE.Vector3();if(distance<.06){field.nodes=[];ud._vectorNodeNavigation={active:false,arrived:true,mode:"idle",nodeCount:0};return false}
+ const f=wallTangentRepulsionField(actor,p,target,records,r,field.shapes),turn=Math.min(1,Math.max(.01,dt*7)),desiredX=f.x*Math.max(0,speed),desiredZ=f.z*Math.max(0,speed);velocity.x+=(desiredX-velocity.x)*turn;velocity.z+=(desiredZ-velocity.z)*turn;const vl=Math.hypot(velocity.x,velocity.z);if(vl>Math.max(0,speed)&&vl>.0001){velocity.x*=Math.max(0,speed)/vl;velocity.z*=Math.max(0,speed)/vl}const step=Math.min(Math.hypot(velocity.x,velocity.z)*dt,distance),bx=p.x,bz=p.z;if(step>1e-6){const inv=Math.max(.0001,Math.hypot(velocity.x,velocity.z));moveStep(velocity.x/inv*step,velocity.z/inv*step)}const moved=Math.hypot(p.x-bx,p.z-bz);if(actor.rotation&&vl>.001)actor.rotation.y=Math.atan2(velocity.x,velocity.z);field.nodes=f.repulsion>.04?[{position:p.clone(),dx:f.x,dz:f.z,kind:"wall-tangent-repulsion"}]:[];ud._vectorNodeNavigation={active:moved>.001,mode:f.mode,nodeCount:field.nodes.length,repulsion:f.repulsion,blocker:f.blocker?.identity??null,steeringX:f.x,steeringZ:f.z,velocityX:velocity.x,velocityZ:velocity.z,stuck:moved<=.001};return moved>.001;
 }
  function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){return moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep);}
 function soundBusEmitObstaclePulses(records,now){

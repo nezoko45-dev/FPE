@@ -583,7 +583,8 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
 }
 function drawSampleBridgeDebug(){
- if(!window.__fovShow)return;
+ // Keep the indicator geometry synchronized even while hidden so stale
+ // wedges are disposed when actors move, despawn, or lose sensor data.
  let group=window.__fovPlaneIndicatorGroup;
  if(!group){group=new THREE.Group();group.name="FOV plane indicators";scene.add(group);window.__fovPlaneIndicatorGroup=group;}
  while(group.children.length){
@@ -626,8 +627,8 @@ function drawSampleBridgeDebug(){
    }
   }
  }
- group.visible=true;
-}
+ group.visible=!!window.__fovShow;
+ }
 function setFOVDebug(show){
  window.__fovShow=!!show;
  const group=window.__sampleBridgeDebugGroup;if(group)group.visible=!!show;
@@ -838,8 +839,8 @@ addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyG'&&!e.repeat)s
 addEventListener('keyup',e=>{keys[e.code]=false});addEventListener('blur',()=>{for(const k in keys)keys[k]=false});addEventListener('mousemove',e=>{if(document.pointerLockElement===renderer.domElement){yaw-=e.movementX*.0022;pitch=Math.max(-1.35,Math.min(1.35,pitch-e.movementY*.0022))}});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 const clock=new THREE.Clock();let lastFrame=performance.now();initTeachers();updateChunks();
- if(window.__fovShow)drawSampleBridgeDebug();
-function loop(now=performance.now()){requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((now-lastFrame)/1000,.05);lastFrame=now;update(dt);if(window.__fovShow)drawSampleBridgeDebug();renderer.render(scene,camera)}loop();
+ drawSampleBridgeDebug();
+function loop(now=performance.now()){requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((now-lastFrame)/1000,.05);lastFrame=now;update(dt);drawSampleBridgeDebug();renderer.render(scene,camera)}loop();
 
 
 

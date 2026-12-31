@@ -593,7 +593,8 @@ function drawSampleBridgeDebug(){
   detourNodes:new THREE.PointsMaterial({color:0xffb347,size:.34,sizeAttenuation:true,depthTest:false}),
   detourActive:new THREE.PointsMaterial({color:0xff4f68,size:.52,sizeAttenuation:true,depthTest:false}),
   detourLines:new THREE.LineBasicMaterial({color:0xffb347,transparent:true,opacity:.95,depthTest:false}),
-  wallTangents:new THREE.LineBasicMaterial({color:0xffb347,transparent:true,opacity:.95,depthTest:false}),\n  movement:new THREE.LineBasicMaterial({color:0x55ff9a,transparent:true,opacity:1,depthTest:false})
+  wallTangents:new THREE.LineBasicMaterial({color:0xffb347,transparent:true,opacity:.95,depthTest:false}),
+  movement:new THREE.LineBasicMaterial({color:0x55ff9a,transparent:true,opacity:1,depthTest:false})
  });
  const nodePoints=[],arrowPoints=[],targetPoints=[],detourPoints=[],detourLines=[],activePoints=[],wallTangentLines=[],movementLines=[];
  scene.traverse(actor=>{

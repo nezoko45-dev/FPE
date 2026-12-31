@@ -15,53 +15,69 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
  const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz)||1,goalX=dx/distance,goalZ=dz/distance;
- let wallX=0,wallZ=0,wallWeight=0,centerX=0,centerZ=0,nearest=null,nearestGap=Infinity;
- const wallVectors=[];
+ const locks=actor.path.boundaryLocks||(actor.path.boundaryLocks=new Map());
+ let signalX=0,signalZ=0,normalX=0,normalZ=0,totalWeight=0,nearest=null,nearestGap=Infinity;
+ const signals=[];
  for(const shape of shapes){
   const minX=shape.x-shape.hx,maxX=shape.x+shape.hx,minZ=shape.z-shape.hz,maxZ=shape.z+shape.hz;
   const qx=Math.max(minX,Math.min(p.x,maxX)),qz=Math.max(minZ,Math.min(p.z,maxZ));
-  const gapX=p.x-qx,gapZ=p.z-qz,gap=Math.hypot(gapX,gapZ);
-  const inside=p.x>=minX&&p.x<=maxX&&p.z>=minZ&&p.z<=maxZ;
-  let nx=0,nz=0,clearance=gap-body,edgeTangentX=0,edgeTangentZ=0;
+  let nx=p.x-qx,nz=p.z-qz,gap=Math.hypot(nx,nz),inside=p.x>=minX&&p.x<=maxX&&p.z>=minZ&&p.z<=maxZ;
   if(inside){
-   const sides=[{d:p.x-minX,nx:-1,nz:0,tx:0,tz:1},{d:maxX-p.x,nx:1,nz:0,tx:0,tz:1},{d:p.z-minZ,nx:0,nz:-1,tx:1,tz:0},{d:maxZ-p.z,nx:0,nz:1,tx:1,tz:0}].sort((a,b)=>a.d-b.d);
-   const side=sides[0];nx=side.nx;nz=side.nz;clearance=-side.d-body;edgeTangentX=side.tx;edgeTangentZ=side.tz;
-  }else{
-   if(gap<.0001)continue;
-   nx=gapX/gap;nz=gapZ/gap;
-   if(Math.abs(gapX)>Math.abs(gapZ)){edgeTangentX=0;edgeTangentZ=1}else{edgeTangentX=1;edgeTangentZ=0}
+   const sides=[{d:p.x-minX,nx:-1,nz:0},{d:maxX-p.x,nx:1,nz:0},{d:p.z-minZ,nx:0,nz:-1},{d:maxZ-p.z,nx:0,nz:1}].sort((a,b)=>a.d-b.d);
+   nx=sides[0].nx;nz=sides[0].nz;gap=-sides[0].d;
+  }else if(gap>.0001){nx/=gap;nz/=gap}else{continue}
+  const clearance=gap-body,range=3.6;
+  if(clearance>range)continue;
+  const rx=shape.x-p.x,rz=shape.z-p.z;
+  const along=rx*goalX+rz*goalZ,side=rx*(-goalZ)+rz*goalX;
+  const halfForward=Math.abs(goalX)*shape.hx+Math.abs(goalZ)*shape.hz;
+  const halfSide=Math.abs(goalZ)*shape.hx+Math.abs(goalX)*shape.hz;
+  const lineBlocked=along>=-halfForward-body&&along<=distance+halfForward+body&&Math.abs(side)<=halfSide+body;
+  const identity=shape.identity||shape.record||shape;
+  let lock=locks.get(identity);
+  if(!lineBlocked&&lock){
+   const passed=(p.x-lock.x)*lock.goalX+(p.z-lock.z)*lock.goalZ>lock.halfForward+body+.8;
+   if(passed||clearance>range*.8){locks.delete(identity);lock=null}
   }
-  const influenceRange=4.8;
-  if(clearance>influenceRange)continue;
-  // Each wall carries a tangent direction. Choose its sign toward the target,
-  // then blend it with the direct target vector and a gentle wall-centering force.
-  if(edgeTangentX*goalX+edgeTangentZ*goalZ<0){edgeTangentX=-edgeTangentX;edgeTangentZ=-edgeTangentZ}
-  const proximity=Math.max(0,1-Math.max(0,clearance)/influenceRange);
-  const weight=proximity*proximity;
-  const centerStrength=Math.max(0,Math.min(1,(body+.95-clearance)/1.1));
-  wallX+=edgeTangentX*weight;wallZ+=edgeTangentZ*weight;wallWeight+=weight;
-  centerX+=nx*centerStrength;centerZ+=nz*centerStrength;
-  wallVectors.push({x:shape.x,z:shape.z,tx:edgeTangentX,tz:edgeTangentZ,nx,nz,weight,clearance});
+  // A wall signal points along its boundary. The chosen side is held until
+  // the NPC has passed the obstacle, so the tangent cannot flip every frame.
+  const tangentA={x:-nz,z:nx},tangentB={x:nz,z:-nx};
+  let tangent,sideSign;
+  if(lock){sideSign=lock.side;tangent=sideSign>0?tangentA:tangentB}
+  else{
+   const scoreA=tangentA.x*goalX+tangentA.z*goalZ,scoreB=tangentB.x*goalX+tangentB.z*goalZ;
+   sideSign=scoreA>=scoreB?1:-1;tangent=sideSign>0?tangentA:tangentB;
+   if(lineBlocked)locks.set(identity,{side:sideSign,x:shape.x,z:shape.z,halfForward,goalX,goalZ});
+  }
+  const proximity=Math.max(0,1-Math.max(0,clearance)/range);
+  const weight=proximity*proximity*(lineBlocked?1.35:.55);
+  signalX+=tangent.x*weight;signalZ+=tangent.z*weight;
+  normalX+=nx*weight;normalZ+=nz*weight;totalWeight+=weight;
+  signals.push({x:shape.x,z:shape.z,tx:tangent.x,tz:tangent.z,nx,nz,weight,clearance,blocked:lineBlocked,side:sideSign});
   if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
+ // Remove stale locks for obstacles that have left the local sensor radius.
+ for(const [key,lock] of locks){
+  if(Math.hypot(p.x-lock.x,p.z-lock.z)>10)locks.delete(key);
+ }
  let outX=goalX,outZ=goalZ;
- if(wallWeight>0){
-  const wallLen=Math.hypot(wallX,wallZ)||1,centerLen=Math.hypot(centerX,centerZ)||1;
-  const wallMix=Math.min(.68,wallWeight*.32);
-  outX=goalX*(1-wallMix)+(wallX/wallLen)*wallMix;
-  outZ=goalZ*(1-wallMix)+(wallZ/wallLen)*wallMix;
-  const centerMix=Math.min(.38,Math.hypot(centerX,centerZ)*.16);
-  outX=outX*(1-centerMix)+(centerX/centerLen)*centerMix;
-  outZ=outZ*(1-centerMix)+(centerZ/centerLen)*centerMix;
+ if(totalWeight>0){
+  const tangentLen=Math.hypot(signalX,signalZ)||1,normalLen=Math.hypot(normalX,normalZ)||1;
+  const tangentMix=Math.min(.78,totalWeight*.48);
+  outX=goalX*(1-tangentMix)+(signalX/tangentLen)*tangentMix;
+  outZ=goalZ*(1-tangentMix)+(signalZ/tangentLen)*tangentMix;
+  const pushMix=Math.min(.24,totalWeight*.12);
+  outX=outX*(1-pushMix)+(normalX/normalLen)*pushMix;
+  outZ=outZ*(1-pushMix)+(normalZ/normalLen)*pushMix;
  }
  const len=Math.hypot(outX,outZ)||1;outX/=len;outZ/=len;
- actor.path.wallVectors=wallVectors;
+ actor.path.boundarySignals=signals;
+ actor.path.wallVectors=signals;
  actor.path.movementVector=new THREE.Vector3(outX,0,outZ);
- actor.path.wallSteering=actor.path.movementVector.clone().sub(new THREE.Vector3(goalX,0,goalZ));
- actor.path.repulsiveSteering=actor.path.wallSteering.clone();
- actor.path.repulsiveStrength=wallWeight;
- return {x:outX,z:outZ,repelX:centerX,repelZ:centerZ,repelStrength:wallWeight,mode:'wall-directional-vector-field',repulsion:Math.min(1,wallWeight),blocker:nearest,centroids:wallVectors.length,wallVectors};
- }function gameYukaMergeRects(rects){
+ actor.path.repulsiveSteering=actor.path.movementVector.clone().sub(new THREE.Vector3(goalX,0,goalZ));
+ actor.path.repulsiveStrength=totalWeight;
+ return {x:outX,z:outZ,repelX:normalX,repelZ:normalZ,repelStrength:totalWeight,mode:'boundary-direction-signals',repulsion:Math.min(1,totalWeight),blocker:nearest,centroids:signals.length,wallVectors:signals,signals};
+}function gameYukaMergeRects(rects){
  const xs=[...new Set(rects.flatMap(b=>[b.minX,b.maxX]))].sort((a,b)=>a-b),out=[],active=new Map();
  for(let i=0;i<xs.length-1;i++){const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;const spans=rects.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice())}const next=new Map();for(const [z0,z1] of merged){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const rect={minX:x0,maxX:x1,minZ:z0,maxZ:z1};out.push(rect);next.set(key,rect)}}active.clear();for(const [key,rect] of next)active.set(key,rect)}
  return out;

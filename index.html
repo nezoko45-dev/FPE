@@ -12,6 +12,12 @@ import * as THREE from 'three';
 import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
+ actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
+ const soundNow=performance.now();
+ if(soundNow<(actor.path.nextSoundEmitAt||0)&&actor.path.lastSoundSteering){
+  return {...actor.path.lastSoundSteering,events:actor.path.soundEvents||[]};
+ }
+ actor.path.nextSoundEmitAt=soundNow+1750;
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
  const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;
  // The target emits an attractive radial sound event; obstacles emit repulsive events.
@@ -37,24 +43,6 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
   repelStrength+=strength;
   if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
- actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- const soundNow=performance.now(),soundLife=1750;
- const soundCache=actor.path.soundEventCache&&typeof actor.path.soundEventCache==='object'?actor.path.soundEventCache:{};
- const liveKeys=new Set();
- for(const event of events){
-  const key=event.kind+':'+event.x.toFixed(2)+':'+event.z.toFixed(2);
-  liveKeys.add(key);event.expiresAt=soundNow+soundLife;soundCache[key]=event;
- }
- for(const [key,event] of Object.entries(soundCache)){
-  if(event.expiresAt<=soundNow){delete soundCache[key];continue}
-  if(liveKeys.has(key)||event.kind!=='obstacle')continue;
-  const fade=(event.expiresAt-soundNow)/soundLife,weight=event.strength*fade;
-  repelX+=event.nx*weight;repelZ+=event.nz*weight;
-  tangentX+=event.tx*weight;tangentZ+=event.tz*weight;
-  repelStrength+=weight;
-  events.push({...event,strength:weight,persistent:true});
- }
- actor.path.soundEventCache=soundCache;
  let outX=tx/targetDistance,outZ=tz/targetDistance;
  // Radial event influence decays smoothly with distance; tangent force prevents head-on orbiting.
  const repelLen=Math.hypot(repelX,repelZ)||1,tangentLen=Math.hypot(tangentX,tangentZ)||1;
@@ -73,7 +61,10 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path.soundSteering.set(outX,0,outZ);
  actor.path.repulsiveSteering=actor.path.soundSteering.clone().sub(new THREE.Vector3(tx/targetDistance,0,tz/targetDistance));
  actor.path.repulsiveStrength=repelStrength;
- return{x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
+ const soundResult={x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
+ actor.path.soundEvents=events;
+ actor.path.lastSoundSteering=soundResult;
+ return soundResult;
 }function gameYukaMergeRects(rects){
  const xs=[...new Set(rects.flatMap(b=>[b.minX,b.maxX]))].sort((a,b)=>a-b),out=[],active=new Map();
  for(let i=0;i<xs.length-1;i++){const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;const spans=rects.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice())}const next=new Map();for(const [z0,z1] of merged){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const rect={minX:x0,maxX:x1,minZ:z0,maxZ:z1};out.push(rect);next.set(key,rect)}}active.clear();for(const [key,rect] of next)active.set(key,rect)}

@@ -13,60 +13,55 @@ import * as YUKA from 'https://cdn.jsdelivr.net/npm/yuka@0.7.8/build/yuka.module
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- const objectSoundClock=performance.now();
  const body=Math.max(.15,Number(radius)||.4),shapes=shapesOverride||vectorNodeShapes(records||[]);
- const events=[],tx=target.x-p.x,tz=target.z-p.z,targetDistance=Math.hypot(tx,tz)||1;
- // Target attraction remains continuous; only world objects emit timed radial sound pulses.
- let repelX=0,repelZ=0,repelStrength=0,tangentX=0,tangentZ=0,nearest=null,nearestGap=Infinity;
+ const dx=target.x-p.x,dz=target.z-p.z,distance=Math.hypot(dx,dz)||1,goalX=dx/distance,goalZ=dz/distance;
+ let wallX=0,wallZ=0,wallWeight=0,centerX=0,centerZ=0,nearest=null,nearestGap=Infinity;
+ const wallVectors=[];
  for(const shape of shapes){
-  const qx=Math.max(shape.x-shape.hx,Math.min(p.x,shape.x+shape.hx));
-  const qz=Math.max(shape.z-shape.hz,Math.min(p.z,shape.z+shape.hz));
-  let ax=p.x-qx,az=p.z-qz,gap=Math.hypot(ax,az);
-  if(gap<.0001){ax=p.x-shape.x;az=p.z-shape.z;gap=Math.hypot(ax,az)||1}
-  const clearance=Math.max(0,gap-body),range=5.2;
-  const emitterKey=[shape.x,shape.z,shape.hx,shape.hz].map(v=>Number(v).toFixed(2)).join(':');
-  const emitters=window.__radialObjectSoundEmitters||(window.__radialObjectSoundEmitters=new Map());
-  let emitter=emitters.get(emitterKey);
-  if(!emitter||objectSoundClock-emitter.lastEmitAt>=1750){
-   emitter={lastEmitAt:objectSoundClock};
-   emitters.set(emitterKey,emitter);
+  const minX=shape.x-shape.hx,maxX=shape.x+shape.hx,minZ=shape.z-shape.hz,maxZ=shape.z+shape.hz;
+  const qx=Math.max(minX,Math.min(p.x,maxX)),qz=Math.max(minZ,Math.min(p.z,maxZ));
+  const gapX=p.x-qx,gapZ=p.z-qz,gap=Math.hypot(gapX,gapZ);
+  const inside=p.x>=minX&&p.x<=maxX&&p.z>=minZ&&p.z<=maxZ;
+  let nx=0,nz=0,clearance=gap-body,edgeTangentX=0,edgeTangentZ=0;
+  if(inside){
+   const sides=[{d:p.x-minX,nx:-1,nz:0,tx:0,tz:1},{d:maxX-p.x,nx:1,nz:0,tx:0,tz:1},{d:p.z-minZ,nx:0,nz:-1,tx:1,tz:0},{d:maxZ-p.z,nx:0,nz:1,tx:1,tz:0}].sort((a,b)=>a.d-b.d);
+   const side=sides[0];nx=side.nx;nz=side.nz;clearance=-side.d-body;edgeTangentX=side.tx;edgeTangentZ=side.tz;
+  }else{
+   if(gap<.0001)continue;
+   nx=gapX/gap;nz=gapZ/gap;
+   if(Math.abs(gapX)>Math.abs(gapZ)){edgeTangentX=0;edgeTangentZ=1}else{edgeTangentX=1;edgeTangentZ=0}
   }
-  const pulseAge=objectSoundClock-emitter.lastEmitAt;
-  if(clearance>=range||pulseAge>=1750)continue;
-  const strength=Math.pow(1-clearance/range,2)*(1-pulseAge/1750);
-  const nx=ax/gap,nz=az/gap;
-  let txWall=-nz,tzWall=nx;
-  if(txWall*tx+tzWall*tz<0){txWall=-txWall;tzWall=-tzWall}
-  // The object emits one radial pulse every 1.75 seconds; NPCs only listen and steer.
-  events.push({x:shape.x,z:shape.z,range,strength,kind:'obstacle',nx,nz,tx:txWall,tz:tzWall,emittedAt:emitter.lastEmitAt});
-  repelX+=nx*strength;repelZ+=nz*strength;
-  const tangentWeight=strength*Math.max(0,1-clearance/range);
-  tangentX+=txWall*tangentWeight;tangentZ+=tzWall*tangentWeight;
-  repelStrength+=strength;
+  const influenceRange=4.8;
+  if(clearance>influenceRange)continue;
+  // Each wall carries a tangent direction. Choose its sign toward the target,
+  // then blend it with the direct target vector and a gentle wall-centering force.
+  if(edgeTangentX*goalX+edgeTangentZ*goalZ<0){edgeTangentX=-edgeTangentX;edgeTangentZ=-edgeTangentZ}
+  const proximity=Math.max(0,1-Math.max(0,clearance)/influenceRange);
+  const weight=proximity*proximity;
+  const centerStrength=Math.max(0,Math.min(1,(body+.95-clearance)/1.1));
+  wallX+=edgeTangentX*weight;wallZ+=edgeTangentZ*weight;wallWeight+=weight;
+  centerX+=nx*centerStrength;centerZ+=nz*centerStrength;
+  wallVectors.push({x:shape.x,z:shape.z,tx:edgeTangentX,tz:edgeTangentZ,nx,nz,weight,clearance});
   if(clearance<nearestGap){nearestGap=clearance;nearest=shape}
  }
- let outX=tx/targetDistance,outZ=tz/targetDistance;
- // Radial event influence decays smoothly with distance; tangent force prevents head-on orbiting.
- const repelLen=Math.hypot(repelX,repelZ)||1,tangentLen=Math.hypot(tangentX,tangentZ)||1;
- const obstacleMix=Math.min(.9,repelStrength*.28);
- if(repelStrength>0){
-  outX=outX*(1-obstacleMix)+(repelX/repelLen)*obstacleMix;
-  outZ=outZ*(1-obstacleMix)+(repelZ/repelLen)*obstacleMix;
-  const tangentMix=Math.min(.72,repelStrength*.24);
-  outX=outX*(1-tangentMix)+(tangentX/tangentLen)*tangentMix;
-  outZ=outZ*(1-tangentMix)+(tangentZ/tangentLen)*tangentMix;
+ let outX=goalX,outZ=goalZ;
+ if(wallWeight>0){
+  const wallLen=Math.hypot(wallX,wallZ)||1,centerLen=Math.hypot(centerX,centerZ)||1;
+  const wallMix=Math.min(.68,wallWeight*.32);
+  outX=goalX*(1-wallMix)+(wallX/wallLen)*wallMix;
+  outZ=goalZ*(1-wallMix)+(wallZ/wallLen)*wallMix;
+  const centerMix=Math.min(.38,Math.hypot(centerX,centerZ)*.16);
+  outX=outX*(1-centerMix)+(centerX/centerLen)*centerMix;
+  outZ=outZ*(1-centerMix)+(centerZ/centerLen)*centerMix;
  }
  const len=Math.hypot(outX,outZ)||1;outX/=len;outZ/=len;
- actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
- actor.path.soundEvents=events;
- if(!actor.path.soundSteering||!actor.path.soundSteering.isVector3)actor.path.soundSteering=new THREE.Vector3();
- actor.path.soundSteering.set(outX,0,outZ);
- actor.path.repulsiveSteering=actor.path.soundSteering.clone().sub(new THREE.Vector3(tx/targetDistance,0,tz/targetDistance));
- actor.path.repulsiveStrength=repelStrength;
- const soundResult={x:outX,z:outZ,repelX:repelLen>0?repelX/repelLen:0,repelZ:repelLen>0?repelZ/repelLen:0,repelStrength,mode:'radial-internal-sound-events',repulsion:Math.min(1,repelStrength),blocker:nearest,centroids:0,events};
- actor.path.soundEvents=events;
- return soundResult;
-}function gameYukaMergeRects(rects){
+ actor.path.wallVectors=wallVectors;
+ actor.path.movementVector=new THREE.Vector3(outX,0,outZ);
+ actor.path.wallSteering=actor.path.movementVector.clone().sub(new THREE.Vector3(goalX,0,goalZ));
+ actor.path.repulsiveSteering=actor.path.wallSteering.clone();
+ actor.path.repulsiveStrength=wallWeight;
+ return {x:outX,z:outZ,repelX:centerX,repelZ:centerZ,repelStrength:wallWeight,mode:'wall-directional-vector-field',repulsion:Math.min(1,wallWeight),blocker:nearest,centroids:wallVectors.length,wallVectors};
+ }function gameYukaMergeRects(rects){
  const xs=[...new Set(rects.flatMap(b=>[b.minX,b.maxX]))].sort((a,b)=>a-b),out=[],active=new Map();
  for(let i=0;i<xs.length-1;i++){const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;const spans=rects.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice())}const next=new Map();for(const [z0,z1] of merged){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const rect={minX:x0,maxX:x1,minZ:z0,maxZ:z1};out.push(rect);next.set(key,rect)}}active.clear();for(const [key,rect] of next)active.set(key,rect)}
  return out;

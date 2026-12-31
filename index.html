@@ -592,11 +592,23 @@ function drawSampleBridgeDebug(){
   target:new THREE.PointsMaterial({color:0x8cff78,size:.42,sizeAttenuation:true,depthTest:false}),
   detourNodes:new THREE.PointsMaterial({color:0xffb347,size:.34,sizeAttenuation:true,depthTest:false}),
   detourActive:new THREE.PointsMaterial({color:0xff4f68,size:.52,sizeAttenuation:true,depthTest:false}),
-  detourLines:new THREE.LineBasicMaterial({color:0xffb347,transparent:true,opacity:.95,depthTest:false})
+  detourLines:new THREE.LineBasicMaterial({color:0xffb347,transparent:true,opacity:.95,depthTest:false}),\n  wallTangents:new THREE.LineBasicMaterial({color:0xffb347,transparent:true,opacity:.95,depthTest:false}),\n  movement:new THREE.LineBasicMaterial({color:0x55ff9a,transparent:true,opacity:1,depthTest:false})
  });
- const nodePoints=[],arrowPoints=[],targetPoints=[],detourPoints=[],detourLines=[],activePoints=[];
+ const nodePoints=[],arrowPoints=[],targetPoints=[],detourPoints=[],detourLines=[],activePoints=[],wallTangentLines=[],movementLines=[];
  scene.traverse(actor=>{
   if(actor===group||!actor.userData)return;
+  const path=actor.path;
+  if(path?.wallVectors?.length&&actor.position){
+   const y=actor.position.y+.28;
+   for(const wall of path.wallVectors){
+    const start=new THREE.Vector3(actor.position.x,y,actor.position.z);
+    wallTangentLines.push(start,new THREE.Vector3(actor.position.x+wall.tx* Math.min(2.4, .65+wall.weight),y,actor.position.z+wall.tz*Math.min(2.4,.65+wall.weight)));
+   }
+  }
+  if(path?.movementVector&&actor.position){
+   const v=path.movementVector,y=actor.position.y+.42;
+   movementLines.push(new THREE.Vector3(actor.position.x,y,actor.position.z),new THREE.Vector3(actor.position.x+v.x*2.8,y,actor.position.z+v.z*2.8));
+  }
   const route=actor.userData._vector3DetourRoute;
   if(route?.nodes?.length){
    const y=(Number.isFinite(actor.position?.y)?actor.position.y:0)+.28;
@@ -642,6 +654,12 @@ function drawSampleBridgeDebug(){
  }
  if(activePoints.length){
   const geometry=new THREE.BufferGeometry().setFromPoints(activePoints),points=new THREE.Points(geometry,materials.detourActive);points.renderOrder=37;group.add(points);
+ }
+ if(wallTangentLines.length){
+  const geometry=new THREE.BufferGeometry().setFromPoints(wallTangentLines),lines=new THREE.LineSegments(geometry,materials.wallTangents);lines.renderOrder=38;group.add(lines);
+ }
+ if(movementLines.length){
+  const geometry=new THREE.BufferGeometry().setFromPoints(movementLines),lines=new THREE.LineSegments(geometry,materials.movement);lines.renderOrder=39;group.add(lines);
  }
  group.visible=true;
 }
@@ -856,7 +874,7 @@ addEventListener('keyup',e=>{keys[e.code]=false});addEventListener('blur',()=>{f
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 const clock=new THREE.Clock();let lastFrame=performance.now();initTeachers();updateChunks();
  if(window.__fovShow)drawSampleBridgeDebug();
-function loop(now=performance.now()){requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((now-lastFrame)/1000,.05);lastFrame=now;update(dt);renderer.render(scene,camera)}loop();
+function loop(now=performance.now()){requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((now-lastFrame)/1000,.05);lastFrame=now;update(dt);if(window.__fovShow)drawSampleBridgeDebug();renderer.render(scene,camera)}loop();
 
 
 

@@ -396,15 +396,14 @@ function vector3SampleNavMeshBuildSequence(field,actor){
 function moveWithVector3SampleNavMesh(actor,target,speed,dt,records,radius,moveStep){
  if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;const p=actor.position,ud=actor.userData||(actor.userData={}),r=Math.max(.1,Number(radius)||.4),actors=window.__vectorNodeActors||(window.__vectorNodeActors=[]);if(!actors.includes(actor))actors.push(actor);let field=ud._vectorNodeField;if(!field)field=ud._vectorNodeField={nodes:[],shapes:[],radius:r};field.shapes=vectorNodeShapes(records);field.radius=r;const distance=Math.hypot(target.x-p.x,target.z-p.z);let velocity=ud._npcMoveVelocity;if(!velocity||!Number.isFinite(velocity.x)||!Number.isFinite(velocity.z))velocity=ud._npcMoveVelocity=new THREE.Vector3();if(distance<.06){field.nodes=[];ud._vectorNodeNavigation={active:false,arrived:true,mode:"idle",nodeCount:0};return false}
  const f=localVectorFieldSteering(actor,p,target,records,r,field.shapes);let pathVector=f;
- if(ud._isSurvivor){
+ {
   const path=actor.path=actor.path&&typeof actor.path==='object'?actor.path:{};
   const now=performance.now();
   if(!path.directionLock||!path.directionLock.isVector3)path.directionLock=new THREE.Vector3();
   if(f.repulsion>.08&&now>Number(path.directionLockUntil||0)){
    path.directionLock.set(f.x,0,f.z);path.directionLockUntil=now+850;
   }
-  if(f.repulsion>.08&&now<=Number(path.directionLockUntil||0))pathVector=path.directionLock;
-  else if(f.repulsion<=.08&&now<=Number(path.directionLockUntil||0))pathVector=path.directionLock;
+  if(now<=Number(path.directionLockUntil||0))pathVector=path.directionLock;
  }
  const turn=Math.min(1,Math.max(.01,dt*7)),desiredX=pathVector.x*Math.max(0,speed),desiredZ=pathVector.z*Math.max(0,speed);velocity.x+=(desiredX-velocity.x)*turn;velocity.z+=(desiredZ-velocity.z)*turn;const vl=Math.hypot(velocity.x,velocity.z);if(vl>Math.max(0,speed)&&vl>.0001){velocity.x*=Math.max(0,speed)/vl;velocity.z*=Math.max(0,speed)/vl}const step=Math.min(Math.hypot(velocity.x,velocity.z)*dt,distance),bx=p.x,bz=p.z;if(step>1e-6){const inv=Math.max(.0001,Math.hypot(velocity.x,velocity.z));moveStep(velocity.x/inv*step,velocity.z/inv*step)}const moved=Math.hypot(p.x-bx,p.z-bz);if(actor.rotation&&vl>.001)actor.rotation.y=Math.atan2(pathVector.x,pathVector.z);field.nodes=f.repulsion>.04?[{position:p.clone(),dx:f.x,dz:f.z,kind:"wall-tangent-repulsion"}]:[];ud._vectorNodeNavigation={active:moved>.001,mode:f.mode,nodeCount:field.nodes.length,repulsion:f.repulsion,blocker:f.blocker?.identity??null,steeringX:pathVector.x,steeringZ:pathVector.z,velocityX:velocity.x,velocityZ:velocity.z,stuck:moved<=.001};return moved>.001;
 }

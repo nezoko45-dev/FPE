@@ -85,6 +85,48 @@ function localVectorFieldSteering(actor,p,target,records,radius,shapesOverride){
  actor.path.cornerEscape=null;
  return {x:nextX,z:nextZ,repelX:avoidX,repelZ:avoidZ,repelStrength:total,mode:'momentum-object-avoidance-v1',repulsion:Math.min(1,total),blocker:nearest,centroids:signals.length,wallVectors:signals,signals,blockedCount};
 }
+
+function updateRepulsionVectorGizmo(actor,p,target,steering){
+ if(!actor?.position||!window.__repulsionGizmosVisible)return;
+ const ud=actor.userData||(actor.userData={}),now=performance.now();
+ if(now-(ud._repulsionGizmoAt||0)<100)return;
+ ud._repulsionGizmoAt=now;
+ let group=ud._repulsionGizmo;
+ if(!group){group=new THREE.Group();group.name="NPC_Repulsion_Vector_Gizmos";ud._repulsionGizmo=group;scene.add(group)}
+ while(group.children.length){const child=group.children.pop();child.parent=null;if(child.geometry)child.geometry.dispose();if(child.material)child.material.dispose()}
+ const y=(Number.isFinite(p.y)?p.y:0)+.22;
+ const addLine=(x1,z1,x2,z2,color)=>{
+  const geometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x1,y,z1),new THREE.Vector3(x2,y,z2)]);
+  group.add(new THREE.Line(geometry,new THREE.LineBasicMaterial({color,transparent:true,opacity:.9})));
+ };
+ const dx=target.x-p.x,dz=target.z-p.z,len=Math.hypot(dx,dz)||1;
+ addLine(p.x,p.z,p.x+dx/len*2.2,p.z+dz/len*2.2,0x54eaff);
+ for(const s of (steering?.signals||[])){
+  const reach=.65+Math.min(1.25,Math.max(0,s.weight||0)*1.1);
+  addLine(s.x,s.z,s.x+(s.nx||0)*reach,s.z+(s.nz||0)*reach,s.blocked?0xff4d55:0xffbd55);
+  if(Math.abs(s.tx||0)+Math.abs(s.tz||0)>.1)addLine(s.x,s.z,s.x+(s.tx||0)*reach*.75,s.z+(s.tz||0)*reach*.75,0xffe58a);
+ }
+ const vx=steering?.x||dx/len,vz=steering?.z||dz/len;
+ addLine(p.x,p.z,p.x+vx*2.8,p.z+vz*2.8,0x72ff83);
+ group.visible=true;
+}
+function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
+ if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
+ const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
+ if(distance<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"object-repulsion-vector-blend"};return false}
+ const steering=localVectorFieldSteering(actor,p,target,records||[],radius);
+ updateRepulsionVectorGizmo(actor,p,target,steering);
+ const step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
+ if(step>.0001)moveStep(steering.x*step,steering.z*step);
+ const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
+ if(actor.rotation)actor.rotation.y=Math.atan2(steering.x,steering.z);
+ ud.isSteering=(steering.repelStrength||0)>.04;
+ ud._vectorNodeNavigation={active:moved,mode:"object-repulsion-vector-blend",repulsion:steering.repelStrength||0,nearbyObjects:steering.signals?.length||0,steeringX:steering.x,steeringZ:steering.z,blocked:!moved};
+ ud._lastKnownPositionNav={mode:"object-repulsion-vector-blend",steeringX:steering.x,steeringZ:steering.z};
+ return moved;
+}
+
+
 function gameYukaMergeRects(rects){
  const xs=[...new Set(rects.flatMap(b=>[b.minX,b.maxX]))].sort((a,b)=>a-b),out=[],active=new Map();
  for(let i=0;i<xs.length-1;i++){const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;const spans=rects.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice())}const next=new Map();for(const [z0,z1] of merged){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const rect={minX:x0,maxX:x1,minZ:z0,maxZ:z1};out.push(rect);next.set(key,rect)}}active.clear();for(const [key,rect] of next)active.set(key,rect)}
@@ -387,7 +429,9 @@ function vector3CentroidNavigation(actor,target,speed,dt,moveStep){
  const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  ud.isSteering=true;ud._vectorNodeNavigation={active:moved,mode:"centroid-to-centroid",centroidCount:nodes.length,currentCentroid:current,targetCentroid:goal,nextCentroid:next,blocked:!moved};return moved;
 }
-function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){return vector3CentroidNavigation(actor,target,speed,dt,moveStep);}
+function moveWithVectorNodes(actor,target,speed,dt,records,radius,moveStep){
+ return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
+}
 function soundBusEmitObstaclePulses(records,now){
  const bus=window.__obstacleSoundBus||(window.__obstacleSoundBus={listeners:new Set(),lastPulse:new Map(),emit(event){for(const fn of this.listeners)fn(event)}});
  for(const r of records||[]){
@@ -572,19 +616,10 @@ function crossProductLosSteering(actor,p,target,records,radius){
  return {x:vx,z:vz,blocked:false,side,blocker:nearest?.record||null,mode:'radial-obstacle-field',repelStrength};
 }
 function moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep){
- if(!actor?.position||!target||dt<=0||typeof moveStep!=="function")return false;
- const p=actor.position,ud=actor.userData||(actor.userData={}),distance=Math.hypot(target.x-p.x,target.z-p.z);
- if(distance<.08){ud.isSteering=false;ud._vectorNodeNavigation={active:false,arrived:true,mode:"arrived"};return false}
- const f=localVectorFieldSteering(actor,p,target,records,radius),pathVector=vector3FlatNavPlaneDirection(actor,target,f)||f,step=Math.max(0,Number(speed)||0)*dt,bx=p.x,bz=p.z;
- if(step>.0001)moveStep(pathVector.x*step,pathVector.z*step);
- const moved=Math.hypot(p.x-bx,p.z-bz)>.001;
- if(actor.rotation)actor.rotation.y=Math.atan2(pathVector.x,pathVector.z);
- ud.isSteering=f.repulsion>.08;
- ud._vectorNodeNavigation={active:moved,mode:f.mode,isSteering:!!ud.isSteering,repulsion:f.repulsion,blocker:f.blocker?.record?.uuid||f.blocker?.uuid||null,steeringX:f.x,steeringZ:f.z,blocked:!moved};
- ud._lastKnownPositionNav={mode:f.mode,steeringX:f.x,steeringZ:f.z};return moved;
+ return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
 }
 function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
- return moveWithFloorVectorNodes(actor,target,speed,dt,records,radius,moveStep);
+ return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
 }
 function drawSampleBridgeDebug(){
  const group=window.__fovPlaneIndicatorGroup;
@@ -805,4 +840,6 @@ requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((n
 
 
 
+
+window.addEventListener("keydown",e=>{if(e.code==="KeyG"&&!e.repeat){window.__repulsionGizmosVisible=!window.__repulsionGizmosVisible;for(const root of scene.children){if(root?.name==="NPC_Repulsion_Vector_Gizmos")root.visible=window.__repulsionGizmosVisible;for(const child of root?.children||[])if(child?.name==="NPC_Repulsion_Vector_Gizmos")child.visible=window.__repulsionGizmosVisible;}}});
 </script><audio id="dayOst" src="The%20Hallway%20Looks%20White%20Fundamental%20Paper%20Education%20Fan%20OST%20Rework.mp3" loop preload="auto"></audio><audio id="nightOst" src="Quiet%20Halls%20FPE%20S%20OFFICIAL%20GAME%20OST.mp3" loop preload="auto"></audio></body></html>

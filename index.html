@@ -154,6 +154,16 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
  }
  // Progress is driven by dt from the game's requestAnimationFrame update loop.
  trail.progress=Math.min(1,trail.progress+(travelSpeed*dt)/trail.length);
+ // Draw the live spline path only while trail debug gizmos are enabled.
+ let trailLine=ud._splineTrailGizmo;
+ if(window.__repulsionGizmosVisible){
+  const drawPoints=trail.curve.getPoints(48);
+  if(!trailLine){
+   trailLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints(drawPoints),new THREE.LineBasicMaterial({color:0x55eaff,transparent:true,opacity:.95,depthWrite:false}));
+   trailLine.name="NPC_Trail_Gizmos";trailLine.frustumCulled=false;trailLine.renderOrder=3;ud._splineTrailGizmo=trailLine;scene.add(trailLine);
+  }else{trailLine.geometry.setFromPoints(drawPoints);trailLine.visible=true;}
+ }else if(trailLine){trailLine.visible=false;}
+
  const next=trail.curve.getPointAt(trail.progress),previous=trail.previous||trail.curve.getPointAt(0),sx=next.x-previous.x,sz=next.z-previous.z;
  if(Math.hypot(sx,sz)>.0001)moveStep(sx,sz);
  trail.previous=next.clone();
@@ -881,5 +891,5 @@ requestAnimationFrame(loop);if(now-lastFrame<1000/30)return;const dt=Math.min((n
 
 
 
-window.addEventListener("keydown",e=>{if(e.code==="KeyG"&&!e.repeat){window.__repulsionGizmosVisible=!window.__repulsionGizmosVisible;if(scene)for(const root of scene.children){if(root?.name==="NPC_Repulsion_Vector_Gizmos")root.visible=window.__repulsionGizmosVisible;for(const child of root?.children||[])if(child?.name==="NPC_Repulsion_Vector_Gizmos")child.visible=window.__repulsionGizmosVisible;}}});
+window.addEventListener("keydown",e=>{if(e.code==="KeyG"&&!e.repeat){window.__repulsionGizmosVisible=!window.__repulsionGizmosVisible;if(scene)for(const root of scene.children){if(root?.name==="NPC_Repulsion_Vector_Gizmos"||root?.name==="NPC_Trail_Gizmos")root.visible=window.__repulsionGizmosVisible;for(const child of root?.children||[])if(child?.name==="NPC_Repulsion_Vector_Gizmos")child.visible=window.__repulsionGizmosVisible;}}});
 </script><audio id="dayOst" src="The%20Hallway%20Looks%20White%20Fundamental%20Paper%20Education%20Fan%20OST%20Rework.mp3" loop preload="auto"></audio><audio id="nightOst" src="Quiet%20Halls%20FPE%20S%20OFFICIAL%20GAME%20OST.mp3" loop preload="auto"></audio></body></html>

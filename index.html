@@ -114,7 +114,7 @@ window.__repulsionGizmosVisible=false;
 window.__npcTrailVisible=false;
 window.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){window.__npcTrailVisible=!window.__npcTrailVisible;for(const line of scene?.children||[])if(line?.name==='NPC_Frozen_Target_Trail')line.visible=window.__npcTrailVisible;}});
 function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
- return breadcrumbDirectMove(actor,target,speed,dt,moveStep);
+ return plainDirectMove(actor,target,speed,dt,moveStep);
 }
 function gameYukaMergeRects(rects){
  const xs=[...new Set(rects.flatMap(b=>[b.minX,b.maxX]))].sort((a,b)=>a-b),out=[],active=new Map();
@@ -624,7 +624,7 @@ function setFOVDebug(show){
 
 
 function fpeObstacleRecords(){return obstacles.map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o}))}
-function breadcrumbDirectMove(actor,target,speed,dt,moveStep){
+function plainDirectMove(actor,target,speed,dt,moveStep){
  if(!actor?.position||dt<=0||typeof moveStep!=="function")return false;
  const goal=target?(target.position||target.pos||target):null;
  if(!goal||!Number.isFinite(goal.x)||!Number.isFinite(goal.z))return false;
@@ -650,7 +650,8 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
  const input=ud.softwareInput||(ud.softwareInput={keyboard:{w:false,a:false,s:false,d:false},mouse:{dx:0,dy:0,buttons:{left:false,right:false}},turnRemaining:0,turnCooldown:0,bypassKey:null,bypassSide:0,yaw:actor.rotation?.y||0});
  const keys=input.keyboard,mouse=input.mouse;
  keys.w=keys.a=keys.s=keys.d=false;mouse.buttons.left=mouse.buttons.right=false;
- if(distance<=.15){ud._softwareInputNavigation={active:false,arrived:true,mode:"virtual-wasd"};return false}
+ if(distance<=.15){if(actor.path)actor.path.completed=true;ud._softwareInputNavigation={active:false,arrived:true,mode:"virtual-wasd"};return false}
+ if(actor.path)actor.path.completed=false;
  const fx=dx/distance,fz=dz/distance,sideX=-fz,sideZ=fx,spd=Math.max(.5,Number(speed)||0);
  const radiusOf=o=>(Number.isFinite(o.hx)&&Number.isFinite(o.hz)?Math.hypot(o.hx,o.hz):Math.max(.45,Number(o.r)||.6))+radius;
  let blocker=null,bestAlong=Infinity;
@@ -848,7 +849,7 @@ function targetFor(t){
  const picked=perlinCrowdTarget(t.root,candidates,current,elapsed*1000,q=>q.pos);
  t.target=picked;return picked;
 }
-function clearAgentSamples(a){const root=a?.root||a;if(!root?.userData)return;root.userData._vectorNodeField=null;root.userData._vectorNodeNavigation=null;root.userData._bodyFrustumSteer=null;delete root.userData._waypointChain;if(root.path){root.path.breadcrumbs=[];root.path.breadcrumbIndex=0;root.path.completed=false;root.path.lastKnownGoal=null}}
+function clearAgentSamples(a){const root=a?.root||a;if(!root?.userData)return;root.userData._vectorNodeField=null;root.userData._vectorNodeNavigation=null;root.userData._bodyFrustumSteer=null;root.userData.softwareInput=null;if(root.path){root.path.completed=false;root.path.lastKnownGoal=null}}
 
 function respawnPlayer(){const spawn=findSafeNpcSpawn(0,22,.42,survivors.map(s=>s.root.position));player.pos.copy(spawn);hp=100;playerRespawnAt=0;lastHit=elapsed;document.querySelector('#status').textContent='You are back in the school!';document.querySelector('#hp').textContent='100';yaw=0;pitch=0}
 function respawnSurvivor(s){const reserved=[player.pos,...survivors.filter(v=>v!==s&&!v.respawnAt).map(v=>v.root.position),...actors.map(t=>t.root.position)];const spawn=findSafeNpcSpawn((Math.random()-.5)*30,30+Math.random()*24,.4,reserved);s.root.position.copy(spawn);s.health=40;s.respawnAt=0;s.respawnCount++;s.navVisited.clear();s.targetPickup=null;s.fleeUntil=0;s.fleeThreat=null;s._moveState=null;resetSurvivorSteering(s);clearAgentSamples(s);s.walk=0;for(const limb of [...s.arms,...s.legs])limb.rotation.set(0,0,0)}

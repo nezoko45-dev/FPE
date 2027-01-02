@@ -919,6 +919,26 @@ function perlinRangeNoise1D(x){
  const a=hash(i),b=hash(i+1);
  return a+(b-a)*t;
 }
+function perlinCrowdTarget(actor,candidates,current,now,positionOf){
+ const p=actor?.position||actor?.root?.position||actor?.group?.position;
+ const alive=t=>!!t&&!!positionOf(t)&&Number.isFinite(positionOf(t).x)&&Number.isFinite(positionOf(t).z)&&(!t.survivor||(!t.survivor.respawnAt&&t.survivor.health>0));
+ const within=candidates.filter(t=>alive(t)&&Math.hypot(positionOf(t).x-p.x,positionOf(t).z-p.z)<=45);
+ const currentValid=alive(current)&&Math.hypot(positionOf(current).x-p.x,positionOf(current).z-p.z)<=45;
+ const ud=actor.userData||(actor.userData={});
+ if(within.length<=1){
+  ud._perlinCrowdNext=0;
+  return currentValid?current:(within[0]||null);
+ }
+ if(!currentValid||!within.includes(current)||now>=(ud._perlinCrowdNext||0)){
+  let pool=within.filter(t=>t!==current);if(!pool.length)pool=within;
+  const seed=ud._perlinCrowdSeed??(ud._perlinCrowdSeed=(actor.id||1)*.137+Math.random()*10);
+  const n=perlinRangeNoise1D(now*.00023+seed);
+  const index=Math.min(pool.length-1,Math.floor((n+1)*.5*pool.length));
+  ud._perlinCrowdNext=now+1400+(perlinRangeNoise1D(now*.00011+seed+19)+1)*1900;
+  return pool[index];
+ }
+ return current;
+}
 function enemyTargetInRange(actor,target,now){
  const ud=actor.userData||(actor.userData={});
  if(!Number.isFinite(ud._rangeNoiseSeed))ud._rangeNoiseSeed=Math.random()*10000;
@@ -936,14 +956,12 @@ function enemyTargetInRange(actor,target,now){
 }
 
 function targetFor(t){
- const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.survivor&&!q.survivor.respawnAt&&q.survivor.health>0))&&enemyTargetInRange(t.root,q.pos,elapsed*1000);
- if(valid(t.target)&&!t.root.userData?._perlinRetarget)return t.target;
- t.root.userData._perlinRetarget=false;
  const candidates=[];
  if(!dead&&hp>0)candidates.push({kind:'player',root:player,pos:player.pos});
  for(const survivor of survivors)if(!survivor.respawnAt&&survivor.health>0)candidates.push({kind:'survivor',root:survivor.root,pos:survivor.root.position,survivor});
- t.target=candidates.length?candidates[Math.floor(Math.random()*candidates.length)]:null;
- return t.target;
+ const current=t.target&&((t.target.kind==='player'&&!dead&&hp>0)||(t.target.kind==='survivor'&&t.target.survivor&&!t.target.survivor.respawnAt&&t.target.survivor.health>0))?t.target:null;
+ const picked=perlinCrowdTarget(t.root,candidates,current,elapsed*1000,q=>q.pos);
+ t.target=picked;return picked;
 }
 function clearAgentSamples(a){const root=a?.root||a;if(!root?.userData)return;root.userData._vectorNodeField=null;root.userData._vectorNodeNavigation=null;root.userData._bodyFrustumSteer=null;delete root.userData._waypointChain}
 

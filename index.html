@@ -176,7 +176,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   // Remove duplicate neighbours; retain an ordinary point array, not a curve.
   const chained=points.filter((v,i)=>i===0||v.distanceToSquared(points[i-1])>.0001);
   route=path.waypointChain={points:chained,index:1,builtAt:performance.now(),targetX:goal.x,targetZ:goal.z,mode:"chained-waypoints"};
-  path.waypointChainPoints=chained.map(v=>({x:v.x,y:v.y,z:v.z}));
+  path.waypointChainPoints=chained;
  }
  // Advance through the chain one point at a time. Each point is a real corner/target.
  let index=Math.max(1,Math.min(route.points.length-1,route.index||1));
@@ -190,7 +190,7 @@ function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
   moved=Math.hypot(p.x-bx,p.z-bz)>.001;
  }
  if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-bx,p.z-bz);
- // G draws the linked waypoint chain as straight segments; no spline interpolation.
+ // G draws the Vector3 waypoint chain as straight segments.
  let line=ud._waypointChainGizmo;
  if(window.__repulsionGizmosVisible){
   if(!line){
@@ -817,7 +817,7 @@ function initTeachers(){if(actors.length)return;for(let i=0;i<3;i++)actors.push(
 
 const survivors=[];function makeSurvivor(i){const g=new THREE.Group(),skin=new THREE.MeshLambertMaterial({color:0xe0b99b}),shirt=new THREE.MeshLambertMaterial({color:[0x3e78a8,0x8c4b82,0x4c9568,0xb47736][i]}),pants=new THREE.MeshLambertMaterial({color:0x303747});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o};part(new THREE.SphereGeometry(.22,10,8),skin,0,1.62,0);part(new THREE.SphereGeometry(.23,10,8),new THREE.MeshLambertMaterial({color:0x34251e}),0,1.78,-.025);part(new THREE.BoxGeometry(.48,.62,.25),shirt,0,1.12,0);const arms=[part(new THREE.BoxGeometry(.16,.55,.18),skin,-.32,1.12,0),part(new THREE.BoxGeometry(.16,.55,.18),skin,.32,1.12,0)],legs=[part(new THREE.BoxGeometry(.19,.55,.2),pants,-.13,.48,0),part(new THREE.BoxGeometry(.19,.55,.2),pants,.13,.48,0)];g.position.copy(findSafeNpcSpawn((i-1.5)*1.5,33+i*.8,.4,survivors.map(v=>v.root.position)));scene.add(g);g.userData._isSurvivor=true;g.path={directionLock:new THREE.Vector3(),directionLockUntil:0};const yukaVehicle=new YUKA.Vehicle();yukaVehicle.maxSpeed=2.35;yukaVehicle.maxForce=10;yukaVehicle.mass=1;yukaVehicle.position.set(g.position.x,0,g.position.z);const yukaGoal=new YUKA.Vector3(g.position.x,0,g.position.z);const yukaArrive=new YUKA.ArriveBehavior(yukaGoal,2,.35);yukaArrive.weight=1;yukaVehicle.steering.add(yukaArrive);const yukaAvoid=new YUKA.ObstacleAvoidanceBehavior(fpeYukaObstacleEntities);yukaAvoid.weight=3.2;yukaAvoid.dBoxMinLength=3.5;yukaVehicle.steering.add(yukaAvoid);return {root:g,arms,legs,goal:new THREE.Vector3((i-1.5)*4,0,20),yukaVehicle,yukaGoal,yukaArrive,yukaAvoid,next:0,phase:Math.random()*6,walk:0,navVisited:new Set(),health:40,respawnAt:0,respawnCount:0}}for(let i=0;i<4;i++)survivors.push(makeSurvivor(i))
 function targetFor(t){const valid=q=>q&&((q.kind==='player'&&!dead&&hp>0)||(q.kind==='survivor'&&q.survivor&&!q.survivor.respawnAt&&q.survivor.health>0));if(valid(t.target))return t.target;const survivor=survivors.find(s=>!s.respawnAt&&s.health>0);const first= !dead&&hp>0?{kind:'player',root:player,pos:player.pos}:survivor?{kind:'survivor',root:survivor.root,pos:survivor.root.position,survivor}:null;t.target=first;return first||{kind:'player',root:player,pos:player.pos};}
-function clearAgentSamples(a){const root=a?.root||a;if(!root?.userData)return;root.userData._vectorNodeField=null;root.userData._vectorNodeNavigation=null;root.userData._bodyFrustumSteer=null;const line=root.userData._continuousGroundTrailLine;if(line){scene.remove(line);line.geometry?.dispose();line.material?.dispose()}delete root.userData._continuousGroundTrailLine;delete root.userData._continuousGroundTrail}
+function clearAgentSamples(a){const root=a?.root||a;if(!root?.userData)return;root.userData._vectorNodeField=null;root.userData._vectorNodeNavigation=null;root.userData._bodyFrustumSteer=null;const line=root.userData._waypointChainGizmo;if(line){scene.remove(line);line.geometry?.dispose();line.material?.dispose()}delete root.userData._waypointChainGizmo;delete root.userData._waypointChain}
 
 function respawnPlayer(){const spawn=findSafeNpcSpawn(0,22,.42,survivors.map(s=>s.root.position));player.pos.copy(spawn);hp=100;playerRespawnAt=0;lastHit=elapsed;document.querySelector('#status').textContent='You are back in the school!';document.querySelector('#hp').textContent='100';yaw=0;pitch=0}
 function respawnSurvivor(s){const reserved=[player.pos,...survivors.filter(v=>v!==s&&!v.respawnAt).map(v=>v.root.position),...actors.map(t=>t.root.position)];const spawn=findSafeNpcSpawn((Math.random()-.5)*30,30+Math.random()*24,.4,reserved);s.root.position.copy(spawn);s.health=40;s.respawnAt=0;s.respawnCount++;s.navVisited.clear();s.targetPickup=null;s.fleeUntil=0;s.fleeThreat=null;s._moveState=null;resetSurvivorSteering(s);clearAgentSamples(s);s.walk=0;for(const limb of [...s.arms,...s.legs])limb.rotation.set(0,0,0)}

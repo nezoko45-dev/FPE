@@ -113,9 +113,7 @@ function updateRepulsionVectorGizmo(actor,p,target,steering){
 window.__repulsionGizmosVisible=false;
 window.__npcTrailVisible=false;
 window.addEventListener('keydown',e=>{if(e.code==='KeyG'&&!e.repeat){window.__npcTrailVisible=!window.__npcTrailVisible;for(const line of scene?.children||[])if(line?.name==='NPC_Frozen_Target_Trail')line.visible=window.__npcTrailVisible;}});
-function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){
- return plainDirectMove(actor,target,speed,dt,moveStep);
-}
+function vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep){return virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep);}
 function gameYukaMergeRects(rects){
  const xs=[...new Set(rects.flatMap(b=>[b.minX,b.maxX]))].sort((a,b)=>a-b),out=[],active=new Map();
  for(let i=0;i<xs.length-1;i++){const x0=xs[i],x1=xs[i+1];if(x1-x0<1e-5)continue;const spans=rects.filter(b=>b.minX<x1-1e-5&&b.maxX>x0+1e-5).map(b=>[b.minZ,b.maxZ]).sort((a,b)=>a[0]-b[0]),merged=[];for(const span of spans){const last=merged[merged.length-1];if(last&&span[0]<=last[1]+1e-5)last[1]=Math.max(last[1],span[1]);else merged.push(span.slice())}const next=new Map();for(const [z0,z1] of merged){const key=z0.toFixed(5)+','+z1.toFixed(5),prior=active.get(key);if(prior){prior.maxX=x1;next.set(key,prior)}else{const rect={minX:x0,maxX:x1,minZ:z0,maxZ:z1};out.push(rect);next.set(key,rect)}}active.clear();for(const [key,rect] of next)active.set(key,rect)}

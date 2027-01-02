@@ -143,6 +143,7 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
     const ox=o.x-p.x,oz=o.z-p.z,along=ox*fx+oz*fz,lateral=Math.abs(ox*fz-oz*fx),clearance=radiusOf(o);
     if(along>-.25&&along<Math.max(5.5,clearance+3)&&lateral<clearance+.85&&along<bestAlong){blocker=o;bestAlong=along}
   }
+  const savedSlotPath=input._globalDirectionalTravel;if(savedSlotPath){const slotRemaining=Math.hypot(savedSlotPath.ex-p.x,savedSlotPath.ez-p.z);if(slotRemaining>.12)blocker=savedSlotPath.blocker;else input._globalDirectionalTravel=null;}
   let moveX=fx,moveZ=fz,lookDelta=0,sampleRadius=0;
   if(blocker){
     const clearanceGap=Math.max(0,bestAlong-radiusOf(blocker));
@@ -183,7 +184,7 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
     if(ud._npcSampleGizmo)ud._npcSampleGizmo.visible=false;
   }
   input.lookDelta=lookDelta;mouse.dx=lookDelta;mouse.dy=0;
-  const travel=input._globalDirectionalTravel,travelRemaining=blocker&&travel&&travel.blocker===blocker?Math.hypot(travel.ex-p.x,travel.ez-p.z):Infinity,step=Math.min(distance,spd*dt,travelRemaining),beforeX=p.x,beforeZ=p.z;if(step>1e-6)moveStep(moveX*step,moveZ*step);
+  const travel=input._globalDirectionalTravel,travelRemaining=blocker&&travel&&travel.blocker===blocker?Math.hypot(travel.ex-p.x,travel.ez-p.z):Infinity,step=Number.isFinite(travelRemaining)?Math.min(spd*dt,travelRemaining):Math.min(distance,spd*dt),beforeX=p.x,beforeZ=p.z;if(step>1e-6)moveStep(moveX*step,moveZ*step);
   const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
   ud.moving=moved;ud._gait=moved?1:0;
   if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);

@@ -184,7 +184,7 @@ function virtualKeyboardMove(actor,target,speed,dt,records,radius,moveStep){
     if(ud._npcSampleGizmo)ud._npcSampleGizmo.visible=false;
   }
   input.lookDelta=lookDelta;mouse.dx=lookDelta;mouse.dy=0;
-  const travel=input._globalDirectionalTravel,travelRemaining=blocker&&travel&&travel.blocker===blocker?Math.hypot(travel.ex-p.x,travel.ez-p.z):Infinity,step=Number.isFinite(travelRemaining)?Math.min(spd*dt,travelRemaining):Math.min(distance,spd*dt),beforeX=p.x,beforeZ=p.z;if(step>1e-6)moveStep(moveX*step,moveZ*step);
+  const travel=input._globalDirectionalTravel,travelRemaining=blocker&&travel&&travel.blocker===blocker?Math.hypot(travel.ex-p.x,travel.ez-p.z):Infinity,step=Number.isFinite(travelRemaining)?Math.min(spd*dt,travelRemaining):Math.min(distance,spd*dt),beforeX=p.x,beforeZ=p.z;if(step>1e-6){if(Number.isFinite(travelRemaining)&&travelRemaining>1e-6)moveStep((travel.ex-p.x)/travelRemaining*step,(travel.ez-p.z)/travelRemaining*step);else moveStep(moveX*step,moveZ*step);}
   const moved=Math.hypot(p.x-beforeX,p.z-beforeZ)>.001;
   ud.moving=moved;ud._gait=moved?1:0;
   if(moved&&actor.rotation)actor.rotation.y=Math.atan2(p.x-beforeX,p.z-beforeZ);

@@ -762,7 +762,7 @@ function setFOVDebug(show){
 
 function fpeObstacleRecords(){return obstacles.map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o}))}
 function fpeSampleMove(root,target,speed,dt,radius){
- return vector3RepulsionMove(root,target,speed,dt,fpeObstacleRecords(),radius,(dx,dz)=>fpeMoveNpcOnFloor({root},dx,dz,radius));
+ return vector3RepulsionMove(root,target,speed,dt,fpeObstacleRecords(),radius,(dx,dz)=>{const p=root.position,ox=p.x,oy=p.y,oz=p.z,candidates=[[dx,dz],[dx,0],[0,dz]];let best={x:ox,y:oy,z:oz,score:-Infinity};for(const [mx,mz] of candidates){p.set(ox,oy,oz);fpeMoveNpcOnFloor({root},mx,mz,radius);const score=(p.x-ox)*dx+(p.z-oz)*dz;if(score>best.score)best={x:p.x,y:p.y,z:p.z,score}}p.set(best.x,best.y,best.z)});
 }
 function moveSurvivorDirectly(s,target,dt,speed=2.35){
  const root=s?.root;if(!root)return false;

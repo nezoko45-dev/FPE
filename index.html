@@ -731,10 +731,37 @@ function setFOVDebug(show){
 
 
 function fpeObstacleRecords(){return obstacles.map((o,i)=>({x:(o.minX+o.maxX)*.5,z:(o.minZ+o.maxZ)*.5,r:Math.hypot(o.maxX-o.minX,o.maxZ-o.minZ)*.5,key:o}))}
-function fpeSampleMove(root,target,speed,dt,radius){
+function waypointChainTarget(actor,target,spacing=5,reach=1.05){
+ if(!actor?.position)return target||null;
+ const p=actor.position,path=actor.path||(actor.path={}),now=performance.now();
+ const finite=q=>q&&Number.isFinite(q.x)&&Number.isFinite(q.z);
+ if(finite(target)){
+  const y=Number.isFinite(target.y)?target.y:0;
+  const moved=!path.lastKnownGoal||Math.hypot(target.x-path.lastKnownGoal.x,target.z-path.lastKnownGoal.z)>2.6;
+  path.lastKnownGoal||(path.lastKnownGoal=new THREE.Vector3());
+  path.lastKnownGoal.set(target.x,y,target.z);
+  if(!Array.isArray(path.waypoints)||!path.waypoints.length||moved||now-(path.builtAt||0)>2600||path.completed){
+   const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz),count=Math.max(1,Math.ceil(d/spacing));
+   path.waypoints=[];
+   for(let i=1;i<=count;i++){const f=i/count;path.waypoints.push(new THREE.Vector3(p.x+dx*f,y,p.z+dz*f))}
+   path.waypointIndex=0;path.completed=false;path.builtAt=now;
+  }
+ }
+ const goal=path.lastKnownGoal||target;
+ if(!finite(goal))return null;
+ const points=path.waypoints;
+ if(!Array.isArray(points)||!points.length)return goal;
+ let index=Math.max(0,path.waypointIndex||0);
+ while(index<points.length&&Math.hypot(points[index].x-p.x,points[index].z-p.z)<=reach)index++;
+ path.waypointIndex=index;
+ if(index>=points.length){path.completed=true;return goal}
+ path.waypointChain=true;
+ return points[index];
+}
+function fpeSampleMove(root,target,speed,dt,radius){target=waypointChainTarget(root,target);
  return vector3RepulsionMove(root,target,speed,dt,fpeObstacleRecords(),radius,(dx,dz)=>{const p=root.position,ox=p.x,oy=p.y,oz=p.z,candidates=[[dx,dz],[dx,0],[0,dz]];let best={x:ox,y:oy,z:oz,score:-Infinity};for(const [mx,mz] of candidates){p.set(ox,oy,oz);fpeMoveNpcOnFloor({root},mx,mz,radius);const score=(p.x-ox)*dx+(p.z-oz)*dz;if(score>best.score)best={x:p.x,y:p.y,z:p.z,score}}p.set(best.x,best.y,best.z)});
 }
-function moveSurvivorDirectly(s,target,dt,speed=2.35){
+function moveSurvivorDirectly(s,target,dt,speed=2.35){target=waypointChainTarget(s.root,target);
  const root=s?.root;if(!root)return false;
  const before=root.position.clone(),moved=fpeSampleMove(root,target,speed,dt,.4);
  root.position.y=FPE_NAV_MESH_Y;return moved;

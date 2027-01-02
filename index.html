@@ -858,8 +858,7 @@ function targetFor(t){
  const candidates=[];
  if(!dead&&hp>0)candidates.push({kind:'player',root:player,pos:player.pos});
  for(const survivor of survivors)if(!survivor.respawnAt&&survivor.health>0)candidates.push({kind:'survivor',root:survivor.root,pos:survivor.root.position,survivor});
- candidates.sort((a,b)=>a.pos.distanceTo(t.root.position)-b.pos.distanceTo(t.root.position));
- t.target=candidates[0]||null;
+ t.target=candidates.length?candidates[Math.floor(Math.random()*candidates.length)]:null;
  return t.target;
 }
 function clearAgentSamples(a){const root=a?.root||a;if(!root?.userData)return;root.userData._vectorNodeField=null;root.userData._vectorNodeNavigation=null;root.userData._bodyFrustumSteer=null;delete root.userData._waypointChain}

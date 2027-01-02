@@ -747,7 +747,7 @@ function fpeSampleMove(root,target,speed,dt,radius){
  return sampleBridgeNavigate(root,target,speed,dt,fpeObstacleRecords(),radius,(dx,dz)=>fpeMoveNpcOnFloor({root},dx,dz,radius));
 }
 function moveSurvivorDirectly(s,target,dt,speed=2.35){
- const root=s?.root;if(!root||!target)return false;
+ const root=s?.root;if(!root)return false;
  const before=root.position.clone(),moved=fpeSampleMove(root,target,speed,dt,.4);
  root.position.y=FPE_NAV_MESH_Y;return moved;
 }

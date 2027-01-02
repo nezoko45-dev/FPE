@@ -796,12 +796,15 @@ function sampleBridgeNavigate(actor,target,speed,dt,records,radius,moveStep){
  return vector3RepulsionMove(actor,target,speed,dt,records,radius,moveStep);
 }
 function drawSampleBridgeDebug(){
- const group=window.__fovPlaneIndicatorGroup;
- if(group){group.visible=false;while(group.children.length){const child=group.children.pop();child.parent=null;child.geometry?.dispose();if(Array.isArray(child.material))child.material.forEach(m=>m.dispose());else child.material?.dispose();}}
+ const show=!!window.__fovShow;
+ for(const key of ['__fovPlaneIndicatorGroup','__sampleBridgeDebugGroup','__vector3FloorNavDebugGroup']){
+  const group=window[key];
+  if(group)group.visible=show;
+ }
 }
 function setFOVDebug(show){
- window.__fovShow=false;
- for(const key of ['__fovPlaneIndicatorGroup','__sampleBridgeDebugGroup','__vector3FloorNavDebugGroup']){const group=window[key];if(group)group.visible=false;}
+ window.__fovShow=!!show;
+ drawSampleBridgeDebug();
 }
 
 
